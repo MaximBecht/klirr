@@ -300,7 +300,9 @@ high-gain stage measures around −22 dB.
   release files). Production deploy on `main` via `wrangler` (the `deploy` job, after all
   other jobs pass). Later: preview deploy per PR.
 - **Merging:** a branch per piece of work, a PR with CI green on all three OSes, merged with
-  rebase (straight history on `main`).
+  **squash and merge**: one commit per PR keeps the history on `main` straight. When `main`
+  moves under a PR, merge `main` into the branch (no rebase, no force-push); the squash
+  folds that merge away. Rebase and merge only for a PR whose separate commits matter.
 - **Docs:** README to start. When the project grows: a `docs/` folder (user guide, DSP design,
   contributing).
 - Dependabot for Cargo, npm and GitHub Actions.
