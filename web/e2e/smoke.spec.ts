@@ -251,3 +251,32 @@ test('every amp channel produces sound', async ({ app: page }) => {
     expect(output.maxPeak, `channel ${i}`).toBeLessThanOrEqual(CEILING);
   }
 });
+
+test('the tuner names the note and mutes the amp while it is open', async ({ app: page }) => {
+  await page.locator('#menu-tuner').click();
+  // Audio is off: the tuner offers to engage.
+  await page.locator('#tuner-engage').click();
+  await expect(page.locator('#status-text')).toHaveText('ACTIVE', { timeout: 15_000 });
+  await expect(page.locator('#tuner-off')).toBeHidden();
+  // The fake microphone plucks an A2 (110 Hz) every two seconds: the A string, in tune.
+  await expect(page.locator('#tuner-note-name')).toHaveText('A', { timeout: LOOP_MS });
+  await expect(page.locator('#tuner-octave')).toHaveText('2');
+  await expect(page.locator('#tuner-strings .is-active')).toHaveText('A');
+  await expect(page.locator('#tuner-display')).toHaveClass(/is-in-tune/);
+  // Mute amp is on by default: nothing reaches the output.
+  const muted = await measure(page, LOOP_MS);
+  expect(dbfs(muted.input.maxPeak)).toBeGreaterThan(-12);
+  expect(dbfs(muted.output.maxPeak)).toBeLessThan(-60);
+
+  // A higher reference makes the same string read flat.
+  for (let i = 0; i < 4; i++) await page.locator('#tuner-ref-up').click();
+  await expect(page.locator('#tuner-ref')).toHaveText('A4 = 444 Hz');
+  await expect(page.locator('#tuner-flat')).toHaveClass(/is-on/, { timeout: LOOP_MS });
+  await expect(page.locator('#tuner-cents')).toHaveText(/^−1[56]\.\d ¢$/);
+
+  // Closed, the tuner lets the amp play again.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#tuner-panel')).toBeHidden();
+  const playing = await measure(page, LOOP_MS);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+});

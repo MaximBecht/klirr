@@ -30,10 +30,21 @@ import {
 } from './presets';
 import { RecentMessages } from './report';
 import { loadSettings, saveSettings } from './settings';
+import {
+  PitchSmoother,
+  REFERENCE_MAX,
+  REFERENCE_MIN,
+  TUNINGS,
+  findTuning,
+  loadTunerPrefs,
+  saveTunerPrefs,
+  target,
+} from './tuner';
 import * as fmt from './ui/format';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
 import { Segmented } from './ui/segmented';
+import { TunerView } from './ui/tuner-view';
 
 /**
  * The desktop app's UI (`vite --mode desktop`), whose audio runs on the native host, or the
@@ -280,11 +291,13 @@ engine.onMeters = (m) => {
   outMeter.push(m.outputPeak, now);
   gateLed.classList.toggle('is-on', m.gateOpen);
   if (m.limiterDb > 0.5) limitUntil = now + 500;
+  tunerHear(m.pitchHz, now);
 };
 function frame(now: number): void {
   inMeter.draw(now);
   outMeter.draw(now);
   limitLed.classList.toggle('is-on', now < limitUntil);
+  drawTuner(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -859,6 +872,7 @@ engine.onStateChange = (state) => {
   latMeasureBtn.disabled = state !== 'running' || measuring;
   toneOn = false;
   renderTone();
+  renderTunerOff();
   updateLatency();
   if (native) {
     describeBuffer();
@@ -945,6 +959,105 @@ toneButton.addEventListener('click', () => {
   });
 });
 renderTone();
+
+// ── Tuner ──────────────────────────────────────────────────
+// The engine detects the pitch while the tuner panel is open and sends it with the meters;
+// here it is steadied and shown. Mute amp silences the amp meanwhile.
+const tunerPanel = $('tuner-panel');
+const tunerOff = $('tuner-off');
+const tunerEngage = $('tuner-engage') as HTMLButtonElement;
+const tuningSelect = $('tuner-tuning') as HTMLSelectElement;
+const tunerRef = $('tuner-ref');
+const tunerRefDown = $('tuner-ref-down') as HTMLButtonElement;
+const tunerRefUp = $('tuner-ref-up') as HTMLButtonElement;
+const tunerMute = $('tuner-mute') as HTMLButtonElement;
+const tunerPrefs = loadTunerPrefs(storage);
+const tunerSmoother = new PitchSmoother();
+const tunerView = new TunerView({
+  display: $('tuner-display'),
+  gauge: document.getElementById('tuner-gauge') as unknown as SVGSVGElement,
+  noteName: $('tuner-note-name'),
+  octave: $('tuner-octave'),
+  flat: $('tuner-flat'),
+  sharp: $('tuner-sharp'),
+  cents: $('tuner-cents'),
+  hz: $('tuner-hz'),
+  target: $('tuner-target'),
+  strings: $('tuner-strings'),
+});
+let tunerOpen = false;
+
+function tunerHear(hz: number, now: number): void {
+  if (tunerOpen) tunerSmoother.push(hz, now);
+}
+function drawTuner(now: number): void {
+  if (!tunerOpen) return;
+  const r = engine.running ? tunerSmoother.reading(now) : null;
+  const t = r ? target(r.hz, findTuning(tunerPrefs.tuning), tunerPrefs.reference) : null;
+  tunerView.show(t, r?.hz ?? 0, r?.live ?? false, tunerPrefs.reference, now);
+}
+function applyTuner(): void {
+  engine.setTuner(tunerOpen, tunerPrefs.mute);
+}
+function renderTunerControls(): void {
+  tunerRef.textContent = `A4 = ${String(tunerPrefs.reference)} Hz`;
+  tunerRefDown.disabled = tunerPrefs.reference <= REFERENCE_MIN;
+  tunerRefUp.disabled = tunerPrefs.reference >= REFERENCE_MAX;
+  tunerMute.textContent = tunerPrefs.mute ? 'ON' : 'OFF';
+  tunerMute.setAttribute('aria-pressed', String(tunerPrefs.mute));
+}
+function renderTunerOff(): void {
+  tunerOff.hidden = engineState === 'running';
+  tunerEngage.disabled = engineState !== 'stopped';
+  tunerEngage.textContent = engineState === 'starting' ? 'WARMING UP…' : '▶ ENGAGE';
+  if (engineState !== 'running') tunerSmoother.reset();
+}
+function changeTunerPrefs(change: () => void): void {
+  change();
+  saveTunerPrefs(storage, tunerPrefs);
+  renderTunerControls();
+}
+
+for (const t of TUNINGS) tuningSelect.append(new Option(t.name, t.id));
+tuningSelect.value = tunerPrefs.tuning;
+tunerView.setTuning(findTuning(tunerPrefs.tuning));
+tuningSelect.addEventListener('change', () => {
+  changeTunerPrefs(() => {
+    tunerPrefs.tuning = tuningSelect.value;
+  });
+  tunerView.setTuning(findTuning(tunerPrefs.tuning));
+});
+for (const [button, step] of [
+  [tunerRefDown, -1],
+  [tunerRefUp, 1],
+] as const) {
+  button.addEventListener('click', () => {
+    changeTunerPrefs(() => {
+      tunerPrefs.reference = Math.min(
+        REFERENCE_MAX,
+        Math.max(REFERENCE_MIN, tunerPrefs.reference + step),
+      );
+    });
+  });
+}
+tunerMute.addEventListener('click', () => {
+  changeTunerPrefs(() => {
+    tunerPrefs.mute = !tunerPrefs.mute;
+  });
+  applyTuner();
+});
+tunerEngage.addEventListener('click', () => {
+  startBtn.click();
+});
+tunerPanel.addEventListener('toggle', () => {
+  tunerOpen = tunerPanel.matches(':popover-open');
+  tunerSmoother.reset();
+  tunerView.clearTuned();
+  applyTuner();
+  drawTuner(performance.now());
+});
+renderTunerControls();
+renderTunerOff();
 
 // ── Latency ────────────────────────────────────────────────
 /** The last loopback measurement; void once the devices change or audio stops. */

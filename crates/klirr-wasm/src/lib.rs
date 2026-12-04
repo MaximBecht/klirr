@@ -16,11 +16,14 @@
 //!    `memory.buffer` changes.
 //! 3. Per audio block: write the input samples, call `klirr_process(len)`, read the output.
 //! 4. `klirr_set_param(index, value)` with the indices of [`klirr_dsp::Param`].
-//! 5. `klirr_take_meters()` returns the address of four `f32`s: input peak, output peak,
-//!    gate open (0/1), limiter gain reduction in dB.
+//! 5. `klirr_take_meters()` returns the address of six `f32`s: input peak, output peak,
+//!    gate open (0/1), limiter gain reduction in dB, the tuner's pitch in Hz (0 for none)
+//!    and its clarity (0..1).
 //! 6. Custom cabinet IR: `klirr_ir_buffer(len)` returns the address to write `len` samples
 //!    to, then `klirr_ir_load(ir_sample_rate)` loads them (allocates; call it from the
 //!    worklet's message handler, never inside `process`).
+//! 7. `klirr_set_tuner(on, mute)` switches the tuner on or off (0/1 each); its reading
+//!    comes with the meters.
 //!
 //! Every function is a no-op (or returns 0 / null / NaN) before `klirr_init`.
 
@@ -33,7 +36,7 @@ use klirr_dsp::{Engine, IrError, Param};
 pub const MAX_BLOCK: usize = 2048;
 
 /// Number of values written by [`klirr_take_meters`].
-pub const METER_COUNT: usize = 4;
+pub const METER_COUNT: usize = 6;
 
 struct State {
     engine: Engine,
@@ -168,9 +171,19 @@ pub extern "C" fn klirr_take_meters() -> *const f32 {
             m.output_peak,
             if m.gate_open { 1.0 } else { 0.0 },
             m.limiter_reduction_db,
+            m.pitch.map_or(0.0, |p| p.hz),
+            m.pitch.map_or(0.0, |p| p.clarity),
         ];
         s.meters.as_ptr()
     })
+}
+
+/// Switches the tuner on (`on` = 1) or off (0); `mute` = 1 silences the output while it is
+/// on. Real-time safe.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_set_tuner(on: u32, mute: u32) {
+    with_state((), |s| s.engine.set_tuner(on != 0, mute != 0));
 }
 
 /// Processing latency of the engine in samples (0 before init).
@@ -318,6 +331,31 @@ mod tests {
         assert!(klirr_ir_buffer(0).is_null());
         // Buffer was consumed: loading again sees an empty IR.
         assert_eq!(klirr_ir_load(48_000.0), ir_error_code(IrError::Empty));
+    }
+
+    #[test]
+    fn tuner_reading_comes_with_the_meters() {
+        assert_eq!(klirr_init(48_000.0), 1);
+        klirr_set_tuner(1, 1);
+        let mut out = Vec::new();
+        for block in 0..150 {
+            let g: Vec<f32> = (0..128)
+                .map(|i| {
+                    let t = (block * 128 + i) as f32 / 48_000.0;
+                    0.3 * (std::f32::consts::TAU * 196.0 * t).sin()
+                })
+                .collect();
+            write(klirr_input_ptr(), &g);
+            klirr_process(128);
+            out = read(klirr_output_ptr(), 128);
+        }
+        let meters = read(klirr_take_meters(), METER_COUNT);
+        assert!((meters[4] - 196.0).abs() < 0.1, "pitch {}", meters[4]);
+        assert!(meters[5] > 0.9, "clarity {}", meters[5]);
+        assert!(out.iter().all(|&s| s.abs() < 1e-4), "muted");
+
+        klirr_set_tuner(0, 0);
+        assert_eq!(read(klirr_take_meters(), METER_COUNT)[4], 0.0);
     }
 
     #[test]

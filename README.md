@@ -34,6 +34,8 @@ what an amp's gain stage produces.*
 - **Delay and reverb** — tape-style gliding delay with darkening repeats, and a stable
   algorithmic reverb.
 - **Noise gate** with hysteresis, and a **safety limiter** on the output.
+- **Tuner** — chromatic or string by string for common tunings, reference pitch from 430 to
+  450 Hz, and it mutes the amp while you tune.
 - **Fast** — about 1 % of one CPU core for the full chain (measured natively; see `bench`).
 
 ## Signal chain

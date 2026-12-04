@@ -16,6 +16,7 @@ interface KlirrExports {
   klirr_param_default(index: number): number;
   klirr_param_stepped(index: number): number;
   klirr_take_meters(): number;
+  klirr_set_tuner(on: number, mute: number): void;
   klirr_latency_samples(): number;
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
@@ -27,7 +28,14 @@ export interface Meters {
   outputPeak: number;
   gateOpen: boolean;
   limiterDb: number;
+  /** The tuner's pitch in Hz; 0 while it is off or hears no clear note. */
+  pitchHz: number;
+  /** How clear that pitch is, 0..1. */
+  pitchClarity: number;
 }
+
+/** Floats `klirr_take_meters` writes. */
+const METER_COUNT = 6;
 
 /** Messages for the error codes of `klirr_ir_load`. */
 export const IR_ERRORS: Record<number, string> = {
@@ -103,14 +111,21 @@ export class KlirrDsp {
   takeMeters(): Meters {
     const ptr = this.x.klirr_take_meters();
     if (this.meters.byteOffset !== ptr || this.meters.buffer !== this.x.memory.buffer)
-      this.meters = new Float32Array(this.x.memory.buffer, ptr, 4);
+      this.meters = new Float32Array(this.x.memory.buffer, ptr, METER_COUNT);
     const m = this.meters;
     return {
       inputPeak: m[0] ?? 0,
       outputPeak: m[1] ?? 0,
       gateOpen: m[2] === 1,
       limiterDb: m[3] ?? 0,
+      pitchHz: m[4] ?? 0,
+      pitchClarity: m[5] ?? 0,
     };
+  }
+
+  /** Switches the tuner; `mute` silences the output while it listens. */
+  setTuner(on: boolean, mute: boolean): void {
+    this.x.klirr_set_tuner(on ? 1 : 0, mute ? 1 : 0);
   }
 
   /** Loads a custom cabinet IR. Allocates: call from a message handler, not `process`. */

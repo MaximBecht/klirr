@@ -115,6 +115,13 @@ export interface AmpEngine {
   setTestTone(on: boolean): void;
 
   /**
+   * Switches the tuner: it listens to the input and reports what it hears with the meters
+   * (`pitchHz`); with `mute`, the amp is silent meanwhile. Kept across starts until it is
+   * switched off.
+   */
+  setTuner(on: boolean, mute: boolean): void;
+
+  /**
    * Decodes an impulse response (any format the webview decodes, normally WAV) and loads it.
    * Resolves once the engine accepted it, or when audio is not running, once it is checked
    * (it is loaded on the next start).

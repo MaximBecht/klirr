@@ -4,7 +4,7 @@
 import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
 import { IR_ERRORS } from './dsp';
-import { PROCESSOR_NAME, type FromWorklet, type ToWorklet } from './messages';
+import { PROCESSOR_NAME, type FromWorklet, type ToWorklet, type TunerState } from './messages';
 import { DropoutWatch } from './dropouts';
 import { decodeIr, type Ir } from './ir';
 import { summarise } from './probe';
@@ -73,6 +73,7 @@ export class AudioEngine implements AmpEngine {
   private pending = new Map<number, number>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private ir: Ir | null = null;
+  private tuner: TunerState = { on: false, mute: false };
   private irWaiters: ((code: number) => void)[] = [];
   private abortStart: (() => void) | null = null;
   private measureWaiter: ((m: Measurement) => void) | null = null;
@@ -157,7 +158,13 @@ export class AudioEngine implements AmpEngine {
       });
       const copy = wasm.slice(0);
       this.post(
-        { type: 'init', wasm: copy, params: opts.params, inputChannel: opts.inputChannel },
+        {
+          type: 'init',
+          wasm: copy,
+          params: opts.params,
+          inputChannel: opts.inputChannel,
+          tuner: this.tuner,
+        },
         [copy],
       );
       await ready;
@@ -242,6 +249,12 @@ export class AudioEngine implements AmpEngine {
       };
       this.tone = null;
     }
+  }
+
+  setTuner(on: boolean, mute: boolean): void {
+    this.tuner = { on, mute };
+    // Before the worklet exists, `init` takes it along.
+    if (this.node) this.post({ type: 'tuner', on, mute });
   }
 
   setInputChannel(channel: number): Promise<void> {

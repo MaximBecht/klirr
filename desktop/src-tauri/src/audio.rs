@@ -85,12 +85,15 @@ pub struct Started {
     rename_all_fields = "camelCase"
 )]
 pub enum Event {
-    /// Levels since the last meters, linear peaks.
+    /// Levels since the last meters, linear peaks, and the tuner's reading.
     Meters {
         input_peak: f32,
         output_peak: f32,
         gate_open: bool,
         limiter_db: f32,
+        /// The tuner's pitch in Hz; 0 while it is off or hears no clear note.
+        pitch_hz: f32,
+        pitch_clarity: f32,
     },
     /// Latency as the backend reports it, and the dropouts since audio started.
     Status {
@@ -142,6 +145,10 @@ enum Request {
     Ir(Vec<f32>, f32, Reply<Result<(), String>>),
     Measure(Reply<MeasureReply>),
     TestTone(bool),
+    Tuner {
+        on: bool,
+        mute: bool,
+    },
     HardwareSetup(Option<String>, Option<String>, Reply<Result<(), String>>),
 }
 
@@ -204,6 +211,13 @@ impl Audio {
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
+    /// Switches the tuner, now if audio runs and on every start, until it is switched off.
+    pub fn tuner(&self, on: bool, mute: bool) -> Result<(), String> {
+        self.requests
+            .send(Request::Tuner { on, mute })
+            .map_err(|_| "the audio controller has stopped".to_owned())
+    }
+
     /// Opens the hardware setup of `host` for `output` (None: the defaults): the ASIO
     /// driver's control panel, or the system's audio settings. An ASIO panel may only return
     /// once the user closes it.
@@ -250,6 +264,10 @@ struct Controller {
     unsent: Vec<(Param, f32)>,
     /// The custom IR and its sample rate, for the next start.
     ir: Option<(Vec<f32>, f32)>,
+    /// Whether the tuner is on, and whether it mutes the amp.
+    tuner: (bool, bool),
+    /// The tuner command did not fit in the queue yet.
+    tuner_unsent: bool,
 }
 
 impl Controller {
@@ -312,6 +330,13 @@ impl Controller {
                     r.tone_unsent = !r.duplex.set_test_tone(on);
                 }
             }
+            Request::Tuner { on, mute } => {
+                self.tuner = (on, mute);
+                self.tuner_unsent = match &mut self.running {
+                    Some(r) => !r.duplex.set_tuner(on, mute),
+                    None => false, // set up with the engine on the next start
+                };
+            }
             Request::HardwareSetup(host, output, reply) => {
                 let running = self.running.as_ref().map(|r| &r.duplex);
                 let result = setup::open(host.as_deref(), output.as_deref(), running)
@@ -363,12 +388,15 @@ impl Controller {
             rate: requested_rate,
             ..Options::default()
         };
+        self.tuner_unsent = false;
         let params = &self.params;
         let ir = &self.ir;
+        let (tuner_on, tuner_mute) = self.tuner;
         let setup = |engine: &mut Engine| {
             for &(param, value) in params {
                 engine.set_param(param, value);
             }
+            engine.set_tuner(tuner_on, tuner_mute);
             if let Some((samples, rate)) = ir {
                 // Checked when it was loaded; it can only fail for a broken sample rate.
                 let _ = engine.load_custom_ir(samples, *rate);
@@ -478,6 +506,10 @@ impl Controller {
         if r.tone_unsent {
             r.tone_unsent = !r.duplex.set_test_tone(r.tone);
         }
+        if self.tuner_unsent {
+            let (on, mute) = self.tuner;
+            self.tuner_unsent = !r.duplex.set_tuner(on, mute);
+        }
 
         if let Some(result) = r.duplex.poll_measure() {
             let reply = match result {
@@ -509,6 +541,8 @@ impl Controller {
                 output_peak: Stats::take(&stats.output_peak),
                 gate_open: stats.gate_open.load(Ordering::Relaxed),
                 limiter_db: Stats::take(&stats.limiter_db),
+                pitch_hz: f32::from_bits(stats.pitch_hz.load(Ordering::Relaxed)),
+                pitch_clarity: f32::from_bits(stats.pitch_clarity.load(Ordering::Relaxed)),
             });
         }
         if now - r.last_status >= STATUS_PERIOD {

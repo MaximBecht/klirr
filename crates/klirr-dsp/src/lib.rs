@@ -8,8 +8,9 @@
 //! ## Signal chain
 //!
 //! ```text
-//! input trim → noise gate → high-pass → amp channel (4× oversampled) → tone stack
-//!   → cabinet → master → delay → reverb → safety limiter → output
+//! input trim ─┬→ noise gate → high-pass → amp channel (4× oversampled) → tone stack
+//!             │   → cabinet → master → delay → reverb → safety limiter → output
+//!             └→ tuner (when on; it can mute the output)
 //! ```
 //!
 //! ## Real-time rules
@@ -52,9 +53,11 @@ pub mod reverb;
 pub mod shaper;
 pub mod smooth;
 pub mod tone;
+pub mod tuner;
 pub mod util;
 
 pub use amp::Channel;
 pub use cabinet::{Cabinet, CustomIr, IrError};
 pub use engine::{Engine, Meters};
 pub use params::{Param, ParamInfo};
+pub use tuner::Pitch;

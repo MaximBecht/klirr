@@ -44,6 +44,15 @@
         <button
           type="button"
           class="menu-item"
+          id="menu-tuner"
+          popovertarget="tuner-panel"
+          aria-haspopup="dialog"
+        >
+          TUNER
+        </button>
+        <button
+          type="button"
+          class="menu-item"
           id="latency"
           popovertarget="latency-info"
           aria-haspopup="dialog"
@@ -387,6 +396,99 @@
         <p class="panel-detail">
           You can also drop a .wav file anywhere on the window. It is read on your computer, never
           uploaded.
+        </p>
+      </div>
+
+      <div class="panel" id="tuner-panel" popover role="dialog" aria-labelledby="tuner-title">
+        <div class="panel-head">
+          <h2 id="tuner-title">TUNER</h2>
+          <button
+            type="button"
+            class="panel-close"
+            popovertarget="tuner-panel"
+            popovertargetaction="hide"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="tuner-display" id="tuner-display">
+          <svg
+            class="tuner-gauge"
+            id="tuner-gauge"
+            viewBox="0 0 400 104"
+            role="meter"
+            aria-label="Tuning"
+            aria-valuemin="-50"
+            aria-valuemax="50"
+            aria-valuenow="0"
+          ></svg>
+          <div class="tuner-readout">
+            <span class="tuner-flat" id="tuner-flat" aria-hidden="true">◀ ♭</span>
+            <span class="tuner-note" id="tuner-note"
+              ><span id="tuner-note-name">—</span><sub id="tuner-octave"></sub
+            ></span>
+            <span class="tuner-sharp" id="tuner-sharp" aria-hidden="true">♯ ▶</span>
+          </div>
+          <div class="tuner-figures">
+            <span id="tuner-cents">— ¢</span>
+            <span id="tuner-hz">— Hz</span>
+            <span id="tuner-target">target —</span>
+          </div>
+          <div class="tuner-off" id="tuner-off">
+            <span>Audio is off</span>
+            <button type="button" class="btn btn--start btn--compact" id="tuner-engage">
+              ▶ ENGAGE
+            </button>
+          </div>
+        </div>
+
+        <div class="tuner-strings" id="tuner-strings" aria-label="Strings"></div>
+
+        <div class="tuner-controls">
+          <label class="tuner-control">
+            <span class="section-label">TUNING</span>
+            <select class="device-select" id="tuner-tuning"></select>
+          </label>
+          <div class="tuner-control" role="group" aria-labelledby="tuner-ref-label">
+            <span class="section-label" id="tuner-ref-label">REFERENCE</span>
+            <span class="tuner-stepper">
+              <button
+                type="button"
+                class="btn btn--ghost"
+                id="tuner-ref-down"
+                aria-label="Lower the reference"
+              >
+                −
+              </button>
+              <output id="tuner-ref" aria-live="polite">A4 = 440 Hz</output>
+              <button
+                type="button"
+                class="btn btn--ghost"
+                id="tuner-ref-up"
+                aria-label="Raise the reference"
+              >
+                +
+              </button>
+            </span>
+          </div>
+          <div class="tuner-control">
+            <span class="section-label" id="tuner-mute-label">MUTE AMP</span>
+            <button
+              type="button"
+              class="btn btn--ghost btn--toggle"
+              id="tuner-mute"
+              aria-pressed="true"
+              aria-labelledby="tuner-mute-label"
+            >
+              ON
+            </button>
+          </div>
+        </div>
+        <p class="settings-note">
+          Play one string at a time and let it ring. The tuner listens to your input after the trim;
+          with Mute amp on, nothing is heard while it is open.
         </p>
       </div>
 

@@ -10,6 +10,7 @@ use crate::params::Param;
 use crate::reverb::Reverb;
 use crate::smooth::Smoothed;
 use crate::tone::ToneStack;
+use crate::tuner::{Pitch, Tuner};
 use crate::util::{db_to_gain, gain_to_db};
 
 const GAIN_SMOOTH_MS: f32 = 20.0;
@@ -32,6 +33,8 @@ pub struct Meters {
     pub gate_open: bool,
     /// Largest gain reduction applied by the safety limiter, in dB (0 = not engaged).
     pub limiter_reduction_db: f32,
+    /// The pitch the tuner heard last; None while it is off or hears no clear note.
+    pub pitch: Option<Pitch>,
 }
 
 /// The Klirr amp engine (mono in, mono out).
@@ -56,6 +59,9 @@ pub struct Engine {
     reverb: Reverb,
     limiter: Limiter,
     bypass: Smoothed,
+    tuner: Tuner,
+    /// Output gain: 0 while the tuner mutes the amp, 1 otherwise.
+    tuner_mute: Smoothed,
     input_peak: f32,
     output_peak: f32,
 }
@@ -91,6 +97,8 @@ impl Engine {
             reverb: Reverb::new(sr),
             limiter: Limiter::new(sr),
             bypass: Smoothed::new(0.0, BYPASS_FADE_MS, sr),
+            tuner: Tuner::new(sr),
+            tuner_mute: Smoothed::new(1.0, BYPASS_FADE_MS, sr),
             input_peak: 0.0,
             output_peak: 0.0,
         };
@@ -176,6 +184,21 @@ impl Engine {
         self.values[param.index()]
     }
 
+    /// Switches the tuner on or off. While it is on, it listens to the input after the trim
+    /// and [`Meters::pitch`] reports what it hears; with `mute`, the output fades to silence
+    /// so you can tune without being heard. The tuner costs nothing while it is off.
+    /// Real-time safe.
+    pub fn set_tuner(&mut self, on: bool, mute: bool) {
+        self.tuner.set_enabled(on);
+        self.tuner_mute
+            .set_target(if on && mute { 0.0 } else { 1.0 });
+    }
+
+    /// Whether the tuner is on.
+    pub fn tuner_enabled(&self) -> bool {
+        self.tuner.is_enabled()
+    }
+
     /// Loads a custom cabinet impulse response (mono samples at `ir_sample_rate`).
     ///
     /// The IR is resampled, truncated to [`crate::cabinet::MAX_IR_SECONDS`] and level-matched.
@@ -209,6 +232,7 @@ impl Engine {
             &mut self.gain,
             &mut self.master,
             &mut self.bypass,
+            &mut self.tuner_mute,
         ]
         .into_iter()
         .chain(self.channel_weights.iter_mut())
@@ -226,6 +250,7 @@ impl Engine {
         self.delay.reset();
         self.reverb.reset();
         self.limiter.reset();
+        self.tuner.reset();
         self.input_peak = 0.0;
         self.output_peak = 0.0;
     }
@@ -237,6 +262,7 @@ impl Engine {
             output_peak: self.output_peak,
             gate_open: self.gate.is_open(),
             limiter_reduction_db: 0.0 - gain_to_db(self.limiter.take_min_gain()).min(0.0),
+            pitch: self.tuner.pitch(),
         };
         self.input_peak = 0.0;
         self.output_peak = 0.0;
@@ -265,6 +291,7 @@ impl Engine {
 
         let trimmed = x * self.input_gain.tick();
         self.input_peak = self.input_peak.max(trimmed.abs());
+        self.tuner.process(trimmed);
         let gated = self.gate.process(trimmed);
         let filtered = self.highpass.process(gated);
 
@@ -302,7 +329,7 @@ impl Engine {
         let limited = self.limiter.process(wet);
 
         let b = self.bypass.tick();
-        let out = (limited * (1.0 - b) + x * b).clamp(-1.0, 1.0);
+        let out = ((limited * (1.0 - b) + x * b) * self.tuner_mute.tick()).clamp(-1.0, 1.0);
         if !out.is_finite() {
             // Should be unreachable; never let a bad value poison the state for good.
             self.reset();
