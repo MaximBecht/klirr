@@ -48,6 +48,8 @@ export interface DesktopConfig {
   };
   /** Amp parameters by name. */
   params: Record<string, unknown>;
+  /** Saved presets (`presets.ts`); the native side keeps them as they are. */
+  presets?: unknown;
   [other: string]: unknown;
 }
 
