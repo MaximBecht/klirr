@@ -168,3 +168,50 @@ fn meters_report_levels() {
     let m2 = engine.take_meters();
     assert_eq!(m2.input_peak, 0.0, "meters reset after reading");
 }
+
+#[test]
+fn tuner_reports_the_pitch_only_while_on() {
+    let mut engine = engine_with(&[]);
+    let a = sine(110.0, 0.3, secs(0.3));
+    render(&mut engine, &a);
+    assert_eq!(engine.take_meters().pitch, None, "the tuner starts off");
+
+    engine.set_tuner(true, false);
+    render(&mut engine, &a);
+    let pitch = engine.take_meters().pitch.expect("a pitch");
+    assert!((pitch.hz - 110.0).abs() < 0.05, "{} Hz", pitch.hz);
+    assert!(pitch.clarity > 0.9);
+
+    // Unmuted, the amp plays on while tuning.
+    assert!(rms(&render(&mut engine, &a)) > 1e-3);
+
+    engine.set_tuner(false, false);
+    render(&mut engine, &a);
+    assert_eq!(engine.take_meters().pitch, None);
+}
+
+#[test]
+fn tuner_mutes_the_output_smoothly_and_unmutes_when_off() {
+    let mut engine = engine_with(&[]);
+    let a = sine(110.0, 0.3, secs(0.2));
+    render(&mut engine, &a);
+    engine.set_tuner(true, true);
+    let out = render(&mut engine, &a);
+    // Fades out over a few milliseconds instead of cutting off (no click)...
+    assert!(max_second_diff(&out) < 0.05);
+    // ...and is silent once faded.
+    assert!(
+        peak(&out[secs(0.1)..]) < 1e-4,
+        "{}",
+        peak(&out[secs(0.1)..])
+    );
+    // The tuner still hears the input.
+    assert!(engine.take_meters().pitch.is_some());
+
+    engine.set_tuner(false, true);
+    let out = render(&mut engine, &a);
+    assert!(
+        rms(&out[secs(0.1)..]) > 1e-3,
+        "plays again once the tuner is off"
+    );
+}

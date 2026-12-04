@@ -7,11 +7,24 @@ export const PROCESSOR_NAME = 'klirr';
 
 /** Main thread → worklet. */
 export type ToWorklet =
-  | { type: 'init'; wasm: ArrayBuffer; params: number[]; inputChannel: number }
+  | {
+      type: 'init';
+      wasm: ArrayBuffer;
+      params: number[];
+      inputChannel: number;
+      tuner: TunerState;
+    }
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
   | { type: 'ir'; samples: Float32Array; sampleRate: number }
-  | { type: 'measure-latency' };
+  | { type: 'measure-latency' }
+  | ({ type: 'tuner' } & TunerState);
+
+/** Whether the tuner listens, and whether it mutes the amp meanwhile. */
+export interface TunerState {
+  on: boolean;
+  mute: boolean;
+}
 
 /** Worklet → main thread. */
 export type FromWorklet =

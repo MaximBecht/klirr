@@ -351,6 +351,11 @@ export class NativeEngine implements AmpEngine {
     void invoke('test_tone', { on });
   }
 
+  setTuner(on: boolean, mute: boolean): void {
+    // The native side keeps it for every start.
+    void invoke('set_tuner', { on, mute });
+  }
+
   measureLatency(): Promise<Measurement> {
     if (this.state !== 'running') return Promise.resolve({ ok: false, reason: 'stopped' });
     return invoke<Measurement>('measure');

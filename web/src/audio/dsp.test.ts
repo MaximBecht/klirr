@@ -59,6 +59,26 @@ describe('KlirrDsp', () => {
     expect(await run(1024)).toEqual(a);
   });
 
+  it('reports the tuner pitch with the meters and mutes while tuning', async () => {
+    const d = await dsp();
+    const input = sine(24000, 110, 0.3);
+    const run = () => {
+      let last: Float32Array = new Float32Array(0);
+      for (let i = 0; i < input.length; i += 128) last = d.process(input.subarray(i, i + 128), 128);
+      return last;
+    };
+    run();
+    expect(d.takeMeters().pitchHz).toBe(0); // off by default
+    d.setTuner(true, true);
+    const out = run();
+    const m = d.takeMeters();
+    expect(m.pitchHz).toBeCloseTo(110, 1);
+    expect(m.pitchClarity).toBeGreaterThan(0.9);
+    expect(Math.max(...out.map(Math.abs))).toBeLessThan(1e-4);
+    d.setTuner(false, false);
+    expect(d.takeMeters().pitchHz).toBe(0);
+  });
+
   it('treats a missing input as silence', async () => {
     const d = await dsp();
     const out = d.process(undefined, 128);

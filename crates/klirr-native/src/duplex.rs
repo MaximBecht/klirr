@@ -46,6 +46,13 @@ pub enum Command {
     Ir(Box<CustomIr>),
     /// Fade the test tone in (true) or out (false); see [`crate::tone`].
     TestTone(bool),
+    /// Switch the tuner; see [`klirr_dsp::Engine::set_tuner`].
+    Tuner {
+        /// Whether it listens.
+        on: bool,
+        /// Whether the amp is silent meanwhile.
+        mute: bool,
+    },
 }
 
 /// Audio thread → main thread.
@@ -95,6 +102,10 @@ pub struct Stats {
     pub limiter_db: AtomicU32,
     /// Whether the noise gate was open at the last meter reading.
     pub gate_open: AtomicBool,
+    /// The tuner's pitch at the last meter reading, in Hz; 0 for none (f32 bits).
+    pub pitch_hz: AtomicU32,
+    /// How clear that pitch was, 0..1 (f32 bits).
+    pub pitch_clarity: AtomicU32,
 }
 
 impl Stats {
@@ -186,6 +197,7 @@ impl Processor {
                     let _ = self.events.push(Event::Freed(ir));
                 }
                 Command::TestTone(on) => self.tone.set(on),
+                Command::Tuner { on, mute } => self.engine.set_tuner(on, mute),
             }
         }
 
@@ -261,6 +273,11 @@ impl Processor {
             Stats::raise(&self.stats.output_peak, m.output_peak);
             Stats::raise(&self.stats.limiter_db, m.limiter_reduction_db);
             self.stats.gate_open.store(m.gate_open, Ordering::Relaxed);
+            let (hz, clarity) = m.pitch.map_or((0.0, 0.0), |p| (p.hz, p.clarity));
+            self.stats.pitch_hz.store(hz.to_bits(), Ordering::Relaxed);
+            self.stats
+                .pitch_clarity
+                .store(clarity.to_bits(), Ordering::Relaxed);
         }
 
         self.advance_window(n);
@@ -481,6 +498,32 @@ mod tests {
         rig.render(128);
         // The previous (empty) IR comes back to be freed off the audio thread.
         assert!(matches!(rig.events.pop(), Ok(Event::Freed(_))));
+    }
+
+    #[test]
+    fn the_tuner_reports_its_pitch_with_the_meters() {
+        let mut rig = Rig::new(0, 300);
+        rig.commands
+            .push(Command::Tuner {
+                on: true,
+                mute: true,
+            })
+            .unwrap();
+        let mut out = vec![0.0; 128];
+        for block in 0..SR / 2 / 128 {
+            for i in 0..128 {
+                let t = (block * 128 + i) as f32 / SR as f32;
+                rig.input
+                    .push(0.2 * (std::f32::consts::TAU * 146.83 * t).sin())
+                    .unwrap();
+            }
+            rig.processor.process(&mut out);
+        }
+        let hz = f32::from_bits(rig.stats.pitch_hz.load(Ordering::Relaxed));
+        let clarity = f32::from_bits(rig.stats.pitch_clarity.load(Ordering::Relaxed));
+        assert!((hz - 146.83).abs() < 0.05, "{hz} Hz");
+        assert!(clarity > 0.9, "{clarity}");
+        assert!(out.iter().all(|y| y.abs() < 1e-4), "muted while tuning");
     }
 
     #[test]

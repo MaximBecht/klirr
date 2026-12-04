@@ -4,7 +4,7 @@
 // Until the engine is ready the processor outputs silence.
 
 import { KlirrDsp, instantiate } from './dsp';
-import { METER_HZ, type FromWorklet, type ToWorklet } from './messages';
+import { METER_HZ, type FromWorklet, type ToWorklet, type TunerState } from './messages';
 import { PROCESSOR_NAME } from './messages';
 import { LoopbackProbe } from './probe';
 
@@ -21,6 +21,8 @@ declare function registerProcessor(
 class KlirrProcessor extends AudioWorkletProcessor {
   private dsp: KlirrDsp | null = null;
   private inputChannel = 0;
+  /** The latest tuner setting; one that arrives while the engine loads applies once it is ready. */
+  private tuner: TunerState = { on: false, mute: false };
   private framesSinceMeters = 0;
   /** A latency measurement in progress; it replaces the output while it runs. */
   private probe: LoopbackProbe | null = null;
@@ -40,11 +42,13 @@ class KlirrProcessor extends AudioWorkletProcessor {
   private async onMessage(msg: ToWorklet): Promise<void> {
     switch (msg.type) {
       case 'init':
+        this.tuner = msg.tuner;
         try {
           const dsp = new KlirrDsp(await instantiate(msg.wasm), sampleRate);
           msg.params.forEach((v, i) => {
             dsp.setParam(i, v);
           });
+          dsp.setTuner(this.tuner.on, this.tuner.mute);
           dsp.reset(); // start from the stored settings, not a glide from the defaults
           this.inputChannel = msg.inputChannel;
           this.dsp = dsp;
@@ -64,6 +68,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
         this.post({ type: 'ir-result', code });
         break;
       }
+      case 'tuner':
+        this.tuner = { on: msg.on, mute: msg.mute };
+        this.dsp?.setTuner(msg.on, msg.mute);
+        break;
       case 'measure-latency':
         // Created here, between process() calls, so the audio thread never allocates.
         this.probe ??= new LoopbackProbe(sampleRate);

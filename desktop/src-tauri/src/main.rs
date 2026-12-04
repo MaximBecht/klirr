@@ -243,6 +243,12 @@ fn test_tone(audio: State<'_, Audio>, on: bool) -> Result<(), String> {
     audio.test_tone(on)
 }
 
+/// Switches the tuner; `mute` silences the amp while it listens.
+#[tauri::command]
+fn set_tuner(audio: State<'_, Audio>, on: bool, mute: bool) -> Result<(), String> {
+    audio.tuner(on, mute)
+}
+
 /// Opens the hardware setup for a host and output device (empty strings: the defaults). An
 /// ASIO driver's panel can keep it waiting until the user closes it, so it runs off the main
 /// thread.
@@ -408,6 +414,7 @@ fn main() {
             load_ir,
             measure,
             test_tone,
+            set_tuner,
             hardware_setup,
             diagnostics,
             log_ui,

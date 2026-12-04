@@ -476,6 +476,14 @@ impl Duplex {
         self.commands.push(Command::TestTone(on)).is_ok()
     }
 
+    /// Switches the tuner (see [`klirr_dsp::Engine::set_tuner`]); its reading comes with the
+    /// meters in [`Stats`]. Returns false if the audio thread has not taken the earlier
+    /// commands yet; try again later.
+    pub fn set_tuner(&mut self, on: bool, mute: bool) -> bool {
+        self.collect();
+        self.commands.push(Command::Tuner { on, mute }).is_ok()
+    }
+
     /// Measures the latency over a loopback cable. Blocks for one to three seconds.
     ///
     /// # Errors

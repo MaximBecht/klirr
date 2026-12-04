@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! cargo run --release --example bench
+//! cargo run --release --example bench -- tuner   # with the tuner on as well
 //! ```
 //!
 //! Uses the heaviest realistic setting: high gain, 4×12 cabinet, delay and reverb on, processed
@@ -30,6 +31,11 @@ fn main() {
         engine.set_param(p, v);
     }
     engine.reset();
+    let tuner = std::env::args().any(|a| a == "tuner");
+    engine.set_tuner(tuner, false);
+    if tuner {
+        println!("Tuner on");
+    }
 
     let len = SR as usize * SECONDS;
     let input: Vec<f32> = (0..len)
