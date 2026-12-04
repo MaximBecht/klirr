@@ -625,6 +625,44 @@ input {
   color: var(--amber);
 }
 
+/* ── Presets ───────────────────────────────────────────── */
+.preset-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.preset-row > .device-select,
+.preset-row > .text-input {
+  flex: 1;
+  min-width: 0;
+}
+.preset-row > .btn {
+  flex: none;
+  min-width: 84px;
+}
+.text-input {
+  background: var(--bg3);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  padding: 7px 10px;
+  border-radius: 3px;
+  transition: border-color 0.2s;
+}
+.text-input::placeholder {
+  color: var(--text-dim);
+}
+.text-input:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+#preset-delete.is-armed {
+  border-color: var(--red);
+  color: var(--red-glow);
+  background: var(--red-dim);
+}
+
 /* ── Knob panel ────────────────────────────────────────── */
 .knob-panel {
   display: flex;

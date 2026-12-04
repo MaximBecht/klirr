@@ -17,6 +17,15 @@
         <button
           type="button"
           class="menu-item"
+          id="menu-presets"
+          popovertarget="presets-panel"
+          aria-haspopup="dialog"
+        >
+          PRESETS
+        </button>
+        <button
+          type="button"
+          class="menu-item"
           id="menu-audio"
           popovertarget="audio-panel"
           aria-haspopup="dialog"
@@ -163,6 +172,50 @@
         >
         <span class="footer-status" id="footer-status" role="status" aria-live="polite"></span>
       </footer>
+
+      <div
+        class="panel panel--narrow"
+        id="presets-panel"
+        popover
+        role="dialog"
+        aria-labelledby="presets-title"
+      >
+        <div class="panel-head">
+          <h2 id="presets-title">PRESETS</h2>
+          <button
+            type="button"
+            class="panel-close"
+            popovertarget="presets-panel"
+            popovertargetaction="hide"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+        <div class="preset-row">
+          <select class="device-select" id="preset-select" aria-label="Preset" autofocus></select>
+          <button type="button" class="btn btn--ghost" id="preset-delete" disabled>DELETE</button>
+        </div>
+        <form class="preset-row" id="preset-form">
+          <input
+            type="text"
+            class="text-input"
+            id="preset-name"
+            maxlength="40"
+            placeholder="Name this sound"
+            aria-label="Preset name"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="submit" class="btn btn--ghost" id="preset-save" disabled>SAVE</button>
+        </form>
+        <p class="panel-detail">
+          A preset holds the channel, the cabinet and every knob. Choosing one loads it; saving
+          under a name that exists updates that preset. Presets stay on this computer<span data-web
+            >, in this browser</span
+          >.
+        </p>
+      </div>
 
       <div
         class="panel panel--narrow"

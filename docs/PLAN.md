@@ -367,7 +367,9 @@ high-gain stage measures around −22 dB.
 - [ ] Code signing (SignPath for Windows; Apple notarisation)
 
 ### Later ideas
-- Presets (local first; optionally shared via a small Worker API with KV/D1)
+- Presets: local presets are in (saved by name; browser storage on the web, the settings
+  file on the desktop). Next: preset files to export and import, optionally sharing via a
+  small Worker API with KV/D1
 - Tuner, IR reverb, more amp voicings, your own recorded cabinet IRs
 - TypeScript 7 once typescript-eslint supports it (planned for 7.1). 7.0 passes typecheck,
   tests, build and smoke test, but has no API for typescript-eslint; Dependabot skips 7.0.x.
