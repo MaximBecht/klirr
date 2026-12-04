@@ -369,11 +369,13 @@ high-gain stage measures around −22 dB.
 - [ ] Code signing (SignPath for Windows; Apple notarisation)
 
 ### Later ideas
-- Presets (local first; optionally shared via a small Worker API with KV/D1)
+- Presets: local presets are in (saved by name; browser storage on the web, the settings
+  file on the desktop). Next: preset files to export and import, optionally sharing via a
+  small Worker API with KV/D1
+- Tuner: first version is in (pitch detection in `klirr-dsp`, reported with the meters;
+  tuner panel with tunings, reference pitch and mute). Next: test with a real guitar on
+  both platforms, then decide on extras (strobe view, reference tones, flats)
 - IR reverb, more amp voicings, your own recorded cabinet IRs
-- Tuner: first version on the `tuner` branch (pitch detection in `klirr-dsp`, reported with
-  the meters; tuner panel with tunings, reference pitch and mute). Next: test with a real
-  guitar on both platforms, then decide on extras (strobe view, reference tones, flats)
 - TypeScript 7 once typescript-eslint supports it (planned for 7.1). 7.0 passes typecheck,
   tests, build and smoke test, but has no API for typescript-eslint; Dependabot skips 7.0.x.
 

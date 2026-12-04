@@ -16,7 +16,18 @@ import type {
 } from './audio/types';
 import { readConfig, recallBuffer, recallHost, writeConfig, type DesktopConfig } from './config';
 import { downloadText, openInBrowser, setupHelp } from './help';
-import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, spec } from './params';
+import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, PARAMS, spec } from './params';
+import {
+  cleanName,
+  deletePreset,
+  findPreset,
+  loadPresets,
+  presetsFromRaw,
+  presetsToRaw,
+  savePreset,
+  storePresets,
+  type Preset,
+} from './presets';
 import { RecentMessages } from './report';
 import { loadSettings, saveSettings } from './settings';
 import {
@@ -94,6 +105,11 @@ const audioLatDetail = $('audio-lat-detail');
 const audioLatEngageRow = $('audio-lat-engage-row');
 const audioLatEngage = $('audio-lat-engage') as HTMLButtonElement;
 const configPath = $('config-path');
+const presetForm = $('preset-form') as HTMLFormElement;
+const presetName = $('preset-name') as HTMLInputElement;
+const presetSave = $('preset-save') as HTMLButtonElement;
+const presetSelect = $('preset-select') as HTMLSelectElement;
+const presetDelete = $('preset-delete') as HTMLButtonElement;
 
 // ── Platform ───────────────────────────────────────────────
 // Texts and controls for one platform only: `data-web` (the browser) or `data-desktop`
@@ -159,7 +175,10 @@ if (Native) {
     configPath.textContent = loaded.path;
     if (loaded.status === 'new') {
       // First run: take over what the webview remembered, if anything.
-      config = writeConfig(loaded.config, settings, defaultHost);
+      config = {
+        ...writeConfig(loaded.config, settings, defaultHost),
+        presets: presetsToRaw(loadPresets(storage)),
+      };
       void Native.saveConfig(config).catch(() => undefined);
     } else {
       config = loaded.config;
@@ -184,6 +203,9 @@ if (Native) {
     };
   }
 }
+
+/** Saved presets, sorted by name. */
+let presets: Preset[] = config ? presetsFromRaw(config.presets) : loadPresets(storage);
 
 // The custom IR itself is not stored, so a stored "custom" cabinet cannot be restored.
 if (settings.params[P.Cabinet] === CABINET_CUSTOM)
@@ -345,6 +367,7 @@ const blocks: BlockDef[] = [
   },
 ];
 
+const knobs = new Map<P, Knob>();
 const knobPanel = $('knobs');
 for (const block of blocks) {
   const section = el('div', 'knob-block');
@@ -361,6 +384,7 @@ for (const block of blocks) {
       },
     });
     knob.setValue(settings.params[param] ?? spec(param).default);
+    knobs.set(param, knob);
     row.append(knob.element);
   }
   section.append(label, row);
@@ -1216,6 +1240,8 @@ latMeasureBtn.addEventListener('click', () => {
 });
 
 // ── Impulse responses ──────────────────────────────────────
+/** Whether an impulse response is loaded, so the custom cabinet can be chosen. */
+let irLoaded = false;
 async function loadIr(file: File): Promise<void> {
   try {
     await engine.loadIr(file.name, await file.arrayBuffer());
@@ -1226,6 +1252,7 @@ async function loadIr(file: File): Promise<void> {
   irName.textContent = file.name;
   irName.title = file.name;
   irName.classList.add('is-loaded');
+  irLoaded = true;
   cabinetButtons.setEnabled(CABINET_CUSTOM, true, file.name);
   cabinetButtons.select(CABINET_CUSTOM);
   setParam(P.Cabinet, CABINET_CUSTOM);
@@ -1266,6 +1293,121 @@ window.addEventListener('drop', (e) => {
   const file = e.dataTransfer?.files[0];
   if (file) void loadIr(file);
 });
+
+// ── Presets ────────────────────────────────────────────────
+/** The preset last loaded or saved, shown in the menu. */
+let currentPreset: string | null = null;
+/** Whether the delete button waits for a second click. */
+let deleteArmed = false;
+let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Writes the presets where the settings go: the settings file, or localStorage. */
+function keepPresets(): void {
+  if (config) {
+    config = { ...config, presets: presetsToRaw(presets) };
+    persist();
+  } else if (!storePresets(storage, presets)) {
+    say('Could not keep the presets: storage is full or turned off.', true);
+  }
+}
+
+/** Sets every parameter but bypass to the preset's. */
+function applyPreset(preset: Preset): void {
+  for (const sp of PARAMS) {
+    if (sp.index === P.Bypass) continue;
+    let v = preset.params[sp.index] ?? sp.default;
+    // The impulse response itself is not part of the preset.
+    if (sp.index === P.Cabinet && v === CABINET_CUSTOM && !irLoaded) v = sp.default;
+    settings.params[sp.index] = v;
+    engine.setParam(sp.index, v);
+    knobs.get(sp.index)?.setValue(v);
+  }
+  channelButtons.select(settings.params[P.Channel] ?? 0);
+  cabinetButtons.select(settings.params[P.Cabinet] ?? spec(P.Cabinet).default);
+  persist();
+}
+
+function renderSaveButton(): void {
+  const name = cleanName(presetName.value);
+  presetSave.disabled = !name;
+  presetSave.textContent = findPreset(presets, name) ? 'UPDATE' : 'SAVE';
+}
+
+function setDeleteArmed(armed: boolean): void {
+  clearTimeout(armTimer);
+  deleteArmed = armed;
+  presetDelete.classList.toggle('is-armed', armed);
+  presetDelete.textContent = armed ? 'SURE?' : 'DELETE';
+  presetDelete.title = armed ? 'Click again to delete this preset' : 'Delete this preset';
+  if (armed) {
+    armTimer = setTimeout(() => {
+      setDeleteArmed(false);
+    }, 3000);
+  }
+}
+
+/** Fills the preset menu; it shows the current preset, if there is one. */
+function renderPresets(): void {
+  setDeleteArmed(false);
+  const options = presets.map((p) => new Option(p.name, p.name));
+  if (presets.length === 0) {
+    options.unshift(new Option('No presets yet', '', true, true));
+  } else if (currentPreset === null) {
+    const prompt = new Option('Choose a preset…', '', true, true);
+    prompt.disabled = true;
+    options.unshift(prompt);
+  }
+  presetSelect.replaceChildren(...options);
+  if (currentPreset !== null) presetSelect.value = currentPreset;
+  presetSelect.disabled = presets.length === 0;
+  presetDelete.disabled = currentPreset === null;
+  renderSaveButton();
+}
+
+presetSelect.addEventListener('change', () => {
+  const preset = findPreset(presets, presetSelect.value);
+  if (!preset) return;
+  applyPreset(preset);
+  currentPreset = preset.name;
+  presetName.value = preset.name;
+  renderPresets();
+  const lostCabinet = preset.params[P.Cabinet] === CABINET_CUSTOM && !irLoaded;
+  say(
+    lostCabinet
+      ? `Preset loaded: ${preset.name}. It uses a custom IR: load one in the Cabinet menu.`
+      : `Preset loaded: ${preset.name}`,
+  );
+});
+
+presetDelete.addEventListener('click', () => {
+  if (currentPreset === null) return;
+  if (!deleteArmed) {
+    setDeleteArmed(true);
+    return;
+  }
+  const name = currentPreset;
+  presets = deletePreset(presets, name);
+  currentPreset = null;
+  keepPresets();
+  renderPresets();
+  presetSelect.focus();
+  say(`Preset deleted: ${name}`);
+});
+
+presetName.addEventListener('input', renderSaveButton);
+presetForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = cleanName(presetName.value);
+  if (!name) return;
+  const existed = findPreset(presets, name) !== undefined;
+  presets = savePreset(presets, name, settings.params);
+  currentPreset = findPreset(presets, name)?.name ?? name;
+  presetName.value = currentPreset;
+  keepPresets();
+  renderPresets();
+  say(`${existed ? 'Preset updated' : 'Preset saved'}: ${currentPreset}`);
+});
+renderPresets();
 
 // ── Help ───────────────────────────────────────────────────
 /** The audio setup for a bug report: what runs, or what Engage would open. */
