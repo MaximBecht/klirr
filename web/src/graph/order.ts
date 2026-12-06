@@ -41,7 +41,12 @@ function sourceOf(g: Graph, end: End, cables: readonly Cable[]): End {
 
 /** Whether a cable carries a mono or a stereo signal: what the node gives that it comes from. */
 export function signalChannels(g: Graph, cat: Catalogue, cable: Cable): Channels {
-  const source = sourceOf(g, cable.from, Object.values(g.cables));
+  return channelsFrom(g, cat, cable.from);
+}
+
+/** Whether the jack `end` gives a mono or a stereo signal; through a lane, what comes into it. */
+export function channelsFrom(g: Graph, cat: Catalogue, end: End): Channels {
+  const source = sourceOf(g, end, Object.values(g.cables));
   return g.nodes[source.id] ? (endInfo(g, cat, source)?.channels ?? 1) : 1;
 }
 

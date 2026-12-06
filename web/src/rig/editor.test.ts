@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  channelsFrom,
   flatten,
   graphFromDocument,
   graphToDocument,
@@ -457,6 +458,12 @@ describe('stereo', () => {
     editor.setConfig('reverb', 'stereo', true);
     expect([inside, after].map(carries)).toEqual([2, 2]);
     expect(carries(cableBetween('cab', lane))).toBe(1);
+    // The lane's jacks give it on, whether or not a cable takes it.
+    editor.disconnect(after);
+    const gives = (port: string, inner = {}) =>
+      channelsFrom(editor.graph, cat, { id: lane, port, ...inner });
+    expect(gives('in', { inner: true })).toBe(1);
+    expect(gives('out')).toBe(2);
   });
 
   it('keeps the cables when a node switches, and tells the engine what it has then', () => {

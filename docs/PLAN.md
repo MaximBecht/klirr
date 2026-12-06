@@ -254,9 +254,10 @@ Stereo: the guitar, amps, cabinets and NAM models are mono; what comes after the
 stereo. A delay, reverb, mixer, EQ, gate or A/B-Y is mono or stereo as its *Channels* setting
 says. New delays, reverbs and mixers start in stereo, and so does a node that is put into a
 stereo cable; stored ones stay as they are, so old rigs sound the same. The Output is always
-stereo, and plays a mono cable on both sides. A stereo cable is drawn with two strands, and the
-inspector says when one goes into a mono jack, which makes both sides one. The amp view plays
-the default rig, which is mono.
+stereo, and plays a mono cable on both sides. Stereo is drawn in pairs: a stereo jack has two
+sockets, a stereo cable two strands and two plugs (one where it goes into a mono jack, which
+makes both sides one; the inspector says so too). A lane's jacks look like the signal that goes
+through them. The amp view plays the default rig, which is mono.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 

@@ -400,6 +400,7 @@ test('the rig plays in stereo', async ({ app: page }) => {
   await page.getByRole('group', { name: 'Add a node' }).getByText('Mixer').click();
   await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
   await expect(page.locator('.rig-cable.is-stereo')).toHaveCount(1);
+  await expect(page.locator('.rig-jack.is-twin')).toHaveCount(2); // both ends of that cable
   await inspector.getByLabel('Pan 1').fill('-100');
   await inspector.getByLabel('Pan 1').press('Enter');
   await page.waitForTimeout(300);
