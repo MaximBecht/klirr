@@ -3,7 +3,7 @@
 //!
 //! cpal opens input and output as two streams with their own callbacks. The input callback
 //! pushes the selected channel into a lock-free ring; the output callback pulls from it, runs
-//! the engine and writes every output channel. The ring is part of the latency, so the
+//! the rig and writes every output channel. The ring is part of the latency, so the
 //! [`Processor`] keeps it as short as it safely can:
 //!
 //! - The streams start with an arbitrary offset between their callbacks. Once per window the
@@ -18,7 +18,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use klirr_dsp::{CustomIr, Engine, Param};
+use klirr_dsp::{CustomIr, Param};
+use klirr_rig::{Handle, Patch, Rig};
 
 use crate::probe::{LoopbackProbe, ProbeResult};
 use crate::tone::TestTone;
@@ -46,12 +47,30 @@ pub enum Command {
     Ir(Box<CustomIr>),
     /// Fade the test tone in (true) or out (false); see [`crate::tone`].
     TestTone(bool),
-    /// Switch the tuner; see [`klirr_dsp::Engine::set_tuner`].
+    /// Switch the tuner; see [`klirr_rig::Rig::set_tuner`].
     Tuner {
         /// Whether it listens.
         on: bool,
         /// Whether the amp is silent meanwhile.
         mute: bool,
+    },
+    /// Re-patch the rig. The graph it replaces comes back as [`Event::Retired`].
+    Patch(Box<Patch>),
+    /// Set a node's parameter (see [`klirr_rig::RigControl::set_param`]).
+    NodeParam {
+        /// The node.
+        handle: Handle,
+        /// The parameter's index.
+        index: usize,
+        /// The value.
+        value: f32,
+    },
+    /// Bypass or engage a node.
+    NodeBypass {
+        /// The node.
+        handle: Handle,
+        /// Whether it is bypassed.
+        bypass: bool,
     },
 }
 
@@ -62,6 +81,8 @@ pub enum Event {
     Probe(ProbeResult),
     /// An IR the engine no longer uses, for the main thread to free.
     Freed(Box<CustomIr>),
+    /// Graphs a re-patch replaced, with the processors of removed nodes, to free.
+    Retired(Box<Patch>),
 }
 
 /// Figures the audio threads publish for the main thread. Reading them costs the audio
@@ -121,10 +142,10 @@ impl Stats {
     }
 }
 
-/// The output side's processing: owns the engine, the reading end of the ring and the probe.
+/// The output side's processing: owns the rig, the reading end of the ring and the probe.
 /// Real-time safe: [`Processor::process`] never allocates, locks or blocks.
 pub struct Processor {
-    engine: Engine,
+    engine: Rig,
     input: rtrb::Consumer<f32>,
     commands: rtrb::Consumer<Command>,
     events: rtrb::Producer<Event>,
@@ -150,7 +171,7 @@ pub struct Processor {
 impl Processor {
     /// A processor reading from `input`, keeping at least `margin` frames of slack.
     pub fn new(
-        engine: Engine,
+        engine: Rig,
         input: rtrb::Consumer<f32>,
         commands: rtrb::Consumer<Command>,
         events: rtrb::Producer<Event>,
@@ -198,8 +219,20 @@ impl Processor {
                 }
                 Command::TestTone(on) => self.tone.set(on),
                 Command::Tuner { on, mute } => self.engine.set_tuner(on, mute),
+                Command::Patch(patch) => self.engine.submit(patch),
+                Command::NodeParam {
+                    handle,
+                    index,
+                    value,
+                } => {
+                    self.engine.set_node_param(handle, index, value);
+                }
+                Command::NodeBypass { handle, bypass } => {
+                    self.engine.set_node_bypass(handle, bypass);
+                }
             }
         }
+        self.send_retired();
 
         let n = out.len();
         let level = self.input.slots();
@@ -283,6 +316,15 @@ impl Processor {
         self.advance_window(n);
     }
 
+    /// Sends replaced graphs back to be freed. The ring has room for every patch that can be
+    /// queued; if it were ever full, the graph would be freed here, which is slow but
+    /// harmless.
+    fn send_retired(&mut self) {
+        if let Some(retired) = self.engine.take_retired() {
+            let _ = self.events.push(Event::Retired(retired));
+        }
+    }
+
     fn advance_window(&mut self, frames: usize) {
         self.window_pos += frames;
         if self.window_pos >= self.window_len {
@@ -342,7 +384,7 @@ mod tests {
             let (event_tx, events) = rtrb::RingBuffer::new(4);
             let stats = Arc::new(Stats::default());
             let processor = Processor::new(
-                Engine::new(SR as f32),
+                klirr_rig::Rig::new(SR as f32),
                 consumer,
                 command_rx,
                 event_tx,
@@ -498,6 +540,54 @@ mod tests {
         rig.render(128);
         // The previous (empty) IR comes back to be freed off the audio thread.
         assert!(matches!(rig.events.pop(), Ok(Event::Freed(_))));
+    }
+
+    #[test]
+    fn patches_and_node_changes_reach_the_running_rig() {
+        let mut rig = Rig::new(0, 300);
+        // A control half of its own compiles like the processor's: both start from the
+        // default rig, so they hand out the same handles.
+        let (_, mut control) = klirr_rig::Rig::with_control(SR as f32);
+        let mut description = klirr_rig::default_description();
+        description
+            .cables
+            .retain(|c| c.from.node != "amp" && c.to.node != "amp");
+        description.cables.push(klirr_graph::Cable {
+            from: klirr_graph::Endpoint {
+                node: "gate".into(),
+                port: "out".into(),
+            },
+            to: klirr_graph::Endpoint {
+                node: "cab".into(),
+                port: "in".into(),
+            },
+        });
+        rig.commands
+            .push(Command::Patch(control.compile(&description).unwrap()))
+            .unwrap();
+        let (handle, index) = control.set_param("output", "level_db", -60.0).unwrap();
+        rig.commands
+            .push(Command::NodeParam {
+                handle,
+                index,
+                value: -60.0,
+            })
+            .unwrap();
+        let handle = control.set_bypass("cab", true).unwrap();
+        rig.commands
+            .push(Command::NodeBypass {
+                handle,
+                bypass: true,
+            })
+            .unwrap();
+        let mut out = vec![0.0; 128];
+        for _ in 0..20 {
+            rig.capture(128);
+            rig.processor.process(&mut out);
+        }
+        // The amp is gone and the cabinet bypassed: no amp or cabinet latency left.
+        assert_eq!(rig.processor.engine.latency_samples(), 0);
+        assert!(matches!(rig.events.pop(), Ok(Event::Retired(_))));
     }
 
     #[test]

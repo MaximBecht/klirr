@@ -22,7 +22,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, RunEvent, State};
 
-use audio::{Audio, Event, MeasureReply, StartRequest, Started};
+use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started};
 use config::{Config, Status, Store};
 
 /// An audio host, for the driver menu.
@@ -213,6 +213,29 @@ fn set_params(audio: State<'_, Audio>, changes: Vec<(u32, f32)>) -> Result<(), S
             .filter_map(|(i, v)| Param::from_index(i).map(|p| (p, v)))
             .collect(),
     )
+}
+
+/// Replaces the rig graph with a JSON description (nodes and cables, lanes flattened).
+#[tauri::command(async)]
+fn set_topology(audio: State<'_, Audio>, description: String) -> Result<(), String> {
+    audio.set_topology(description)
+}
+
+/// Sets parameter `param` of rig node `node`; unknown nodes and parameters are ignored.
+#[tauri::command]
+fn set_node_param(
+    audio: State<'_, Audio>,
+    node: String,
+    param: String,
+    value: f32,
+) -> Result<(), String> {
+    audio.change_node(NodeChange::Param(node, param, value))
+}
+
+/// Bypasses (footswitch off) or engages rig node `node`.
+#[tauri::command]
+fn set_node_bypass(audio: State<'_, Audio>, node: String, bypass: bool) -> Result<(), String> {
+    audio.change_node(NodeChange::Bypass(node, bypass))
 }
 
 /// A custom IR: the raw body holds little-endian f32 samples, the `x-sample-rate` header
@@ -411,6 +434,9 @@ fn main() {
             start,
             stop,
             set_params,
+            set_topology,
+            set_node_param,
+            set_node_bypass,
             load_ir,
             measure,
             test_tone,

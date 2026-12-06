@@ -1,0 +1,439 @@
+//! The rig against the fixed engine, and the rig graph's real-time behaviour.
+
+use klirr_dsp::{CustomIr, Engine, Param};
+use klirr_rig::{Description, Rig, catalogue_json, default_description};
+
+const SR: f32 = 48_000.0;
+
+fn secs(s: f32) -> usize {
+    (s * SR) as usize
+}
+
+fn noise(len: usize, seed: u32) -> Vec<f32> {
+    let mut s = seed;
+    (0..len)
+        .map(|_| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+        })
+        .collect()
+}
+
+/// Plucked notes with decaying harmonics, plus a little hiss.
+fn plucks(len: usize) -> Vec<f32> {
+    let notes = [82.4_f32, 110.0, 146.8, 196.0, 246.9, 329.6];
+    let note_len = secs(0.35);
+    let hiss = noise(len, 7);
+    (0..len)
+        .map(|n| {
+            let note = notes[(n / note_len) % notes.len()];
+            let t = (n % note_len) as f32 / SR;
+            let env = (-t * 6.0).exp();
+            let tone: f32 = (1..=8)
+                .map(|h| (std::f32::consts::TAU * note * h as f32 * t).sin() / h as f32)
+                .sum();
+            0.25 * env * tone + 0.001 * hiss[n]
+        })
+        .collect()
+}
+
+fn sine(freq: f32, amplitude: f32, len: usize) -> Vec<f32> {
+    (0..len)
+        .map(|n| amplitude * (std::f32::consts::TAU * freq * n as f32 / SR).sin())
+        .collect()
+}
+
+fn render_rig(rig: &mut Rig, input: &[f32], block: usize) -> Vec<f32> {
+    let mut out = vec![0.0; input.len()];
+    for (i, o) in input.chunks(block).zip(out.chunks_mut(block)) {
+        rig.process(i, o);
+    }
+    out
+}
+
+fn render_engine(engine: &mut Engine, input: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0; input.len()];
+    engine.process(input, &mut out);
+    out
+}
+
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+/// Largest second difference: tiny for smooth signals, large at clicks.
+fn max_second_diff(x: &[f32]) -> f32 {
+    x.windows(3)
+        .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+const SETTINGS: [&[(Param, f32)]; 4] = [
+    &[],
+    &[
+        (Param::GateThresholdDb, -60.0),
+        (Param::Channel, 1.0),
+        (Param::Gain, 0.7),
+        (Param::BassDb, 6.0),
+        (Param::MidDb, -4.0),
+        (Param::TrebleDb, 3.0),
+        (Param::Cabinet, 2.0),
+        (Param::DelayTimeMs, 120.0),
+        (Param::DelayFeedback, 0.5),
+        (Param::DelayMix, 0.4),
+        (Param::ReverbMix, 0.3),
+    ],
+    &[
+        (Param::Channel, 2.0),
+        (Param::Gain, 1.0),
+        (Param::MasterDb, 12.0),
+        (Param::InputGainDb, 12.0),
+        (Param::Cabinet, 0.0),
+    ],
+    &[
+        (Param::Channel, 0.0),
+        (Param::Gain, 0.2),
+        (Param::MasterDb, -20.0),
+        (Param::ReverbSize, 0.9),
+        (Param::ReverbDamping, 0.1),
+        (Param::ReverbMix, 0.8),
+        (Param::Bypass, 1.0),
+    ],
+];
+
+/// The default rig sounds like the fixed chain of `klirr_dsp::Engine`, with the settings
+/// applied settled and while they glide (the amp channel switch warms up and crossfades).
+///
+/// The amp node owns the master volume, so it now comes before the cabinet instead of after
+/// it: settled, that is the same up to float rounding; while the master glides, its ramp
+/// runs one cabinet latency (32 samples) earlier. So the master is settled first here.
+#[test]
+fn default_rig_sounds_like_the_engine() {
+    let input = plucks(secs(2.0));
+    for (n, settings) in SETTINGS.iter().enumerate() {
+        for settle in [true, false] {
+            let mut engine = Engine::new(SR);
+            let mut rig = Rig::new(SR);
+            let (master, others): (Vec<_>, Vec<_>) =
+                settings.iter().partition(|(p, _)| *p == Param::MasterDb);
+            for &(p, v) in master.iter().chain(&others) {
+                engine.set_param(p, v);
+                rig.set_param(p, v);
+                assert_eq!(rig.param(p), engine.param(p));
+                if p == Param::MasterDb {
+                    engine.reset();
+                    rig.reset();
+                }
+            }
+            if settle {
+                engine.reset();
+                rig.reset();
+            }
+            let expected = render_engine(&mut engine, &input);
+            let got = render_rig(&mut rig, &input, 128);
+            // Only the order of the master volume and the cabinet differs (the amp node owns
+            // its master), which is the same up to float rounding.
+            let diff = max_diff(&got, &expected);
+            assert!(
+                diff < 1e-5,
+                "settings {n} (settled: {settle}): differs by {diff}"
+            );
+            assert!(rms(&expected) > 1e-3);
+            assert_eq!(rig.latency_samples(), engine.latency_samples());
+            let (m1, m2) = (rig.take_meters(), engine.take_meters());
+            assert_eq!(m1.input_peak, m2.input_peak);
+            assert!((m1.output_peak - m2.output_peak).abs() < 1e-5);
+            assert_eq!(m1.gate_open, m2.gate_open);
+            assert!((m1.limiter_reduction_db - m2.limiter_reduction_db).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+fn tuner_and_custom_ir_work_like_the_engine() {
+    let mut engine = Engine::new(SR);
+    let mut rig = Rig::new(SR);
+    for e in [&mut engine as &mut dyn FnMutTarget, &mut rig] {
+        e.setup();
+    }
+    let input = sine(196.0, 0.3, secs(0.5));
+    let expected = render_engine(&mut engine, &input);
+    let got = render_rig(&mut rig, &input, 128);
+    assert!(max_diff(&got, &expected) < 1e-5);
+    let (m1, m2) = (rig.take_meters(), engine.take_meters());
+    assert_eq!(m1.pitch, m2.pitch);
+    assert!(m1.pitch.is_some());
+
+    // A prepared IR swaps in like the engine's.
+    let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 300.0).exp()).collect();
+    let mut a = CustomIr::new(&ir, 44_100.0, SR).unwrap();
+    let mut b = CustomIr::new(&ir, 44_100.0, SR).unwrap();
+    assert!(engine.swap_custom_ir(&mut a));
+    assert!(rig.swap_custom_ir(&mut b));
+    let mut wrong = CustomIr::new(&ir, 44_100.0, 44_100.0).unwrap();
+    assert!(!rig.swap_custom_ir(&mut wrong));
+    engine.set_tuner(false, false);
+    rig.set_tuner(false, false);
+    engine.reset();
+    rig.reset();
+    let input = plucks(secs(0.5));
+    assert!(
+        max_diff(
+            &render_rig(&mut rig, &input, 64),
+            &render_engine(&mut engine, &input)
+        ) < 1e-5
+    );
+}
+
+trait FnMutTarget {
+    fn setup(&mut self);
+}
+
+impl FnMutTarget for Engine {
+    fn setup(&mut self) {
+        self.set_param(Param::Cabinet, 3.0);
+        self.set_tuner(true, false);
+        let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 200.0).exp()).collect();
+        self.load_custom_ir(&ir, 44_100.0).unwrap();
+    }
+}
+
+impl FnMutTarget for Rig {
+    fn setup(&mut self) {
+        self.set_param(Param::Cabinet, 3.0);
+        self.set_tuner(true, false);
+        let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 200.0).exp()).collect();
+        self.load_custom_ir(&ir, 44_100.0).unwrap();
+    }
+}
+
+/// A rig with parallel paths, stereo nodes and every node type.
+fn big_rig() -> Description {
+    Description::from_json(
+        r#"{
+        "nodes": [
+            { "id": "in", "type": "input", "params": { "trim_db": 3 } },
+            { "id": "gate", "type": "gate", "params": { "threshold_db": -70 } },
+            { "id": "split", "type": "split" },
+            { "id": "amp", "type": "amp", "params": { "channel": 1, "gain": 0.7 } },
+            { "id": "cab", "type": "cab", "params": { "cabinet": 2 } },
+            { "id": "eq", "type": "eq", "config": { "stereo": true }, "params": { "mid_db": 4 } },
+            { "id": "dly", "type": "delay", "config": { "stereo": true },
+              "params": { "time_ms": 140, "feedback": 0.5, "mix": 0.4 } },
+            { "id": "mix", "type": "mix", "config": { "inputs": 3, "stereo": true },
+              "params": { "in2_db": -6 } },
+            { "id": "verb", "type": "reverb", "config": { "stereo": true } },
+            { "id": "out", "type": "output", "config": { "stereo": true }, "params": { "level_db": -3 } }
+        ],
+        "cables": [
+            { "from": { "node": "in", "port": "out" }, "to": { "node": "gate", "port": "in" } },
+            { "from": { "node": "gate", "port": "out" }, "to": { "node": "split", "port": "in" } },
+            { "from": { "node": "split", "port": "out_a" }, "to": { "node": "amp", "port": "in" } },
+            { "from": { "node": "amp", "port": "out" }, "to": { "node": "cab", "port": "in" } },
+            { "from": { "node": "cab", "port": "out" }, "to": { "node": "mix", "port": "in" } },
+            { "from": { "node": "split", "port": "out_b" }, "to": { "node": "eq", "port": "in" } },
+            { "from": { "node": "eq", "port": "out" }, "to": { "node": "dly", "port": "in" } },
+            { "from": { "node": "dly", "port": "out" }, "to": { "node": "mix", "port": "in2" } },
+            { "from": { "node": "mix", "port": "out" }, "to": { "node": "verb", "port": "in" } },
+            { "from": { "node": "verb", "port": "out" }, "to": { "node": "out", "port": "in" } }
+        ]
+    }"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn output_is_independent_of_block_size() {
+    let input = plucks(secs(1.5));
+    let render = |block: usize| {
+        let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+        rig.install(control.compile(&big_rig()).unwrap());
+        let mut left = vec![0.0; input.len()];
+        let mut right = vec![0.0; input.len()];
+        let mut done = 0;
+        let switch_at = secs(0.5);
+        let repatch_at = secs(1.0);
+        while done < input.len() {
+            let mut n = block.min(input.len() - done);
+            for at in [switch_at, repatch_at] {
+                if done < at && done + n > at {
+                    n = at - done;
+                }
+            }
+            if done == switch_at {
+                let (h, i) = control.set_param("amp", "channel", 2.0).unwrap();
+                rig.set_node_param(h, i, 2.0);
+                rig.set_node_bypass(control.set_bypass("dly", true).unwrap(), true);
+            }
+            if done == repatch_at {
+                let mut d = big_rig();
+                d.nodes[1].bypass = true;
+                rig.submit(control.compile(&d).unwrap());
+            }
+            let (l, r) = (&mut left[done..done + n], &mut right[done..done + n]);
+            rig.process_channels(&[&input[done..done + n]], &mut [l, r]);
+            done += n;
+        }
+        (left, right)
+    };
+    let reference = render(input.len());
+    assert!(rms(&reference.0) > 1e-3 && rms(&reference.1) > 1e-3);
+    for block in [1, 37, 128, 1024] {
+        assert!(
+            render(block) == reference,
+            "block size {block} changed the output"
+        );
+    }
+}
+
+#[test]
+fn a_delay_tail_survives_a_cable_edit() {
+    let json = |with_eq: bool| {
+        let eq = if with_eq {
+            r#"{ "id": "eq", "type": "eq" },"#
+        } else {
+            ""
+        };
+        let after_delay = if with_eq { "eq" } else { "out" };
+        let eq_cable = if with_eq {
+            r#",{ "from": { "node": "eq", "port": "out" }, "to": { "node": "out", "port": "in" } }"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{ "nodes": [
+                {{ "id": "in", "type": "input" }},
+                {{ "id": "dly", "type": "delay", "params": {{ "time_ms": 100, "feedback": 0.7, "mix": 1 }} }},
+                {eq}
+                {{ "id": "out", "type": "output" }} ],
+              "cables": [
+                {{ "from": {{ "node": "in", "port": "out" }}, "to": {{ "node": "dly", "port": "in" }} }},
+                {{ "from": {{ "node": "dly", "port": "out" }}, "to": {{ "node": "{after_delay}", "port": "in" }} }}
+                {eq_cable} ] }}"#
+        )
+    };
+    let (mut rig, mut control) = Rig::with_control(SR);
+    rig.install(control.compile_json(&json(false)).unwrap());
+    let mut input = vec![0.0; secs(0.3)];
+    input[0] = 0.5;
+    render_rig(&mut rig, &input, 128);
+    rig.submit(control.compile_json(&json(true)).unwrap());
+    let tail = render_rig(&mut rig, &vec![0.0; secs(0.5)], 128);
+    let echoes = tail[secs(0.02)..]
+        .iter()
+        .fold(0.0_f32, |m, v| m.max(v.abs()));
+    assert!(
+        echoes > 0.02,
+        "the echoes go on after the re-patch: {echoes}"
+    );
+    assert!(max_second_diff(&tail) < 0.3, "no click at the swap");
+    assert!(rig.take_retired().is_some());
+}
+
+#[test]
+fn bypass_is_click_free() {
+    let (mut rig, mut control) = Rig::with_control(SR);
+    let mut d = default_description();
+    d.node_mut("amp").unwrap().params.insert("gain".into(), 1.0);
+    d.node_mut("amp")
+        .unwrap()
+        .params
+        .insert("channel".into(), 2.0);
+    rig.install(control.compile(&d).unwrap());
+    let input = sine(220.0, 0.3, secs(1.0));
+    let mut out = Vec::new();
+    for (k, chunk) in input.chunks(secs(0.25)).enumerate() {
+        let on = k % 2 == 0;
+        for id in ["amp", "cab"] {
+            let h = control.set_bypass(id, on).unwrap();
+            assert!(rig.set_node_bypass(h, on));
+        }
+        out.extend(render_rig(&mut rig, chunk, 128));
+    }
+    // The steady parts set the bar: a click would stick out far above it.
+    let steady = [secs(0.1)..secs(0.24), secs(0.35)..secs(0.49)]
+        .into_iter()
+        .map(|r| max_second_diff(&out[r]))
+        .fold(0.0, f32::max);
+    let worst = max_second_diff(&out[secs(0.05)..]);
+    assert!(worst < steady * 2.0, "switching: {worst}, steady: {steady}");
+}
+
+#[test]
+fn never_produces_nan_or_inf() {
+    let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+    rig.install(control.compile(&big_rig()).unwrap());
+    for (id, name) in [
+        ("in", "trim_db"),
+        ("amp", "gain"),
+        ("amp", "master_db"),
+        ("dly", "feedback"),
+        ("mix", "in_db"),
+        ("out", "level_db"),
+    ] {
+        let (h, i) = control.set_param(id, name, 1e9).unwrap();
+        rig.set_node_param(h, i, 1e9);
+        rig.set_node_param(h, i, f32::NAN);
+        rig.set_node_param(h, i, f32::INFINITY);
+    }
+    let mut input = noise(secs(1.0), 3);
+    input[100] = f32::NAN;
+    input[200] = f32::INFINITY;
+    input[300] = 1e30;
+    let mut l = vec![0.0; input.len()];
+    let mut r = vec![0.0; input.len()];
+    rig.process_channels(&[&input], &mut [&mut l, &mut r]);
+    assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() <= 1.0));
+    assert!(rms(&l[secs(0.5)..]) > 1e-3, "keeps playing");
+}
+
+#[test]
+fn unknown_types_and_bad_configs_are_refused() {
+    let (_, mut control) = Rig::with_control(SR);
+    let mut d = default_description();
+    d.nodes[2].node_type = "fuzz".into();
+    assert!(control.compile(&d).is_err());
+    let mut d = default_description();
+    d.nodes[2]
+        .config
+        .insert("stereo".into(), klirr_graph::ConfigValue::Bool(true));
+    assert!(control.compile(&d).is_err());
+    let mut d = default_description();
+    d.nodes[2].params.insert("volume".into(), 1.0);
+    assert!(control.compile(&d).is_err());
+    // The control side still describes the default rig.
+    assert_eq!(control.description(), &default_description());
+}
+
+#[test]
+fn catalogue_matches_the_global_params() {
+    let v: serde_json::Value = serde_json::from_str(&catalogue_json()).unwrap();
+    for param in Param::ALL {
+        let Some((_, kind, name)) = klirr_rig::global_param(param) else {
+            continue;
+        };
+        let t = v["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["type"] == kind.key())
+            .unwrap();
+        let p = t["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap();
+        let info = param.info();
+        assert_eq!(p["min"].as_f64().unwrap() as f32, info.min, "{name}");
+        assert_eq!(p["max"].as_f64().unwrap() as f32, info.max, "{name}");
+        assert_eq!(p["stepped"], info.stepped);
+    }
+}

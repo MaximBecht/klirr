@@ -1,0 +1,62 @@
+//! The audio thread never allocates or frees: processing, parameter and bypass changes and
+//! re-patching, counted by a global allocator. Its own test binary with one test, so no other
+//! test allocates meanwhile.
+
+use std::alloc::System;
+
+use klirr_dsp::Param;
+use klirr_rig::{Rig, default_description};
+use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+
+#[global_allocator]
+static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+#[test]
+fn the_audio_thread_never_allocates() {
+    let (mut rig, mut control) = Rig::with_channels(48_000.0, 1, 2);
+    let mut stereo = default_description();
+    for id in ["delay", "reverb", "output"] {
+        stereo
+            .node_mut(id)
+            .unwrap()
+            .config
+            .insert("stereo".into(), klirr_graph::ConfigValue::Bool(true));
+    }
+    stereo
+        .node_mut("delay")
+        .unwrap()
+        .params
+        .insert("mix".into(), 0.5);
+    let patch = control.compile(&stereo).unwrap();
+    let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
+    let delay = control.handle("delay").unwrap();
+    let input: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+    let mut left = vec![0.0; 4096];
+    let mut right = vec![0.0; 4096];
+    rig.set_tuner(true, false);
+    // Warm up once (lazy one-time set-up in the standard library, if any).
+    rig.process_channels(&[&input[..256]], &mut [&mut left[..256], &mut right[..256]]);
+
+    let region = Region::new(GLOBAL);
+    rig.submit(patch);
+    for (k, chunk) in input.chunks(100).enumerate() {
+        let n = chunk.len();
+        let o = k * 100;
+        rig.process_channels(&[chunk], &mut [&mut left[o..o + n], &mut right[o..o + n]]);
+        rig.set_param(Param::Gain, 0.3 + 0.01 * k as f32);
+        rig.set_param(Param::Channel, (k % 3) as f32);
+        rig.set_node_param(amp_gain, gain_index, 0.5);
+        rig.set_node_bypass(delay, k % 4 == 0);
+        let _ = rig.take_meters();
+    }
+    let retired = rig.take_retired();
+    let stats = region.change();
+    assert_eq!(stats.allocations, 0, "{stats:?}");
+    assert_eq!(stats.reallocations, 0, "{stats:?}");
+    assert_eq!(stats.deallocations, 0, "{stats:?}");
+    assert!(
+        retired.is_some(),
+        "the old graph came back to be freed here"
+    );
+    assert!(left.iter().chain(&right).all(|v| v.is_finite()));
+}

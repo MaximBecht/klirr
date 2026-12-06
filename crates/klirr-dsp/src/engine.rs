@@ -1,7 +1,6 @@
 //! The complete amp: all stages chained, with parameters and meters.
 
-use crate::amp::{AmpChannel, Channel};
-use crate::biquad::{Biquad, Coeffs};
+use crate::amp::{AmpStage, Channel};
 use crate::cabinet::{Cabinet, CabinetStage, CustomIr, IrError, prepare_custom_ir};
 use crate::delay::Delay;
 use crate::gate::Gate;
@@ -14,13 +13,7 @@ use crate::tuner::{Pitch, Tuner};
 use crate::util::{db_to_gain, gain_to_db};
 
 const GAIN_SMOOTH_MS: f32 = 20.0;
-const CHANNEL_CROSSFADE_MS: f32 = 10.0;
-/// A newly selected channel first runs silently for this long, so its filters have settled
-/// before it becomes audible (otherwise the switch would click).
-const CHANNEL_WARMUP_MS: f32 = 10.0;
 const BYPASS_FADE_MS: f32 = 10.0;
-/// High-pass before the amp; individual channels add tighter filters of their own.
-const INPUT_HIGHPASS_HZ: f32 = 70.0;
 
 /// Levels measured since the last [`Engine::take_meters`] call.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,14 +37,7 @@ pub struct Engine {
     values: [f32; Param::COUNT],
     input_gain: Smoothed,
     gate: Gate,
-    highpass: Biquad,
-    channels: [AmpChannel; 3],
-    channel_weights: [Smoothed; 3],
-    active_channel: usize,
-    /// Channel being warmed up before the crossfade, with the samples left.
-    pending_channel: Option<(usize, u32)>,
-    warmup_samples: u32,
-    gain: Smoothed,
+    amp: AmpStage,
     tone: ToneStack,
     cabinet: CabinetStage,
     master: Smoothed,
@@ -83,13 +69,7 @@ impl Engine {
             values: [0.0; Param::COUNT],
             input_gain: Smoothed::new(1.0, GAIN_SMOOTH_MS, sr),
             gate: Gate::new(crate::gate::OFF_DB, sr),
-            highpass: Biquad::new(Coeffs::highpass(INPUT_HIGHPASS_HZ, 0.6, sr)),
-            channels: Channel::ALL.map(|c| AmpChannel::new(c, sr)),
-            channel_weights: std::array::from_fn(|_| Smoothed::new(0.0, CHANNEL_CROSSFADE_MS, sr)),
-            active_channel: 0,
-            pending_channel: None,
-            warmup_samples: (CHANNEL_WARMUP_MS / 1000.0 * sr) as u32,
-            gain: Smoothed::new(0.5, GAIN_SMOOTH_MS, sr),
+            amp: AmpStage::new(sr),
             tone: ToneStack::new(sr),
             cabinet: CabinetStage::new(Cabinet::Off, sr),
             master: Smoothed::new(1.0, GAIN_SMOOTH_MS, sr),
@@ -102,7 +82,6 @@ impl Engine {
             input_peak: 0.0,
             output_peak: 0.0,
         };
-        engine.activate_channel(0);
         for p in Param::ALL {
             engine.set_param(p, p.info().default);
         }
@@ -117,7 +96,7 @@ impl Engine {
 
     /// Processing latency in samples (oversampling filters + cabinet convolution).
     pub fn latency_samples(&self) -> usize {
-        crate::oversample::LATENCY + CabinetStage::LATENCY
+        AmpStage::LATENCY + CabinetStage::LATENCY
     }
 
     /// Sets a parameter. Values are clamped to the parameter's range; NaN is ignored.
@@ -131,8 +110,8 @@ impl Engine {
         match param {
             Param::InputGainDb => self.input_gain.set_target(db_to_gain(v)),
             Param::GateThresholdDb => self.gate.set_threshold_db(v),
-            Param::Channel => self.select_channel(Channel::from_value(v) as usize),
-            Param::Gain => self.gain.set_target(v),
+            Param::Channel => self.amp.select(Channel::from_value(v)),
+            Param::Gain => self.amp.set_gain(v),
             Param::BassDb | Param::MidDb | Param::TrebleDb => {
                 let (b, m, t) = (val(Param::BassDb), val(Param::MidDb), val(Param::TrebleDb));
                 self.tone.set_gains_db(b, m, t);
@@ -156,26 +135,6 @@ impl Engine {
                 self.reverb.set(s, d, m);
             }
             Param::Bypass => self.bypass.set_target(v),
-        }
-    }
-
-    fn select_channel(&mut self, channel: usize) {
-        if channel == self.active_channel {
-            self.pending_channel = None;
-        } else if self.channel_weights[channel].value() > 0.0 {
-            // Still audible from a recent switch: its state is warm, crossfade right away.
-            self.pending_channel = None;
-            self.activate_channel(channel);
-        } else {
-            self.channels[channel].reset();
-            self.pending_channel = Some((channel, self.warmup_samples));
-        }
-    }
-
-    fn activate_channel(&mut self, channel: usize) {
-        self.active_channel = channel;
-        for (i, w) in self.channel_weights.iter_mut().enumerate() {
-            w.set_target(if i == channel { 1.0 } else { 0.0 });
         }
     }
 
@@ -224,27 +183,17 @@ impl Engine {
 
     /// Clears all audio state (tails, filters) and jumps every parameter to its target.
     pub fn reset(&mut self) {
-        if let Some((channel, _)) = self.pending_channel.take() {
-            self.activate_channel(channel);
-        }
         for s in [
             &mut self.input_gain,
-            &mut self.gain,
             &mut self.master,
             &mut self.bypass,
             &mut self.tuner_mute,
-        ]
-        .into_iter()
-        .chain(self.channel_weights.iter_mut())
-        {
+        ] {
             let t = s.target();
             s.set_immediate(t);
         }
         self.gate.reset();
-        self.highpass.reset();
-        for c in &mut self.channels {
-            c.reset();
-        }
+        self.amp.reset();
         self.tone.reset();
         self.cabinet.reset();
         self.delay.reset();
@@ -293,33 +242,7 @@ impl Engine {
         self.input_peak = self.input_peak.max(trimmed.abs());
         self.tuner.process(trimmed);
         let gated = self.gate.process(trimmed);
-        let filtered = self.highpass.process(gated);
-
-        let gain = self.gain.tick();
-        let mut amp = 0.0;
-        for (channel, weight) in self
-            .channels
-            .iter_mut()
-            .zip(self.channel_weights.iter_mut())
-        {
-            if weight.value() == 0.0 && weight.target() == 0.0 {
-                continue;
-            }
-            let w = weight.tick();
-            let (drive, makeup) = channel.drive_and_makeup(gain);
-            amp += w * channel.process(filtered, drive, makeup);
-        }
-        if let Some((index, left)) = self.pending_channel {
-            let channel = &mut self.channels[index];
-            let (drive, makeup) = channel.drive_and_makeup(gain);
-            channel.process(filtered, drive, makeup); // silent warm-up
-            if left <= 1 {
-                self.pending_channel = None;
-                self.activate_channel(index);
-            } else {
-                self.pending_channel = Some((index, left - 1));
-            }
-        }
+        let amp = self.amp.process(gated);
 
         let toned = self.tone.process(amp);
         let cab = self.cabinet.process(toned);

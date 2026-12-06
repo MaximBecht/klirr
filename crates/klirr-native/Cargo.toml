@@ -10,9 +10,13 @@ publish = false
 
 [dependencies]
 klirr-dsp = { path = "../klirr-dsp" }
+klirr-rig = { path = "../klirr-rig" }
 cpal = "0.18"
 rtrb = "0.4"
 hound = "3.5"
+
+[dev-dependencies]
+klirr-graph = { path = "../klirr-graph" }
 
 [target.'cfg(windows)'.dependencies]
 # WASAPI exclusive mode, through safe bindings (this crate stays free of unsafe code).
