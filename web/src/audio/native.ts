@@ -3,8 +3,10 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { DesktopConfig, LoadedConfig } from '../config';
+import type { FlatGraph } from '../graph';
 import type { NativeDiagnostics } from '../report';
 import { decodeIr } from './ir';
+import { NodeChanges } from './node-changes';
 import type {
   AmpEngine,
   Devices,
@@ -124,7 +126,11 @@ export class NativeEngine implements AmpEngine {
   /** Counts starts and stops, so a late reply or event of an earlier run is ignored. */
   private generation = 0;
   private pending = new Map<number, number>();
+  private readonly pendingNodes = new NodeChanges();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private nodeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Rig changes on their way, one after the other: a node's change must not pass its graph. */
+  private rigCalls: Promise<unknown> = Promise.resolve();
 
   get running(): boolean {
     return this.state === 'running';
@@ -320,6 +326,37 @@ export class NativeEngine implements AmpEngine {
       this.pending.clear();
       void invoke('set_params', { changes });
     }, PARAM_FLUSH_MS);
+  }
+
+  // The native side keeps the rig, running or not, with every change to its nodes.
+
+  async setRig(rig: FlatGraph): Promise<void> {
+    this.pendingNodes.clear(); // the graph brings every value along
+    try {
+      await this.rigCall('set_topology', { description: JSON.stringify(rig) });
+    } catch (err) {
+      throw new Error(String(err), { cause: err });
+    }
+  }
+
+  setNodeParam(node: string, name: string, value: number): void {
+    this.pendingNodes.set(node, name, value);
+    this.nodeTimer ??= setTimeout(() => {
+      this.nodeTimer = null;
+      for (const [n, param, v] of this.pendingNodes.take()) {
+        void this.rigCall('set_node_param', { node: n, param, value: v });
+      }
+    }, PARAM_FLUSH_MS);
+  }
+
+  setNodeBypass(node: string, bypass: boolean): void {
+    void this.rigCall('set_node_bypass', { node, bypass });
+  }
+
+  private rigCall(command: string, args: Record<string, unknown>): Promise<unknown> {
+    const call = this.rigCalls.then(() => invoke(command, args));
+    this.rigCalls = call.catch(() => undefined);
+    return call;
   }
 
   sampleRate(): number | null {

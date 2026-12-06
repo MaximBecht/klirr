@@ -18,6 +18,11 @@ export interface ParamDef {
   unit: string;
   /** Takes only whole numbers (selectors, switches). */
   stepped: boolean;
+  /**
+   * Whether a node with this config has the parameter (a mixer has a level for each input).
+   * Leave out when it always does. A node keeps the value of a parameter it lacks for now.
+   */
+  when?: (config: Config) => boolean;
 }
 
 export interface NodeTypeDef {
@@ -38,7 +43,12 @@ export interface NodeTypeDef {
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
   /** Size of the node's face; when absent, `geometry.nodeSize` picks one. */
-  size?: Size;
+  size?: Size | ((config: Config) => Size);
+}
+
+/** The parameters a node of this type and config has. */
+export function activeParams(def: NodeTypeDef, config: Config): ParamDef[] {
+  return def.params.filter((p) => p.when?.(config) ?? true);
 }
 
 export class Catalogue {

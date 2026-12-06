@@ -2,7 +2,7 @@
 // engine to the output, and stopping works. It does not judge how the amp sounds; the DSP
 // tests in klirr-dsp do that.
 
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { NOTE_PEAK } from './signal';
 
 /** Level statistics of one probe (input or output) over a measuring period. */
@@ -279,4 +279,115 @@ test('the tuner names the note and mutes the amp while it is open', async ({ app
   await expect(page.locator('#tuner-panel')).toBeHidden();
   const playing = await measure(page, LOOP_MS);
   expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+});
+
+// ── The rig canvas (behind its flag) ───────────────────────
+
+async function openRig(page: Page): Promise<void> {
+  await page.goto('/?rig');
+  await expect(page.locator('.rig-node')).toHaveCount(7);
+}
+
+/** Drags from the middle of one element to another's, or to a point below it. */
+async function drag(page: Page, from: Locator, to: Locator, below = 0): Promise<void> {
+  const centre = async (l: Locator) => {
+    const b = await l.boundingBox();
+    if (!b) throw new Error('not on the page');
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const [a, b] = [await centre(from), await centre(to)];
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y + below, { steps: 8 });
+  await page.mouse.up();
+}
+
+const node = (page: Page, name: string) => page.locator(`.rig-node[aria-label="${name}"]`);
+const jackOf = (page: Page, name: string, dir: 'in' | 'out') =>
+  node(page, name).locator(`.rig-jack--${dir}`);
+
+test('the rig plays, and what is patched is what is heard', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  const playing = await measure(page, LOOP_MS);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+
+  // Unplugged, the guitar is not heard.
+  const gateIn = jackOf(page, 'Noise Gate', 'in');
+  await drag(page, gateIn, node(page, 'Noise Gate'), 120);
+  await expect(page.locator('.rig-cable')).toHaveCount(5);
+  await page.waitForTimeout(300);
+  const unplugged = await measure(page, LOOP_MS);
+  expect(dbfs(unplugged.output.maxPeak)).toBeLessThan(-60);
+
+  // Past the gate, straight into the amp. The cable that was there makes way.
+  await drag(page, jackOf(page, 'Input', 'out'), jackOf(page, 'Amp', 'in'));
+  await expect(page.locator('.rig-cable')).toHaveCount(5);
+  await expect(node(page, 'Noise Gate')).toHaveClass(/is-unplugged/);
+  const past = await measure(page, LOOP_MS);
+  expect(past.output.nonFinite).toBe(0);
+  expect(dbfs(past.output.maxRms)).toBeGreaterThan(-30);
+  expect(past.output.maxPeak).toBeLessThanOrEqual(CEILING);
+
+  // Back to silence, and back to the start.
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(300);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxPeak)).toBeLessThan(-60);
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.rig-cable')).toHaveCount(6);
+  await expect(page.getByRole('button', { name: 'UNDO' })).toBeDisabled();
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+});
+
+test("a node's settings reach the sound", async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  await node(page, 'Output').locator('.rig-title').click();
+  const level = page.getByRole('group', { name: 'Selection' }).getByLabel('Level (dB)');
+  const before = await measure(page, LOOP_MS);
+  await level.fill('-30');
+  await level.press('Enter');
+  await expect(node(page, 'Output').locator('.knob-value')).toHaveText(/30/);
+  await page.waitForTimeout(300);
+  const after = await measure(page, LOOP_MS);
+  const drop = dbfs(before.output.maxRms) - dbfs(after.output.maxRms);
+  expect(drop).toBeGreaterThan(15);
+});
+
+test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
+  await openRig(page);
+  // Into a cable: the node is plugged in on both sides.
+  await page.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await expect(inspector).toContainText('→');
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText('EQ').click();
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await expect(page.locator('.rig-cable')).toHaveCount(7);
+  await expect(node(page, 'EQ')).not.toHaveClass(/is-unplugged/);
+
+  // Copied with the keyboard; the copy is selected and goes away with Delete.
+  await page.getByRole('button', { name: 'TIDY UP' }).click();
+  await node(page, 'EQ').locator('.rig-title').click();
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+v');
+  await expect(node(page, 'EQ')).toHaveCount(2);
+  await page.keyboard.press('Delete');
+  await expect(node(page, 'EQ')).toHaveCount(1);
+
+  // Moved and back.
+  const place = () => node(page, 'Output').evaluate((e) => e.style.transform);
+  const start = await place();
+  await drag(page, node(page, 'Output').locator('.rig-title'), node(page, 'Output'), 120);
+  expect(await place()).not.toBe(start);
+  await page.keyboard.press('Control+z');
+  expect(await place()).toBe(start);
+
+  // The rig is still there after a reload; without the flag, so is the amp.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await page.goto('/');
+  await expect(page.locator('#knobs')).toBeVisible();
+  await expect(page.locator('.rig-node')).toHaveCount(0);
 });

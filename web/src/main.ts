@@ -29,6 +29,8 @@ import {
   type Preset,
 } from './presets';
 import { RecentMessages } from './report';
+import type { Rig } from './rig';
+import { rigEnabled } from './rig/flag';
 import { loadSettings, saveSettings } from './settings';
 import {
   PitchSmoother,
@@ -157,6 +159,11 @@ const storage = (() => {
   }
 })();
 let settings = loadSettings(storage);
+
+/** The rig canvas, loaded only if it is switched on (see `rigEnabled`). */
+const rigModule = rigEnabled(window.location.search, storage) ? await import('./rig') : null;
+/** The rig, in place of the amp's knobs; null for the amp. */
+let rig: Rig | null = null;
 
 /**
  * The desktop app's settings file, once read: the desktop app keeps its settings there, not
@@ -405,6 +412,15 @@ bypassBtn.addEventListener('click', () => {
   say(on ? 'Bypass on: dry signal' : 'Bypass off');
 });
 renderBypass();
+
+// ── Rig ────────────────────────────────────────────────────
+if (rigModule) {
+  rig = new rigModule.Rig({ engine, storage, params: () => settings.params, say });
+  app.classList.add('has-rig');
+  knobPanel.after(rig.element);
+  $('footer-hint').textContent =
+    'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select';
+}
 
 // ── Devices ────────────────────────────────────────────────
 /** The devices of the current host, as last listed. */
@@ -1253,6 +1269,11 @@ async function loadIr(file: File): Promise<void> {
   irName.title = file.name;
   irName.classList.add('is-loaded');
   irLoaded = true;
+  if (rig) {
+    rig.useCustomIr();
+    say(`Cabinet IR loaded: ${file.name}`);
+    return;
+  }
   cabinetButtons.setEnabled(CABINET_CUSTOM, true, file.name);
   cabinetButtons.select(CABINET_CUSTOM);
   setParam(P.Cabinet, CABINET_CUSTOM);

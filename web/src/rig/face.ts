@@ -1,0 +1,192 @@
+// The face of a node on the canvas: title, knobs, switches, footswitch and jacks.
+
+import {
+  activeParams,
+  isMissing,
+  JACK_SPACING,
+  NODE_HEADER,
+  nodePorts,
+  nodeSize,
+  type Catalogue,
+  type Graph,
+  type GraphNode,
+  type NodeTypeDef,
+  type ParamDef,
+  type PortSpec,
+} from '../graph';
+import { CABINET_CUSTOM } from '../params';
+import { Knob, el } from '../ui/knob';
+import { Segmented } from '../ui/segmented';
+import { canBypass, lookOf } from './catalogue';
+
+export interface FaceHandlers {
+  onParam: (node: string, name: string, value: number) => void;
+  onBypass: (node: string) => void;
+}
+
+/** What a face shows besides its node. */
+export interface FaceState {
+  selected: boolean;
+  /** Whether it is on a path from an input to an output, so it makes sound. */
+  live: boolean;
+  /** Whether an impulse response is loaded, for cabinets to choose. */
+  customIr: boolean;
+}
+
+/**
+ * What a face is built from: while it stays the same the face is updated, else rebuilt. A
+ * missing node's jacks come from its cables.
+ */
+export function faceKey(g: Graph, cat: Catalogue, node: GraphNode): string {
+  const ports = nodePorts(g, cat, node).map((p) => `${p.dir}:${p.id}`);
+  return JSON.stringify([node.type, node.config, ports]);
+}
+
+export class NodeFace {
+  readonly element = el('div', 'rig-node');
+  readonly jacks = new Map<string, HTMLButtonElement>();
+  readonly key: string;
+  private readonly bypassButtons: HTMLButtonElement[] = [];
+  /** Shows a parameter's value, by parameter name. */
+  private readonly controls = new Map<string, (value: number) => void>();
+  private customOption: HTMLOptionElement | null = null;
+
+  constructor(
+    g: Graph,
+    cat: Catalogue,
+    node: GraphNode,
+    private readonly handlers: FaceHandlers,
+  ) {
+    this.key = faceKey(g, cat, node);
+    const def = cat.get(node.type);
+    const name = def?.label ?? node.type;
+    const { w, h } = nodeSize(g, cat, node);
+    const e = this.element;
+    e.dataset.node = node.id;
+    e.style.width = `${w}px`;
+    e.style.height = `${h}px`;
+    e.tabIndex = 0;
+    e.setAttribute('role', 'group');
+    e.setAttribute('aria-label', name);
+    if (def) e.classList.add(`rig-node--${def.category}`);
+    e.classList.toggle('is-missing', isMissing(cat, node));
+
+    const head = el('div', 'rig-head');
+    const title = el('span', 'rig-title');
+    title.textContent = name;
+    head.append(title);
+    e.append(head);
+    if (def) {
+      if (canBypass(def)) {
+        head.append(this.bypassButton('rig-led', node.id, `${name}: on or bypassed`));
+      }
+      e.append(this.body(def, node));
+    } else {
+      const note = el('div', 'rig-body rig-missing');
+      note.textContent = 'Not available here';
+      e.append(note);
+    }
+    this.addJacks(nodePorts(g, cat, node), name, w);
+  }
+
+  private body(def: NodeTypeDef, node: GraphNode): HTMLElement {
+    const body = el('div', 'rig-body');
+    const knobs = el('div', 'rig-knobs');
+    for (const p of activeParams(def, node.config)) {
+      const control = this.control(def, node.id, p);
+      if (lookOf(def.key, p).kind === 'knob') knobs.append(control);
+      else body.append(control);
+    }
+    if (def.category === 'cab') body.prepend(el('div', 'rig-speaker'));
+    if (knobs.childElementCount > 0) body.append(knobs);
+    if (def.category === 'pedal') {
+      body.append(this.bypassButton('rig-footswitch', node.id, `${def.label}: footswitch`));
+    }
+    return body;
+  }
+
+  private control(def: NodeTypeDef, id: string, p: ParamDef): HTMLElement {
+    const look = lookOf(def.key, p);
+    const change = (v: number) => {
+      this.handlers.onParam(id, p.name, v);
+    };
+    if (look.kind === 'knob') {
+      const knob = new Knob({ ...look, spec: p, label: p.label, onInput: change });
+      this.controls.set(p.name, (v) => {
+        if (knob.current !== v) knob.setValue(v);
+      });
+      return knob.element;
+    }
+    if (look.kind === 'buttons') {
+      const buttons = new Segmented(p.label, look.names, change);
+      this.controls.set(p.name, (v) => {
+        buttons.select(v);
+      });
+      return buttons.element;
+    }
+    const menu = el('select', 'device-select rig-select');
+    menu.setAttribute('aria-label', p.label);
+    look.names.forEach((name, i) => {
+      menu.append(new Option(name, String(i)));
+    });
+    if (def.category === 'cab') this.customOption = menu.options[CABINET_CUSTOM] ?? null;
+    menu.addEventListener('change', () => {
+      change(Number(menu.value));
+    });
+    this.controls.set(p.name, (v) => {
+      menu.value = String(v);
+    });
+    return menu;
+  }
+
+  private bypassButton(className: string, id: string, label: string): HTMLButtonElement {
+    const b = el('button', className);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.addEventListener('click', () => {
+      this.handlers.onBypass(id);
+    });
+    this.bypassButtons.push(b);
+    return b;
+  }
+
+  private addJacks(ports: readonly PortSpec[], name: string, width: number): void {
+    for (const dir of ['in', 'out'] as const) {
+      const side = ports.filter((p) => p.dir === dir);
+      side.forEach((p, i) => {
+        const jack = el('button', `rig-jack rig-jack--${dir}`);
+        jack.type = 'button';
+        jack.dataset.port = p.id;
+        jack.setAttribute('aria-label', `${name}, ${dir === 'in' ? 'input' : 'output'} ${p.label}`);
+        // As `jackPosition` in the graph's geometry has it.
+        const y = NODE_HEADER + JACK_SPACING * (i + 0.5);
+        jack.style.left = `${dir === 'in' ? 0 : width}px`;
+        jack.style.top = `${y}px`;
+        jack.append(el('span', 'rig-plug'));
+        this.element.append(jack);
+        this.jacks.set(p.id, jack);
+        if (side.length > 1) {
+          const label = el('span', `rig-jack-label rig-jack-label--${dir}`);
+          label.textContent = p.label;
+          label.style.top = `${y}px`;
+          this.element.append(label);
+        }
+      });
+    }
+  }
+
+  update(node: GraphNode, state: FaceState): void {
+    const e = this.element;
+    e.style.transform = `translate(${node.x}px, ${node.y}px)`;
+    e.classList.toggle('is-selected', state.selected);
+    e.classList.toggle('is-unplugged', !state.live);
+    e.classList.toggle('is-bypassed', node.bypass);
+    for (const b of this.bypassButtons) b.setAttribute('aria-pressed', String(!node.bypass));
+    for (const [name, show] of this.controls) {
+      const v = node.params[name];
+      if (v !== undefined) show(v);
+    }
+    if (this.customOption) this.customOption.disabled = !state.customIr;
+  }
+}

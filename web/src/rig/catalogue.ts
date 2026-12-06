@@ -1,0 +1,327 @@
+// The node types of the rig, as the editor sees them. Ports, ranges and defaults mirror the
+// engine's catalogue (`crates/klirr-rig/src/catalogue.rs`); `catalogue.test.ts` checks them
+// against the built wasm module. How each parameter looks on a node's face is in `looks`.
+
+import {
+  autoLayout,
+  Catalogue,
+  connect,
+  emptyGraph,
+  graphFromDocument,
+  placeItems,
+  type Config,
+  type Graph,
+  type GraphNode,
+  type NodeTypeDef,
+  type ParamDef,
+  type PortSpec,
+  randomId,
+} from '../graph';
+import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, spec } from '../params';
+import * as fmt from '../ui/format';
+import type { KnobOptions } from '../ui/knob';
+
+// ── Ports ──────────────────────────────────────────────────
+
+const channels = (c: Config) => (c.stereo === true ? 2 : 1);
+const port = (id: string, dir: 'in' | 'out', label: string, ch: 1 | 2 = 1): PortSpec => ({
+  id,
+  dir,
+  kind: 'audio',
+  channels: ch,
+  label,
+});
+const inOut = (c: Config) => [
+  port('in', 'in', 'In', channels(c)),
+  port('out', 'out', 'Out', channels(c)),
+];
+const mixInputs = (c: Config) => (typeof c.inputs === 'number' ? c.inputs : 2);
+
+// ── Parameters ─────────────────────────────────────────────
+
+/** A node parameter that is one of the engine's own, under the node's name for it. */
+const own = (name: string, label: string, p: P, unit = ''): ParamDef => {
+  const { min, max, default: dflt, stepped } = spec(p);
+  return { name, label, min, max, default: dflt, unit, stepped };
+};
+const plain = (
+  name: string,
+  label: string,
+  min: number,
+  max: number,
+  dflt: number,
+  unit = '',
+): ParamDef => ({ name, label, min, max, default: dflt, unit, stepped: false });
+
+const tone = [
+  own('bass_db', 'Bass', P.BassDb, 'dB'),
+  own('mid_db', 'Mid', P.MidDb, 'dB'),
+  own('treble_db', 'Treble', P.TrebleDb, 'dB'),
+];
+
+/** Smallest and largest number of inputs of a mixer. */
+export const MIX_INPUTS = { min: 2, max: 4 } as const;
+
+export const RIG_TYPES: readonly NodeTypeDef[] = [
+  {
+    key: 'input',
+    label: 'Input',
+    category: 'input',
+    ports: (c) => [port('out', 'out', 'Out', channels(c))],
+    params: [own('trim_db', 'Trim', P.InputGainDb, 'dB')],
+    defaultConfig: { stereo: false, channel: 0 },
+    size: { w: 112, h: 144 },
+  },
+  {
+    key: 'gate',
+    label: 'Noise Gate',
+    category: 'pedal',
+    ports: inOut,
+    params: [plain('threshold_db', 'Threshold', -96, -20, -60, 'dB')],
+    defaultConfig: { stereo: false },
+    size: { w: 128, h: 176 },
+  },
+  {
+    key: 'amp',
+    label: 'Amp',
+    category: 'amp',
+    ports: () => inOut({}),
+    params: [
+      own('channel', 'Channel', P.Channel),
+      own('gain', 'Gain', P.Gain),
+      ...tone,
+      own('master_db', 'Master', P.MasterDb, 'dB'),
+    ],
+    defaultConfig: {},
+    size: { w: 336, h: 176 },
+  },
+  {
+    key: 'cab',
+    label: 'Cabinet',
+    category: 'cab',
+    ports: () => inOut({}),
+    params: [own('cabinet', 'Cabinet', P.Cabinet)],
+    defaultConfig: {},
+    size: { w: 160, h: 176 },
+  },
+  {
+    key: 'delay',
+    label: 'Delay',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      own('time_ms', 'Time', P.DelayTimeMs, 'ms'),
+      own('feedback', 'Feedback', P.DelayFeedback),
+      plain('mix', 'Mix', 0, 1, 0.35),
+    ],
+    defaultConfig: { stereo: false },
+    size: { w: 224, h: 176 },
+  },
+  {
+    key: 'reverb',
+    label: 'Reverb',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      own('size', 'Size', P.ReverbSize),
+      own('damping', 'Damp', P.ReverbDamping),
+      plain('mix', 'Mix', 0, 1, 0.3),
+    ],
+    defaultConfig: { stereo: false },
+    size: { w: 224, h: 176 },
+  },
+  {
+    key: 'eq',
+    label: 'EQ',
+    category: 'pedal',
+    ports: inOut,
+    params: tone,
+    defaultConfig: { stereo: false },
+    size: { w: 224, h: 176 },
+  },
+  {
+    key: 'split',
+    label: 'A/B-Y',
+    category: 'utility',
+    ports: (c) => [
+      port('in', 'in', 'In', channels(c)),
+      port('out_a', 'out', 'A', channels(c)),
+      port('out_b', 'out', 'B', channels(c)),
+    ],
+    params: [{ ...plain('mode', 'Mode', 0, 2, 2), stepped: true }],
+    defaultConfig: { stereo: false },
+    size: { w: 176, h: 112 },
+  },
+  {
+    key: 'mix',
+    label: 'Mixer',
+    category: 'utility',
+    ports: (c) => [
+      ...Array.from({ length: mixInputs(c) }, (_, i) =>
+        port(i === 0 ? 'in' : `in${String(i + 1)}`, 'in', String(i + 1), channels(c)),
+      ),
+      port('out', 'out', 'Out', channels(c)),
+    ],
+    params: Array.from({ length: MIX_INPUTS.max }, (_, i) => ({
+      ...plain(
+        i === 0 ? 'in_db' : `in${String(i + 1)}_db`,
+        `In ${String(i + 1)}`,
+        -60,
+        12,
+        0,
+        'dB',
+      ),
+      when: (c: Config) => i < mixInputs(c),
+    })),
+    defaultConfig: { stereo: false, inputs: 2 },
+    size: (c) => ({ w: 176, h: mixInputs(c) > 2 ? 240 : 144 }),
+  },
+  {
+    key: 'output',
+    label: 'Output',
+    category: 'output',
+    ports: (c) => [port('in', 'in', 'In', channels(c))],
+    params: [plain('level_db', 'Level', -60, 12, 0, 'dB')],
+    defaultConfig: { stereo: false, channel: 0 },
+    size: { w: 112, h: 144 },
+  },
+];
+
+export function rigCatalogue(): Catalogue {
+  return new Catalogue(RIG_TYPES);
+}
+
+// ── Looks ──────────────────────────────────────────────────
+
+/** How a parameter is shown: as a knob, or as a choice between named positions. */
+export type Look =
+  | ({
+      kind: 'knob';
+      /** What a value is multiplied by to show it, if it is not shown as it is. */
+      scale?: number;
+    } & Pick<KnobOptions, 'format' | 'color' | 'taper' | 'bipolar'>)
+  | { kind: 'buttons' | 'menu'; names: readonly string[] };
+
+/** Shown from 0 to 10, as on an amp. */
+const dial = { kind: 'knob', format: fmt.dial, scale: 10 } as const;
+const bipolarDb: Look = { kind: 'knob', format: fmt.db, bipolar: true };
+
+const LOOKS: Readonly<Record<string, Look>> = {
+  'input.trim_db': bipolarDb,
+  'gate.threshold_db': { kind: 'knob', format: fmt.gate, color: 'red' },
+  'amp.channel': { kind: 'buttons', names: CHANNEL_NAMES },
+  'amp.gain': dial,
+  'amp.master_db': { kind: 'knob', format: fmt.level },
+  'amp.bass_db': bipolarDb,
+  'amp.mid_db': bipolarDb,
+  'amp.treble_db': bipolarDb,
+  'cab.cabinet': { kind: 'menu', names: CABINET_NAMES },
+  'delay.time_ms': { kind: 'knob', format: fmt.time, color: 'blue', taper: 'log' },
+  'delay.feedback': { ...dial, color: 'blue' },
+  'delay.mix': { ...dial, color: 'blue' },
+  'reverb.size': { ...dial, color: 'green' },
+  'reverb.damping': { ...dial, color: 'green' },
+  'reverb.mix': { ...dial, color: 'green' },
+  'eq.bass_db': bipolarDb,
+  'eq.mid_db': bipolarDb,
+  'eq.treble_db': bipolarDb,
+  'split.mode': { kind: 'buttons', names: ['A', 'B', 'A+B'] },
+};
+
+export function lookOf(type: string, param: ParamDef): Look {
+  return LOOKS[`${type}.${param.name}`] ?? { kind: 'knob', format: fmt.level };
+}
+
+/** Whether the footswitch makes sense: a device, a splitter or a mixer has none. */
+export function canBypass(def: NodeTypeDef): boolean {
+  return ['amp', 'cab', 'pedal'].includes(def.category);
+}
+
+// ── The default rig ────────────────────────────────────────
+
+/** The default rig's nodes, as in the engine: id (and type), and where its knobs come from. */
+const DEFAULT_CHAIN: readonly { id: string; params: Readonly<Record<string, P>> }[] = [
+  { id: 'input', params: { trim_db: P.InputGainDb } },
+  { id: 'gate', params: { threshold_db: P.GateThresholdDb } },
+  {
+    id: 'amp',
+    params: {
+      channel: P.Channel,
+      gain: P.Gain,
+      bass_db: P.BassDb,
+      mid_db: P.MidDb,
+      treble_db: P.TrebleDb,
+      master_db: P.MasterDb,
+    },
+  },
+  { id: 'cab', params: { cabinet: P.Cabinet } },
+  {
+    id: 'delay',
+    params: { time_ms: P.DelayTimeMs, feedback: P.DelayFeedback, mix: P.DelayMix },
+  },
+  { id: 'reverb', params: { size: P.ReverbSize, damping: P.ReverbDamping, mix: P.ReverbMix } },
+  { id: 'output', params: {} },
+];
+
+/** Where the default rig goes on to its second row, to fit the canvas at full size. */
+const SECOND_ROW = 4;
+
+/**
+ * The amp as it was before there were rigs: the default chain, with every knob where
+ * `params` (by engine parameter) has it.
+ */
+export function defaultRig(cat: Catalogue, params: readonly number[]): Graph {
+  let g: Graph = emptyGraph();
+  for (const { id, params: from } of DEFAULT_CHAIN) {
+    const values = Object.fromEntries(
+      Object.entries(from).map(([name, p]) => [name, params[p] ?? spec(p).default]),
+    );
+    const node: GraphNode = {
+      id,
+      type: id,
+      lane: null,
+      x: 0,
+      y: 0,
+      params: values,
+      config: {},
+      bypass: false,
+    };
+    g = { ...g, nodes: { ...g.nodes, [id]: node } };
+  }
+  // Fills in the config and the parameters the old amp had no knob for.
+  g = graphFromDocument({ nodes: Object.values(g.nodes) }, cat);
+  const ids = DEFAULT_CHAIN.map((n) => n.id);
+  // Each row is laid out as a chain of its own; the chains end up below each other.
+  const wire = (i: number) => {
+    const r = connect(
+      g,
+      cat,
+      randomId,
+      { id: ids[i - 1] ?? '', port: 'out' },
+      { id: ids[i] ?? '', port: 'in' },
+    );
+    if (r.ok) g = r.graph;
+  };
+  ids.forEach((id, i) => {
+    const n = g.nodes[id];
+    if (n && i >= SECOND_ROW) g = { ...g, nodes: { ...g.nodes, [id]: { ...n, y: 1000 } } };
+    if (i > 0 && i !== SECOND_ROW) wire(i);
+  });
+  g = placeItems(g, autoLayout(g, cat).nodes);
+  wire(SECOND_ROW);
+  return g;
+}
+
+/**
+ * The impulse response is not kept between visits: a cabinet that played one goes back to
+ * the default.
+ */
+export function withoutCustomIr(g: Graph): Graph {
+  const nodes = { ...g.nodes };
+  for (const n of Object.values(nodes)) {
+    if (n.type === 'cab' && n.params.cabinet === CABINET_CUSTOM) {
+      nodes[n.id] = { ...n, params: { ...n.params, cabinet: spec(P.Cabinet).default } };
+    }
+  }
+  return { ...g, nodes };
+}

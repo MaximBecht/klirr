@@ -1,0 +1,276 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flatten, nodeSize, type FlatGraph } from '../graph';
+import { defaults } from '../params';
+import { defaultRig, rigCatalogue } from './catalogue';
+import { RigEditor } from './editor';
+import { rigEnabled } from './flag';
+import { RigLink, type RigEngine } from './link';
+import { loadRig, saveRig } from './store';
+
+const cat = rigCatalogue();
+let editor: RigEditor;
+let messages: string[];
+/** The signal path as node ids, for a rig that is one chain. */
+const chain = (e = editor) => flatten(e.graph, cat).nodes.map((n) => n.id);
+const cableBetween = (a: string, b: string) =>
+  Object.values(editor.graph.cables).find((c) => c.from.id === a && c.to.id === b)?.id ?? '';
+
+beforeEach(() => {
+  editor = new RigEditor(cat, defaultRig(cat, defaults()));
+  messages = [];
+  editor.onMessage = (m) => messages.push(m);
+});
+
+describe('cables', () => {
+  it('unplugs, and plugs back in with undo', () => {
+    editor.disconnect(cableBetween('cab', 'delay'));
+    expect(chain()).toEqual([]); // nothing reaches the output
+    editor.undo();
+    expect(chain()).toHaveLength(7);
+  });
+
+  it('re-patches a pulled cable in one step, pulling out what was in the way', () => {
+    const pulled = cableBetween('gate', 'amp');
+    // The gate straight into the cabinet, past the amp.
+    expect(editor.connect({ id: 'gate', port: 'out' }, { id: 'cab', port: 'in' }, pulled)).toBe(
+      true,
+    );
+    expect(chain()).toEqual(['input', 'gate', 'cab', 'delay', 'reverb', 'output']);
+    editor.undo();
+    expect(chain()).toContain('amp');
+    expect(editor.canUndo).toBe(false);
+  });
+
+  it('changes nothing when a cable goes back where it was', () => {
+    const pulled = cableBetween('gate', 'amp');
+    editor.connect({ id: 'amp', port: 'in' }, { id: 'gate', port: 'out' }, pulled);
+    expect(editor.canUndo).toBe(false);
+  });
+
+  it('refuses a loop and says why', () => {
+    const [from, to] = [
+      { id: 'delay', port: 'out' },
+      { id: 'gate', port: 'in' },
+    ];
+    expect(editor.canConnect(from, to)).toBe(false);
+    expect(editor.connect(from, to)).toBe(false);
+    expect(messages).toEqual(['That would feed the signal back into itself.']);
+  });
+});
+
+describe('nodes', () => {
+  it('adds a node on the grid and selects it', () => {
+    const id = editor.addNode('eq', { x: 101, y: 7 }) ?? '';
+    expect(editor.graph.nodes[id]).toMatchObject({ type: 'eq', x: 96, y: 0 });
+    expect([...editor.selection.nodes]).toEqual([id]);
+  });
+
+  it('puts a new node into the selected cable', () => {
+    editor.selectCable(cableBetween('amp', 'cab'));
+    const id = editor.addNode('eq', { x: 0, y: 0 }) ?? '';
+    expect(chain()).toEqual(['input', 'gate', 'amp', id, 'cab', 'delay', 'reverb', 'output']);
+    // In between, with its jacks on the cable; the cabinet made room.
+    const { amp, cab, [id]: eq } = editor.graph.nodes;
+    if (!amp || !cab || !eq) throw new Error();
+    expect(eq.y).toBe(amp.y);
+    expect(eq.x - amp.x - nodeSize(editor.graph, cat, amp).w).toBe(64);
+    expect(cab.x - eq.x - nodeSize(editor.graph, cat, eq).w).toBe(64);
+    editor.undo();
+    expect(chain()).toHaveLength(7);
+    expect(editor.selection.nodes.size).toBe(0);
+  });
+
+  it('puts a splitter or a mixer into the selected cable, at its first jacks', () => {
+    for (const type of ['split', 'mix']) {
+      editor.selectCable(cableBetween('amp', 'cab'));
+      const id = editor.addNode(type, { x: 0, y: 0 }) ?? '';
+      expect(chain()).toContain(id);
+      expect(chain()).toHaveLength(8);
+      editor.undo();
+    }
+  });
+
+  it('a node without in and out leaves the selected cable alone', () => {
+    editor.selectCable(cableBetween('amp', 'cab'));
+    editor.addNode('input', { x: 0, y: 0 });
+    expect(chain()).toHaveLength(7);
+  });
+
+  it('removes the selection: nodes, or a cable', () => {
+    editor.selectNodes(['delay', 'reverb']);
+    editor.removeSelected();
+    expect(Object.keys(editor.graph.nodes)).toHaveLength(5);
+    expect(editor.selection.nodes.size).toBe(0);
+    editor.selectCable(cableBetween('gate', 'amp'));
+    editor.removeSelected();
+    expect(cableBetween('gate', 'amp')).toBe('');
+  });
+
+  it('makes one undo step of a knob turn and of a drag', () => {
+    editor.setParam('amp', 'gain', 0.6);
+    editor.setParam('amp', 'gain', 0.7);
+    editor.seal();
+    editor.setParam('amp', 'gain', 0.9);
+    const from = editor.graph;
+    const x = from.nodes.amp?.x ?? 0;
+    editor.move(from, ['amp'], 16, 0, 'drag');
+    editor.move(from, ['amp'], 48, 0, 'drag');
+    expect(editor.graph.nodes.amp?.x).toBe(x + 48);
+    editor.undo();
+    expect(editor.graph.nodes.amp?.x).toBe(x);
+    expect(editor.graph.nodes.amp?.params.gain).toBe(0.9);
+    editor.undo();
+    expect(editor.graph.nodes.amp?.params.gain).toBe(0.7);
+    editor.undo();
+    expect(editor.graph.nodes.amp?.params.gain).toBe(0.5);
+    expect(editor.canUndo).toBe(false);
+  });
+
+  it('switches models and says when cables come out', () => {
+    const mix = editor.addNode('mix', { x: 0, y: 600 }) ?? '';
+    editor.connect({ id: 'cab', port: 'out' }, { id: mix, port: 'in2' });
+    editor.switchType(mix, 'split');
+    expect(messages).toEqual(['One cable came out: its jack is gone.']);
+    expect(editor.graph.nodes[mix]?.type).toBe('split');
+  });
+});
+
+describe('copy and paste', () => {
+  it('pastes into another rig with fresh ids and the cables between', () => {
+    editor.selectNodes(['delay', 'reverb']);
+    const text = editor.copy() ?? '';
+    const other = new RigEditor(cat, defaultRig(cat, defaults()));
+    expect(other.paste(text, { x: 0, y: 800 })).toBe(true);
+    expect(Object.keys(other.graph.nodes)).toHaveLength(9);
+    expect(Object.keys(other.graph.cables)).toHaveLength(7);
+    expect(other.selection.nodes.size).toBe(2);
+  });
+
+  it('leaves other text alone', () => {
+    expect(editor.copy()).toBeNull();
+    expect(editor.paste('hello', { x: 0, y: 0 })).toBe(false);
+    expect(editor.canUndo).toBe(false);
+  });
+});
+
+describe('tidy up', () => {
+  it('lays the rig out in one row, and is undone in one step', () => {
+    editor.tidy();
+    const nodes = chain().map((id) => editor.graph.nodes[id]?.x ?? NaN);
+    expect(nodes).toEqual([...nodes].sort((a, b) => a - b));
+    editor.undo();
+    expect(editor.canUndo).toBe(false);
+  });
+});
+
+describe('link to the engine', () => {
+  function fake() {
+    return {
+      setRig: vi.fn<RigEngine['setRig']>(() => Promise.resolve()),
+      setNodeParam: vi.fn<RigEngine['setNodeParam']>(),
+      setNodeBypass: vi.fn<RigEngine['setNodeBypass']>(),
+    };
+  }
+
+  it('sends graphs only when the patch changes', () => {
+    const engine = fake();
+    const link = new RigLink(engine, cat, () => undefined);
+    editor.onChange = () => {
+      link.update(editor.graph);
+    };
+    link.update(editor.graph);
+    expect(engine.setRig).toHaveBeenCalledTimes(1);
+
+    editor.setParam('amp', 'gain', 0.9);
+    expect(engine.setNodeParam.mock.calls).toEqual([['amp', 'gain', 0.9]]);
+    editor.toggleBypass('delay');
+    expect(engine.setNodeBypass.mock.calls).toEqual([['delay', true]]);
+    // Moving a node, even past its neighbours, selecting, and adding one that is not plugged
+    // in make no difference to the sound.
+    editor.move(editor.graph, ['gate'], 2000, 0, 'drag');
+    editor.tidy();
+    editor.selectAll();
+    editor.addNode('eq', { x: 0, y: 900 });
+    expect(engine.setRig).toHaveBeenCalledTimes(1);
+    expect(engine.setNodeParam).toHaveBeenCalledTimes(1);
+
+    editor.disconnect(cableBetween('cab', 'delay'));
+    expect(engine.setRig).toHaveBeenCalledTimes(2);
+  });
+
+  it('follows undo', () => {
+    const engine = fake();
+    const link = new RigLink(engine, cat, () => undefined);
+    link.update(editor.graph);
+    editor.setParam('amp', 'gain', 0.9);
+    link.update(editor.graph);
+    editor.undo();
+    link.update(editor.graph);
+    expect(engine.setNodeParam.mock.calls.at(-1)).toEqual(['amp', 'gain', 0.5]);
+  });
+
+  it('ignores the order nodes are drawn in, for parallel chains', () => {
+    const engine = fake();
+    const link = new RigLink(engine, cat, () => undefined);
+    const second = editor.addNode('input', { x: 0, y: 800 }) ?? '';
+    const out = editor.addNode('output', { x: 400, y: 800 }) ?? '';
+    editor.connect({ id: second, port: 'out' }, { id: out, port: 'in' });
+    link.update(editor.graph);
+    const before: FlatGraph = flatten(editor.graph, cat);
+    editor.move(editor.graph, [second, out], -1600, 0, 'drag');
+    expect(flatten(editor.graph, cat).nodes.map((n) => n.id)).not.toEqual(
+      before.nodes.map((n) => n.id),
+    );
+    link.update(editor.graph);
+    expect(engine.setRig).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a refused graph and sends the next one whole', async () => {
+    const engine = fake();
+    engine.setRig.mockRejectedValueOnce(new Error('no'));
+    const errors: string[] = [];
+    const link = new RigLink(engine, cat, (m) => errors.push(m));
+    link.update(editor.graph);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errors).toEqual(['no']);
+    editor.setParam('amp', 'gain', 0.9);
+    link.update(editor.graph);
+    expect(engine.setRig).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends a mixer only the levels it has', () => {
+    const engine = fake();
+    const link = new RigLink(engine, cat, () => undefined);
+    const mix = editor.addNode('mix', { x: 0, y: 0 }) ?? '';
+    editor.connect({ id: 'cab', port: 'out' }, { id: mix, port: 'in' });
+    editor.connect({ id: mix, port: 'out' }, { id: 'delay', port: 'in' });
+    link.update(editor.graph);
+    const sent = engine.setRig.mock.calls[0]?.[0].nodes.find((n) => n.id === mix);
+    expect(Object.keys(sent?.params ?? {})).toEqual(['in_db', 'in2_db']);
+  });
+});
+
+describe('storage', () => {
+  it('keeps the rig, and takes rubbish for none', () => {
+    const kept = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+    };
+    expect(loadRig(storage, cat)).toBeNull();
+    saveRig(storage, editor.graph);
+    expect(loadRig(storage, cat)).toEqual(editor.graph);
+    for (const k of kept.keys()) kept.set(k, '{oops');
+    expect(loadRig(storage, cat)).toBeNull();
+    expect(loadRig(undefined, cat)).toBeNull();
+  });
+
+  it('is off unless asked for', () => {
+    const on = { getItem: () => 'on' };
+    expect(rigEnabled('', undefined)).toBe(false);
+    expect(rigEnabled('?rig', undefined)).toBe(true);
+    expect(rigEnabled('', on)).toBe(true);
+    expect(rigEnabled('?rig=off', on)).toBe(false);
+  });
+});

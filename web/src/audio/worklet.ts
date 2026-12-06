@@ -23,6 +23,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
   private inputChannel = 0;
   /** The latest tuner setting; one that arrives while the engine loads applies once it is ready. */
   private tuner: TunerState = { on: false, mute: false };
+  /** Changes to the rig that arrived while the engine loads, for when it is ready. */
+  private early: ToWorklet[] = [];
+  /** The latency last reported. */
+  private latency = 0;
   private framesSinceMeters = 0;
   /** A latency measurement in progress; it replaces the output while it runs. */
   private probe: LoopbackProbe | null = null;
@@ -40,6 +44,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
+    if (!this.dsp && ['rig', 'node-params', 'node-bypass'].includes(msg.type)) {
+      this.early.push(msg);
+      return;
+    }
     switch (msg.type) {
       case 'init':
         this.tuner = msg.tuner;
@@ -49,16 +57,32 @@ class KlirrProcessor extends AudioWorkletProcessor {
             dsp.setParam(i, v);
           });
           dsp.setTuner(this.tuner.on, this.tuner.mute);
+          const refused = msg.rig && dsp.setTopology(msg.rig);
+          if (refused) {
+            this.post({ type: 'rig-refused', error: refused });
+            return;
+          }
           dsp.reset(); // start from the stored settings, not a glide from the defaults
           this.inputChannel = msg.inputChannel;
           this.dsp = dsp;
-          this.post({ type: 'ready', latencySamples: dsp.latencySamples });
+          this.latency = dsp.latencySamples;
+          this.post({ type: 'ready', latencySamples: this.latency });
+          for (const m of this.early.splice(0)) void this.onMessage(m);
         } catch (err) {
           this.post({ type: 'error', message: String(err) });
         }
         break;
       case 'params':
         for (const [i, v] of msg.changes) this.dsp?.setParam(i, v);
+        break;
+      case 'rig':
+        if (this.dsp) this.post({ type: 'rig-result', error: this.dsp.setTopology(msg.rig) });
+        break;
+      case 'node-params':
+        for (const [node, name, v] of msg.changes) this.dsp?.setNodeParam(node, name, v);
+        break;
+      case 'node-bypass':
+        this.dsp?.setNodeBypass(msg.node, msg.bypass);
         break;
       case 'input-channel':
         this.inputChannel = msg.channel;
@@ -105,6 +129,11 @@ class KlirrProcessor extends AudioWorkletProcessor {
     if (this.framesSinceMeters >= this.framesPerMeter) {
       this.framesSinceMeters = 0;
       this.post({ type: 'meters', ...this.dsp.takeMeters() });
+      const latency = this.dsp.latencySamples;
+      if (latency !== this.latency) {
+        this.latency = latency;
+        this.post({ type: 'latency', samples: latency });
+      }
     }
     return true;
   }

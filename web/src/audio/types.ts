@@ -2,6 +2,7 @@
 // Web Audio and the wasm engine in an AudioWorklet) and `NativeEngine` (the desktop app:
 // the native audio host, over Tauri's IPC).
 
+import type { FlatGraph } from '../graph';
 import type { Meters } from './dsp';
 import type { Measurement } from './probe';
 
@@ -90,6 +91,16 @@ export interface AmpEngine {
 
   /** Queues a parameter change; changes are sent together every few milliseconds. */
   setParam(index: number, value: number): void;
+  /**
+   * Runs this rig graph in place of the one before (at first, the default rig), now and on
+   * every start. The sound dips for about 10 ms around the change. Rejects if the engine
+   * refuses the graph; the one before plays on.
+   */
+  setRig(rig: FlatGraph): Promise<void>;
+  /** Changes a node of the rig set last; parameter changes are sent together, as above. */
+  setNodeParam(node: string, name: string, value: number): void;
+  setNodeBypass(node: string, bypass: boolean): void;
+
   /**
    * These switch while running (the desktop app restarts the audio to do it). A new input
    * comes with the channel to use on it.

@@ -210,7 +210,8 @@ Layers, each tested on its own:
 ```
 web/src/graph/      editor core (pure TypeScript, no DOM, no audio): model, connection rules,
                     model switching, lanes, undo, signal order, clipboard, auto-align, geometry
-web/src/rig/        the canvas: node faces, jacks, cables, lanes (to come)
+web/src/rig/        the engine's node types, the rig being edited, its link to the engine, and the
+                    canvas: node faces, jacks, cables, inspector (lanes to come)
 crates/klirr-graph  real-time executor: runs a flat graph without allocating (section 4.7)
 crates/klirr-rig    the factory nodes, built from klirr-dsp stages (section 4.7)
 ```
@@ -220,6 +221,12 @@ a path from an Input to an Output, in signal order, with every cable resolved to
 Nodes off every such path are "unplugged": drawn dimmed, not processed. Stored graphs, presets
 and clipboard snippets are read defensively: broken entries are dropped or repaired, and a
 node whose type this machine lacks (a model file that is not here) is kept with its cables.
+
+The canvas is behind a flag, and nothing links to it, until it is tested well and offers
+enough to become the normal view: `?rig` in the address, or (desktop)
+`klirr.rig-canvas` set to `on` in the window's storage. The rig being edited is kept in the
+window's storage. Only a change of the patch itself is sent to the engine as a graph; knobs
+and footswitches are sent as such, and moving nodes changes nothing there.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -249,16 +256,15 @@ master glide starts one cabinet latency, 32 samples, earlier).
   `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `output`.
   Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it;
   parameters only change its sound. `catalogue_json()` exports the table for the web UI to
-  mirror (PR 3 adds the Vitest check against the real wasm). Amp and cabinet are mono.
+  mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and cabinet are mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,
   `klirr_set_node_bypass`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
   `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
   `set_node_param` and `set_node_bypass` commands; the controller remembers the graph (with
   node changes) for the next start.
-- Known gaps, for the next PRs: the custom IR goes to the node with id `cab` (else the first
-  cabinet) and is not carried to a cabinet that a re-patch creates; the desktop's reported
-  engine latency is taken at start, not after a re-patch; reverb in stereo runs two
-  identical tanks (no width yet).
+- There is one custom IR, and every cabinet has it, also one that a later patch adds.
+- Known gaps: reverb in stereo runs two identical tanks (no width yet); the hosts run in mono,
+  so the canvas does not offer stereo nodes or device channels yet.
 
 ## 5. Hosting and cost (Cloudflare)
 
@@ -448,12 +454,15 @@ master glide starts one cabinet latency, 32 samples, earlier).
   undo, signal order, clipboard, auto-align, geometry; Vitest coverage
 - [x] Engine: `klirr-graph` executor and `klirr-rig` factory nodes; the default rig sounds
   exactly like today's chain; wasm and desktop bridges take a graph
-- [ ] Canvas: node faces, knob-styled cables with plug-in animation, inspector, Tidy up,
-  copy and paste, undo; presets store graphs (old presets become the default rig); the
-  desktop window becomes resizable
+- [x] Canvas, behind a flag: node faces, knob-styled cables with plug-in animation,
+  inspector, Tidy up, copy and paste, undo
+- [ ] Presets store graphs (old presets become the default rig); the desktop window becomes
+  resizable
 - [ ] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
 - [ ] NAM models as amp and pedal nodes (after the NAM loader is merged): a model library,
   resampling when the device rate differs, levels from the file's metadata
+- [ ] The canvas becomes the normal view, once it is tested well and complete enough; until
+  then only `?rig` opens it
 
 ### Later ideas
 - Presets: local presets are in (saved by name; browser storage on the web, the settings

@@ -4,7 +4,7 @@
 //! per sample, so a node's output does not depend on the block size.
 
 use klirr_dsp::amp::AmpStage;
-use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr, IrError, prepare_custom_ir};
+use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr};
 use klirr_dsp::delay::Delay;
 use klirr_dsp::gate::{Gate, OFF_DB};
 use klirr_dsp::limiter::Limiter;
@@ -21,8 +21,14 @@ use crate::catalogue::{NodeKind, Shape};
 const GAIN_SMOOTH_MS: f32 = 20.0;
 const SWITCH_FADE_MS: f32 = 10.0;
 
-/// Builds the processor for `kind` (parameters not yet set).
-pub(crate) fn build(kind: NodeKind, shape: &Shape, sample_rate: f32) -> Box<dyn Processor> {
+/// Builds the processor for `kind` (parameters not yet set). A cabinet gets `custom_ir`,
+/// prepared for `sample_rate`.
+pub(crate) fn build(
+    kind: NodeKind,
+    shape: &Shape,
+    sample_rate: f32,
+    custom_ir: Option<&[f32]>,
+) -> Box<dyn Processor> {
     let sr = sample_rate;
     let ch = shape.channels();
     match kind {
@@ -31,10 +37,16 @@ pub(crate) fn build(kind: NodeKind, shape: &Shape, sample_rate: f32) -> Box<dyn 
             gate: Gate::new(OFF_DB, sr),
         }),
         NodeKind::Amp => Box::new(AmpNode::new(kind.params(shape), sr)),
-        NodeKind::Cab => Box::new(CabNode {
-            cabinet: CabinetStage::new(Cabinet::Combo1x12, sr),
-            sample_rate: sr,
-        }),
+        NodeKind::Cab => {
+            let mut cabinet = CabinetStage::new(Cabinet::Combo1x12, sr);
+            if let Some(ir) = custom_ir {
+                cabinet.set_custom_ir(ir);
+            }
+            Box::new(CabNode {
+                cabinet,
+                sample_rate: sr,
+            })
+        }
         NodeKind::Delay => Box::new(DelayNode {
             delays: (0..ch).map(|_| Delay::new(sr)).collect(),
             values: [300.0, 0.35, 0.35],
@@ -278,17 +290,6 @@ pub struct CabNode {
 }
 
 impl CabNode {
-    /// Loads a custom impulse response (mono samples at `ir_sample_rate`). **Allocates.**
-    ///
-    /// # Errors
-    ///
-    /// If the impulse response is unusable.
-    pub fn load_custom_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), IrError> {
-        let ir = prepare_custom_ir(samples, ir_sample_rate, self.sample_rate)?;
-        self.cabinet.set_custom_ir(&ir);
-        Ok(())
-    }
-
     /// Exchanges the custom IR with `ir` (prepared for this sample rate); afterwards `ir`
     /// holds the previous one. Real-time safe. False, and nothing changes, for an IR prepared
     /// for another rate.

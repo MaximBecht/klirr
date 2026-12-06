@@ -42,9 +42,15 @@ pub enum Command {
     Measure,
     /// Set a parameter.
     Set(Param, f32),
-    /// Swap in a custom IR, prepared for the engine's sample rate. The box comes back as
-    /// [`Event::Freed`] holding the previous IR, so nothing is freed on the audio thread.
-    Ir(Box<CustomIr>),
+    /// Swap in a cabinet's custom IR (see [`klirr_rig::RigControl::set_custom_ir`]). The box
+    /// comes back as [`Event::Freed`] holding the previous IR, so nothing is freed on the
+    /// audio thread.
+    Ir {
+        /// The cabinet.
+        handle: Handle,
+        /// The IR, prepared for the engine's sample rate.
+        ir: Box<CustomIr>,
+    },
     /// Fade the test tone in (true) or out (false); see [`crate::tone`].
     TestTone(bool),
     /// Switch the tuner; see [`klirr_rig::Rig::set_tuner`].
@@ -127,6 +133,8 @@ pub struct Stats {
     pub pitch_hz: AtomicU32,
     /// How clear that pitch was, 0..1 (f32 bits).
     pub pitch_clarity: AtomicU32,
+    /// The rig's own latency, in frames: it changes with the graph and its bypasses.
+    pub engine_latency: AtomicU32,
 }
 
 impl Stats {
@@ -180,6 +188,9 @@ impl Processor {
     ) -> Self {
         let sample_rate = engine.sample_rate();
         stats.margin_frames.store(margin as u32, Ordering::Relaxed);
+        stats
+            .engine_latency
+            .store(engine.latency_samples() as u32, Ordering::Relaxed);
         Self {
             engine,
             input,
@@ -211,8 +222,8 @@ impl Processor {
                     self.probing = true;
                 }
                 Command::Set(param, value) => self.engine.set_param(param, value),
-                Command::Ir(mut ir) => {
-                    self.engine.swap_custom_ir(&mut ir);
+                Command::Ir { handle, mut ir } => {
+                    self.engine.swap_custom_ir(handle, &mut ir);
                     // The ring is drained long before it could fill up; if it ever were full,
                     // the IR would be freed here, which is slow but harmless.
                     let _ = self.events.push(Event::Freed(ir));
@@ -301,6 +312,9 @@ impl Processor {
         self.meter_pos += n;
         if self.meter_pos >= self.meter_len {
             self.meter_pos = 0;
+            self.stats
+                .engine_latency
+                .store(self.engine.latency_samples() as u32, Ordering::Relaxed);
             let m = self.engine.take_meters();
             Stats::raise(&self.stats.input_peak, m.input_peak);
             Stats::raise(&self.stats.output_peak, m.output_peak);
@@ -536,7 +550,9 @@ mod tests {
         assert!(after < before * 0.01, "{before} -> {after}");
 
         let ir = CustomIr::new(&[1.0, 0.5], SR as f32, SR as f32).unwrap();
-        rig.commands.push(Command::Ir(Box::new(ir))).unwrap();
+        let (handle, _) = rig.processor.engine.executor_mut().find("cab").unwrap();
+        let ir = Box::new(ir);
+        rig.commands.push(Command::Ir { handle, ir }).unwrap();
         rig.render(128);
         // The previous (empty) IR comes back to be freed off the audio thread.
         assert!(matches!(rig.events.pop(), Ok(Event::Freed(_))));

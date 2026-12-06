@@ -443,19 +443,21 @@ impl Controller {
         let (tuner_on, tuner_mute) = self.tuner;
         let topology = &self.topology;
         let setup = |engine: &mut Rig, control: &mut RigControl| {
+            // First the parameters of the default rig: a graph of its own brings its nodes'
+            // values along, which count.
+            for &(param, value) in params {
+                engine.set_param(param, value);
+            }
             if let Some(description) = topology {
                 // Checked when it was set.
                 if let Ok(patch) = control.compile(description) {
                     engine.install(patch);
                 }
             }
-            for &(param, value) in params {
-                engine.set_param(param, value);
-            }
             engine.set_tuner(tuner_on, tuner_mute);
             if let Some((samples, rate)) = ir {
                 // Checked when it was loaded; it can only fail for a broken sample rate.
-                let _ = engine.load_custom_ir(samples, *rate);
+                let _ = engine.load_custom_ir(control, samples, *rate);
             }
         };
         let mut buffer_refused = None;
@@ -704,7 +706,7 @@ fn status(r: &Running) -> Event {
         input_ms: us_ms(&stats.input_delay_us)
             + frames_ms(f64::from(stats.slack_frames.load(Ordering::Relaxed))),
         output_ms: us_ms(&stats.output_delay_us),
-        engine_ms: frames_ms(r.duplex.info.engine_latency as f64),
+        engine_ms: frames_ms(f64::from(stats.engine_latency.load(Ordering::Relaxed))),
         dropouts: stats
             .underruns
             .load(Ordering::Relaxed)

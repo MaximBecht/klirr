@@ -267,9 +267,9 @@ fn play(args: &Args) -> Result<(), Box<dyn Error>> {
 
     println!("Klirr native: playing");
     let mut ir_error = None;
-    let duplex = Duplex::open(&args.options, |engine, _| {
+    let duplex = Duplex::open(&args.options, |engine, control| {
         if let Some((samples, rate)) = &ir {
-            ir_error = engine.load_custom_ir(samples, *rate as f32).err();
+            ir_error = engine.load_custom_ir(control, samples, *rate as f32).err();
         }
         for &(param, value) in &params {
             engine.set_param(param, value);

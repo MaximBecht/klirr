@@ -195,16 +195,27 @@ impl Executor {
             .map(|n| (n.handle, n.node_type.as_str()))
     }
 
-    /// The processor of the live node with `handle`.
+    /// The processor of the node with `handle`: in the live graph, or in a waiting patch for
+    /// a node that patch adds.
     pub fn node_mut(&mut self, handle: Handle) -> Option<&mut dyn Processor> {
-        let node = self
-            .topology
-            .nodes
-            .iter_mut()
-            .find(|n| n.handle == handle)?;
-        node.processor
-            .as_deref_mut()
-            .map(|p| p as &mut dyn Processor)
+        let find = |nodes: &[Node]| {
+            nodes
+                .iter()
+                .position(|n| n.handle == handle && n.processor.is_some())
+        };
+        if let Some(i) = find(&self.topology.nodes) {
+            let p = self.topology.nodes[i].processor.as_deref_mut()?;
+            return Some(p);
+        }
+        let mut next = self.pending.as_deref_mut();
+        while let Some(patch) = next {
+            if let Some(i) = find(&patch.topology.nodes) {
+                let p = patch.topology.nodes[i].processor.as_deref_mut()?;
+                return Some(p);
+            }
+            next = patch.next.as_deref_mut();
+        }
+        None
     }
 
     /// The live nodes in signal order: id, type and processor.

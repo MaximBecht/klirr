@@ -10,7 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, Device, FromSample, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
 };
-use klirr_dsp::{CustomIr, Param};
+use klirr_dsp::Param;
 use klirr_rig::{Rig, RigControl};
 
 use crate::duplex::{Command, Event, Processor, Stats};
@@ -424,18 +424,21 @@ impl Duplex {
         self.commands.push(Command::Set(param, value)).is_ok()
     }
 
-    /// Loads a custom cabinet IR (mono samples at `ir_sample_rate`) into the running engine.
-    /// The IR is prepared here; the audio thread only swaps it in.
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) into every cabinet of the running
+    /// rig, those of later graphs included. It is prepared here; the audio thread only swaps
+    /// it in.
     ///
     /// # Errors
     ///
     /// If the IR is invalid, or the audio thread is not taking commands.
     pub fn load_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), Box<dyn Error>> {
         self.collect();
-        let ir = CustomIr::new(samples, ir_sample_rate, self.info.sample_rate as f32)?;
-        self.commands
-            .push(Command::Ir(Box::new(ir)))
-            .map_err(|_| "the audio is not running")?;
+        for (handle, ir) in self.control.set_custom_ir(samples, ir_sample_rate)? {
+            let ir = Box::new(ir);
+            self.commands
+                .push(Command::Ir { handle, ir })
+                .map_err(|_| "the audio is not running")?;
+        }
         Ok(())
     }
 
@@ -519,7 +522,7 @@ impl Duplex {
                 probe::summarise(
                     result,
                     f64::from(self.info.sample_rate),
-                    self.info.engine_latency,
+                    self.stats.engine_latency.load(Ordering::Relaxed) as usize,
                 )
                 .map_err(MeasureError::Failed),
             );

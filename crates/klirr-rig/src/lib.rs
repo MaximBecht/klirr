@@ -46,6 +46,8 @@
 mod catalogue;
 mod nodes;
 
+use catalogue::SharedIr;
+
 pub use catalogue::{
     Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, NodeKind, RigFactory, Shape,
     catalogue_json, node_type_json,
@@ -141,15 +143,19 @@ pub fn default_description() -> Description {
 pub struct RigControl {
     patcher: Patcher,
     description: Description,
+    custom_ir: SharedIr,
 }
 
 impl RigControl {
     /// A control half that has compiled nothing yet (for checking descriptions without a
     /// rig; a [`Rig`]'s own comes from [`Rig::with_control`]).
     pub fn new(sample_rate: f32) -> Self {
+        let factory = RigFactory::default();
+        let custom_ir = factory.custom_ir.clone();
         Self {
-            patcher: Patcher::new(Box::new(RigFactory), sample_rate),
+            patcher: Patcher::new(Box::new(factory), sample_rate),
             description: Description::default(),
+            custom_ir,
         }
     }
 
@@ -209,6 +215,30 @@ impl RigControl {
             node.bypass = bypass;
         }
         Some(handle)
+    }
+
+    /// Loads a custom cabinet IR (mono samples at `ir_sample_rate`) for every cabinet:
+    /// cabinets built from now on have it, and the result holds one for each cabinet there
+    /// is, for [`Rig::swap_custom_ir`]. Allocates.
+    ///
+    /// # Errors
+    ///
+    /// If the impulse response is unusable; nothing changes then.
+    pub fn set_custom_ir(
+        &mut self,
+        samples: &[f32],
+        ir_sample_rate: f32,
+    ) -> Result<Vec<(Handle, CustomIr)>, IrError> {
+        let sample_rate = self.patcher.sample_rate();
+        self.custom_ir
+            .set(prepare_custom_ir(samples, ir_sample_rate, sample_rate)?);
+        self.description
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == NodeKind::Cab.key())
+            .filter_map(|n| self.patcher.handle(&n.id))
+            .map(|handle| Ok((handle, CustomIr::new(samples, ir_sample_rate, sample_rate)?)))
+            .collect()
     }
 }
 
@@ -401,34 +431,33 @@ impl Rig {
         }
     }
 
-    /// The cabinet the custom IR goes to: the node with id `cab`, else the first cabinet.
-    fn cabinet(&mut self) -> Option<&mut CabNode> {
-        let key = NodeKind::Cab.key();
-        let default = self.executor.find("cab").is_some_and(|(_, t)| t == key);
-        self.executor
-            .nodes_mut()
-            .find(|(id, t, _)| *t == key && (!default || *id == "cab"))
-            .and_then(|(_, _, p)| downcast_mut::<CabNode>(p))
-    }
-
-    /// Loads a custom cabinet IR into the cabinet (mono samples at `ir_sample_rate`); select
-    /// it with [`Param::Cabinet`] = 3. **Allocates**: call outside the audio callback.
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) into every cabinet, those that
+    /// `control` (this rig's own) compiles later included; a cabinet plays it with its
+    /// `cabinet` parameter at 3. **Allocates**: call outside the audio callback.
     ///
     /// # Errors
     ///
     /// If the impulse response is unusable.
-    pub fn load_custom_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), IrError> {
-        match self.cabinet() {
-            Some(cab) => cab.load_custom_ir(samples, ir_sample_rate),
-            None => prepare_custom_ir(samples, ir_sample_rate, self.sample_rate).map(drop),
+    pub fn load_custom_ir(
+        &mut self,
+        control: &mut RigControl,
+        samples: &[f32],
+        ir_sample_rate: f32,
+    ) -> Result<(), IrError> {
+        for (handle, mut ir) in control.set_custom_ir(samples, ir_sample_rate)? {
+            self.swap_custom_ir(handle, &mut ir);
         }
+        Ok(())
     }
 
-    /// Exchanges the cabinet's custom IR with `ir`, prepared for this sample rate; afterwards
-    /// `ir` holds the previous one. Real-time safe. False, and nothing changes, if `ir` was
-    /// prepared for another rate or the graph has no cabinet.
-    pub fn swap_custom_ir(&mut self, ir: &mut CustomIr) -> bool {
-        self.cabinet().is_some_and(|cab| cab.swap_custom_ir(ir))
+    /// Exchanges a cabinet's custom IR with `ir` (both from [`RigControl::set_custom_ir`]);
+    /// afterwards `ir` holds the previous one. Real-time safe. False, and nothing changes, if
+    /// `ir` was prepared for another sample rate or the node is not a cabinet.
+    pub fn swap_custom_ir(&mut self, handle: Handle, ir: &mut CustomIr) -> bool {
+        self.executor
+            .node_mut(handle)
+            .and_then(|p| downcast_mut::<CabNode>(p))
+            .is_some_and(|cab| cab.swap_custom_ir(ir))
     }
 
     /// Clears all audio state, applies a waiting patch and finishes every fade.
