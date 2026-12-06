@@ -49,6 +49,7 @@ input trim → noise gate → high-pass → amp channel (4× oversampled) → to
 
 ```
 crates/klirr-dsp/    DSP core in Rust (shared by the web and desktop versions)
+crates/klirr-nam/    Neural Amp Modeler (.nam) model loading and playback (prototype)
 crates/klirr-wasm/   WebAssembly bridge: a small C ABI around the core for the AudioWorklet
 crates/klirr-native/ native audio host: the core on WASAPI, ASIO, Core Audio, ALSA, JACK
 web/                 web app: Vite + TypeScript UI, AudioWorklet host (also the desktop UI)

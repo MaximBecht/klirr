@@ -377,6 +377,16 @@ high-gain stage measures around −22 dB.
 - Tuner: first version is in (pitch detection in `klirr-dsp`, reported with the meters;
   tuner panel with tunings, reference pitch and mute). Next: test with a real guitar on
   both platforms, then decide on extras (strobe view, reference tones, flats)
+- NAM models: prototype in `crates/klirr-nam` (pure Rust, no dependency on `klirr-dsp`):
+  loads `.nam` files of format 0.5 to 0.7 (WaveNet A1 and A2, LSTM, `SlimmableContainer` with
+  A2's Full and Lite sizes) and runs them per sample without allocating. Checked against
+  NeuralAmpModelerCore 0.6 on its example models (A1, A2 Full and Lite, LSTM, containers):
+  within float rounding (−87 dB or better); synthetic models are tested against an
+  independent reference in CI. Not supported yet: grouped convolutions, FiLM, conditioning
+  models, slimmable layer arrays (none used by A1 or A2). Speed: A1 standard about 9 % of one
+  core, A2 Full about 12 % (the core runs A2 about twice as fast; block processing would
+  help). Next: speed up A2, measure in WebAssembly, then load a model in place of the amp
+  channel (sample-rate handling, input/output levels, size control, UI)
 - IR reverb, more amp voicings, your own recorded cabinet IRs
 - TypeScript 7 once typescript-eslint supports it (planned for 7.1). 7.0 passes typecheck,
   tests, build and smoke test, but has no API for typescript-eslint; Dependabot skips 7.0.x.

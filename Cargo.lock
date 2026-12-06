@@ -2124,6 +2124,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "klirr-nam"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "hound",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "klirr-native"
 version = "0.1.0-alpha.1"
 dependencies = [
