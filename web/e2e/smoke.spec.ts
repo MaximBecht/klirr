@@ -470,3 +470,148 @@ test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) =
   await select.selectOption('rig:Lead');
   await expect(page.locator('.rig-node')).toHaveCount(8);
 });
+
+const lane = (page: Page, name: string) =>
+  page
+    .locator('.rig-lane-front')
+    .filter({ has: page.getByRole('group', { name: `Lane ${name}` }) });
+
+/** Groups nodes into a lane with the keyboard. */
+async function group(page: Page, ...names: string[]): Promise<void> {
+  for (const [i, name] of names.entries()) {
+    const title = node(page, name).locator('.rig-title');
+    await title.click(i === 0 ? {} : { modifiers: ['Shift'] });
+  }
+  await page.keyboard.press('Control+g');
+}
+
+test('a lane holds part of the rig, closes and opens, and the sound goes through it', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  await engage(page);
+  await group(page, 'Noise Gate', 'Amp');
+  const front = lane(page, 'Lane');
+  await expect(front).toHaveCount(1);
+  await expect(page.locator('.rig-cable')).toHaveCount(8);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+
+  // Closed: its contents are out of sight, but still heard.
+  await page.getByRole('button', { name: 'Close lane Lane' }).click();
+  await expect(page.locator('.rig-node')).toHaveCount(5);
+  await expect(page.locator('.rig-cable')).toHaveCount(5);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+
+  // Unplugged at its own jack, it is not.
+  await drag(page, front.locator('.rig-jack--in:not(.rig-jack--inner)'), front, 150);
+  await expect(page.locator('.rig-cable')).toHaveCount(4);
+  await page.waitForTimeout(300);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxPeak)).toBeLessThan(-60);
+
+  // Plugged in again. Opened with a double click, its inner jacks unplug too.
+  await drag(
+    page,
+    jackOf(page, 'Input', 'out'),
+    front.locator('.rig-jack--in:not(.rig-jack--inner)'),
+  );
+  await expect(page.locator('.rig-cable')).toHaveCount(5);
+  await front.locator('.rig-title').dblclick();
+  await expect(page.locator('.rig-node')).toHaveCount(7);
+  await drag(page, front.locator('.rig-jack--in.rig-jack--inner'), node(page, 'Noise Gate'), 110);
+  await expect(page.locator('.rig-cable')).toHaveCount(7);
+  await page.waitForTimeout(300);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxPeak)).toBeLessThan(-60);
+  await drag(
+    page,
+    jackOf(page, 'Noise Gate', 'in'),
+    front.locator('.rig-jack--in.rig-jack--inner'),
+  );
+  await expect(page.locator('.rig-cable')).toHaveCount(8);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+
+  // It is still there after a reload.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(front).toHaveCount(1);
+  await front.locator('.rig-lane-head').click();
+  await page.getByRole('button', { name: 'UNGROUP' }).click();
+  await expect(front).toHaveCount(0);
+  await expect(page.locator('.rig-cable')).toHaveCount(6);
+});
+
+test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) => {
+  await openRig(page);
+  await group(page, 'Noise Gate', 'Amp');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await inspector.getByLabel('Name').fill('Front');
+  await inspector.getByLabel('Name').press('Enter');
+  await expect(lane(page, 'Front')).toHaveCount(1);
+  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  const outs = lane(page, 'Front').locator('.rig-jack--out:not(.rig-jack--inner)');
+  await expect(outs).toHaveCount(2);
+  await inspector.getByRole('button', { name: 'Remove jack Out 2' }).click();
+  await expect(outs).toHaveCount(1);
+
+  // A lane dragged into another by its title bar; the lane it would go into is marked.
+  await group(page, 'Reverb');
+  const inner = lane(page, 'Lane');
+  await inner.getByRole('button', { name: 'Close lane' }).click();
+  const grip = await inner.locator('.rig-lane-count').boundingBox();
+  const target = await lane(page, 'Front').boundingBox();
+  if (!grip || !target) throw new Error('not on the page');
+  await page.mouse.move(grip.x + 4, grip.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height - 12, { steps: 8 });
+  await expect(page.locator('.rig-lane.is-entered')).toHaveCount(1);
+  await page.mouse.up();
+  await expect(page.locator('.rig-lane.is-entered')).toHaveCount(0);
+  await expect(page.locator('#footer-status')).toContainText('2 cables came out');
+  // Closing the outer lane hides the inner one.
+  await page.getByRole('button', { name: 'Close lane Front' }).click();
+  await expect(page.locator('.rig-lane-front')).toHaveCount(1);
+  await expect(lane(page, 'Front').locator('.rig-lane-count')).toHaveText('3');
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z');
+  await expect(page.locator('.rig-lane-front')).toHaveCount(2);
+  await expect(page.locator('.rig-node')).toHaveCount(6);
+});
+
+test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }) => {
+  await openRig(page);
+  await group(page, 'Noise Gate', 'Amp');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await inspector.getByLabel('Name').fill('Front');
+  await inspector.getByLabel('Name').press('Enter');
+  await inspector.getByRole('button', { name: 'SAVE LANE' }).click();
+  await expect(page.locator('#footer-status')).toHaveText('Lane saved: Front');
+  await expect(inspector.getByRole('button', { name: 'UPDATE SAVED LANE' })).toBeVisible();
+  await lane(page, 'Front').locator('.rig-title').click();
+  await page.keyboard.press('Control+c');
+
+  // Into another rig, in another tab.
+  const other = await context.newPage();
+  await other.addInitScript(() => {
+    localStorage.removeItem('klirr.rig.v1');
+  });
+  await openRig(other);
+  await other.keyboard.press('Control+v');
+  await expect(lane(other, 'Front')).toHaveCount(1);
+  await expect(other.locator('.rig-node')).toHaveCount(9);
+  await other.keyboard.press('Control+z');
+  await expect(lane(other, 'Front')).toHaveCount(0);
+
+  // The saved one, into a cable.
+  await other.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
+  await other.getByRole('button', { name: '+ ADD' }).click();
+  const menu = other.getByRole('group', { name: 'Add a node' });
+  await menu.getByRole('button', { name: 'Front', exact: true }).click();
+  await expect(lane(other, 'Front')).toHaveCount(1);
+  await expect(other.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  await expect(other.locator('.rig-cable')).toHaveCount(10);
+
+  // Deleted from the library, it stays in the rig.
+  await other.getByRole('button', { name: '+ ADD' }).click();
+  await menu.getByRole('button', { name: 'Delete saved lane Front' }).click();
+  await menu.getByRole('button', { name: 'Really delete saved lane Front' }).click();
+  await expect(menu.getByText('Front')).toHaveCount(0);
+  await expect(lane(other, 'Front')).toHaveCount(1);
+});

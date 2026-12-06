@@ -6,17 +6,20 @@ import {
   graphFromDocument,
   graphToDocument,
   GRID,
-  itemsInRect,
+  intersects,
+  isHidden,
+  itemRect,
   type Graph,
   type GraphDocument,
   type Point,
+  type Rect,
 } from '../graph';
 import { CABINET_CUSTOM } from '../params';
 import { el } from '../ui/knob';
 import { RigCanvas } from './canvas';
 import { defaultRig, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
-import { button, CATEGORY_NAMES, Inspector } from './inspector';
+import { button, CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
 import { RigLink, type RigEngine } from './link';
 import { loadRig, saveRig } from './store';
 
@@ -26,6 +29,7 @@ export interface RigOptions {
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
   say: (message: string, isError?: boolean) => void;
+  lanes: LaneLibrary;
 }
 
 /**
@@ -42,13 +46,19 @@ export class Rig {
   private readonly editor: RigEditor;
   private readonly canvas: RigCanvas;
   private readonly menu = el('div', 'rig-menu');
+  private readonly library: LaneLibrary;
+  private readonly say: RigOptions['say'];
   /** Where the menu adds a node; null for the middle of the view. */
   private addAt: Point | null = null;
   /** Whether an impulse response is loaded. */
   private hasIr = false;
+  /** Brings the view up to date with the editor and the saved lanes. */
+  private readonly refresh: () => void;
 
   constructor(opts: RigOptions) {
     const { engine, storage, say } = opts;
+    this.library = opts.lanes;
+    this.say = say;
     const stored = loadRig(storage, this.cat);
     const editor = new RigEditor(
       this.cat,
@@ -56,7 +66,7 @@ export class Rig {
     );
     this.editor = editor;
     this.canvas = new RigCanvas(editor);
-    const inspector = new Inspector(editor);
+    const inspector = new Inspector(editor, this.library);
     const link = new RigLink(engine, this.cat, (message) => {
       say(`The engine refused this rig: ${message}`, true);
     });
@@ -107,22 +117,25 @@ export class Rig {
         this.canvas.fit();
       }),
     );
-    this.buildMenu();
+    this.menu.popover = 'auto';
+    this.menu.setAttribute('role', 'group');
+    this.menu.setAttribute('aria-label', 'Add a node');
     this.element.setAttribute('aria-label', 'Rig');
     this.element.append(toolbar, this.canvas.element, inspector.element, this.menu);
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let known = editor.graph;
-    const refresh = () => {
+    this.refresh = () => {
       undo.disabled = !editor.canUndo;
       redo.disabled = !editor.canRedo;
       this.canvas.render();
       inspector.render();
     };
     editor.onChange = () => {
-      refresh();
+      this.refresh();
       if (editor.graph === known) return; // only the selection changed
       known = editor.graph;
+      this.canvas.keepInFrame();
       link.update(known);
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
@@ -130,10 +143,15 @@ export class Rig {
       }, SAVE_MS);
     };
     editor.onMessage = say;
+    editor.adapt = (g) => {
+      if (this.hasIr || !usesCustomIr(g)) return g;
+      say('This uses a custom IR: load one in the Cabinet menu.');
+      return withoutCustomIr(g);
+    };
     this.canvas.onAdd = (at, screen) => {
       this.openMenu(at, screen);
     };
-    refresh();
+    this.refresh();
     link.update(editor.graph);
   }
 
@@ -181,32 +199,81 @@ export class Rig {
 
   // ── The menu of nodes to add ─────────────────────────────
 
+  /** Fills the menu: the node types, and the lanes saved by now. */
   private buildMenu(): void {
-    this.menu.popover = 'auto';
-    this.menu.setAttribute('role', 'group');
-    this.menu.setAttribute('aria-label', 'Add a node');
+    this.menu.replaceChildren();
     for (const [category, name] of Object.entries(CATEGORY_NAMES)) {
       const types = this.cat.all().filter((d) => d.category === category);
       if (types.length === 0) continue;
-      const head = el('div', 'rig-menu-head');
-      head.textContent = name;
-      this.menu.append(head);
+      this.menu.append(menuHead(name));
       for (const d of types) {
-        const item = el('button', 'rig-menu-item');
-        item.type = 'button';
-        item.textContent = d.label;
-        item.addEventListener('click', () => {
-          this.menu.hidePopover();
-          this.editor.addNode(d.key, this.addAt ?? this.freeSpot());
-          this.canvas.keepInFrame();
-        });
-        this.menu.append(item);
+        this.menu.append(
+          this.menuItem(d.label, (at) => {
+            this.editor.addNode(d.key, at);
+          }),
+        );
       }
     }
+    this.menu.append(
+      menuHead('Lanes'),
+      this.menuItem('New lane', (at) => {
+        this.editor.addLane(at);
+      }),
+    );
+    for (const saved of this.library.list()) {
+      const row = el('div', 'rig-menu-row');
+      const add = this.menuItem(saved.name, (at) => {
+        if (!this.editor.addStoredLane(saved.lane, at)) {
+          this.say(`Could not add ${saved.name}: there is no usable lane in it.`, true);
+        }
+      });
+      row.append(add, this.forgetButton(saved.name, row));
+      this.menu.append(row);
+    }
+  }
+
+  private menuItem(text: string, add: (at: Point) => void): HTMLButtonElement {
+    const item = el('button', 'rig-menu-item');
+    item.type = 'button';
+    item.textContent = text;
+    item.addEventListener('click', () => {
+      this.menu.hidePopover();
+      add(this.addAt ?? this.freeSpot());
+    });
+    return item;
+  }
+
+  /** Deletes a saved lane, on the second click. */
+  private forgetButton(name: string, row: HTMLElement): HTMLButtonElement {
+    const b = el('button', 'rig-menu-item rig-menu-forget');
+    b.type = 'button';
+    let armed = false;
+    const arm = (on: boolean) => {
+      armed = on;
+      b.textContent = on ? 'SURE?' : '×';
+      b.setAttribute('aria-label', `${on ? 'Really delete' : 'Delete'} saved lane ${name}`);
+    };
+    arm(false);
+    b.title = 'Delete this saved lane';
+    b.addEventListener('blur', () => {
+      arm(false);
+    });
+    b.addEventListener('click', () => {
+      if (!armed) {
+        arm(true);
+        return;
+      }
+      this.library.remove(name);
+      row.remove();
+      this.refresh();
+      this.menu.querySelector('button')?.focus();
+    });
+    return b;
   }
 
   private openMenu(at: Point | null, screen: Point): void {
     this.addAt = at;
+    this.buildMenu();
     this.menu.showPopover();
     const { width, height } = this.menu.getBoundingClientRect();
     const fit = (v: number, size: number, room: number) =>
@@ -222,9 +289,22 @@ export class Rig {
     const size = { w: 240, h: 180 };
     for (let dy = 0; dy < 100 * GRID; dy += 2 * GRID) {
       const at = { x: x - size.w / 2, y: y - size.h / 2 + dy };
-      const box = { ...at, ...size };
-      if (itemsInRect(this.editor.graph, this.cat, box).nodes.length === 0) return at;
+      if (!this.isTaken({ ...at, ...size })) return at;
     }
     return { x, y };
   }
+
+  private isTaken(box: Rect): boolean {
+    const { graph: g } = this.editor;
+    return [...Object.keys(g.nodes), ...Object.keys(g.lanes)].some((id) => {
+      const r = isHidden(g, id) ? null : itemRect(g, this.cat, id);
+      return r !== null && intersects(r, box);
+    });
+  }
+}
+
+function menuHead(text: string): HTMLElement {
+  const head = el('div', 'rig-menu-head');
+  head.textContent = text;
+  return head;
 }

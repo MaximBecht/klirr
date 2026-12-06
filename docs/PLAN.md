@@ -211,7 +211,7 @@ Layers, each tested on its own:
 web/src/graph/      editor core (pure TypeScript, no DOM, no audio): model, connection rules,
                     model switching, lanes, undo, signal order, clipboard, auto-align, geometry
 web/src/rig/        the engine's node types, the rig being edited, its link to the engine, and the
-                    canvas: node faces, jacks, cables, inspector (lanes to come)
+                    canvas: node faces, lanes, jacks, cables, inspector
 crates/klirr-graph  real-time executor: runs a flat graph without allocating (section 4.7)
 crates/klirr-rig    the factory nodes, built from klirr-dsp stages (section 4.7)
 ```
@@ -232,6 +232,14 @@ Presets saved on the canvas hold the whole rig. They are kept in a list of their
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
 damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
 default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
+
+Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
+Add menu has an empty one, with a cable right through it. What is dragged goes into the lane
+under the pointer; cables that would then cross the lane's edge come out. An open lane grows
+with its contents, and what stands around it makes way. A closed one is a small block: its
+input jack stays where it was, and the rig closes up around it, to move apart again when it
+opens. Saved lanes form a library, kept next to the presets, and are in the Add menu of every
+rig.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -463,7 +471,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
   inspector, Tidy up, copy and paste, undo
 - [x] Presets on the canvas store rigs (amp presets open as the default rig)
 - [ ] The desktop window becomes resizable
-- [ ] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
+- [x] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
 - [ ] NAM models as amp and pedal nodes (after the NAM loader is merged): a model library,
   resampling when the device rate differs, levels from the file's metadata
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until

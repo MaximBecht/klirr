@@ -184,14 +184,19 @@ function pick<T>(rec: Readonly<Record<string, T>>, ids: readonly string[]): Reco
 // ── Text form (the system clipboard) ───────────────────────────────────────────
 
 export function snippetToText(s: Snippet): string {
+  return JSON.stringify(snippetToRaw(s));
+}
+
+/** A snippet as stored (saved lanes). */
+export function snippetToRaw(s: Snippet): object {
   const g = s.graph;
-  return JSON.stringify({
+  return {
     format: s.format,
     version: s.version,
     nodes: Object.values(g.nodes),
     lanes: Object.values(g.lanes),
     cables: Object.values(g.cables),
-  });
+  };
 }
 
 /** Reads a snippet from clipboard text; null if the text is not one. */
@@ -203,6 +208,11 @@ export function snippetFromText(text: string, cat: Catalogue): Snippet | null {
   } catch {
     return null;
   }
+  return snippetFromRaw(raw, cat);
+}
+
+/** Reads a stored snippet; null if it is not one. */
+export function snippetFromRaw(raw: unknown, cat: Catalogue): Snippet | null {
   if (!isObject(raw) || raw.format !== SNIPPET_FORMAT) return null;
   if (typeof raw.version !== 'number' || raw.version > SNIPPET_VERSION) return null;
   const graph = buildGraph(
