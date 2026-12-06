@@ -22,6 +22,8 @@ export interface LaneState {
   depth: number;
   /** What letting go of the items being dragged would do. */
   drop: 'enter' | 'leave' | null;
+  /** The jacks a stereo signal goes through, by id. */
+  stereo: ReadonlySet<string>;
 }
 
 /** What a face is built from: while it stays the same the face is updated, else rebuilt. */
@@ -106,9 +108,14 @@ export class LaneFace {
     this.toggle.setAttribute('aria-expanded', String(!lane.collapsed));
     this.toggle.title = lane.collapsed ? 'Open' : 'Close';
     for (const j of lane.jacks) {
+      const stereo = state.stereo.has(j.id);
       const what = `${lane.name}, ${j.dir === 'in' ? 'input' : 'output'} ${j.label}`;
-      this.jacks.get(j.id)?.setAttribute('aria-label', what);
-      this.innerJacks.get(j.id)?.setAttribute('aria-label', `${what}, inside`);
+      const label = (inner: string) => `${what}${inner}${stereo ? ', stereo' : ''}`;
+      this.jacks.get(j.id)?.setAttribute('aria-label', label(''));
+      this.innerJacks.get(j.id)?.setAttribute('aria-label', label(', inside'));
+      for (const jacks of [this.jacks, this.innerJacks]) {
+        jacks.get(j.id)?.classList.toggle('rig-jack--stereo', stereo);
+      }
     }
   }
 

@@ -8,6 +8,7 @@ import {
   cableAt,
   cableCurve,
   cableNear,
+  channelsFrom,
   endInfo,
   graphBounds,
   GRID,
@@ -28,6 +29,8 @@ import {
   type Cable,
   type End,
   type Graph,
+  type Lane,
+  type LaneJack,
   type Point,
   type Rect,
   type Size,
@@ -267,8 +270,18 @@ export class RigCanvas {
         count: nodes.length,
         depth: laneDepth(g, l.id),
         drop: this.dropOn(l.id),
+        stereo: this.stereoJacks(l),
       });
     }
+  }
+
+  /** The jacks of a lane that a stereo signal goes through. */
+  private stereoJacks(lane: Lane): ReadonlySet<string> {
+    const { graph: g, cat } = this.editor;
+    const gives = ({ id, dir }: LaneJack): End =>
+      dir === 'in' ? { id: lane.id, port: id, inner: true } : { id: lane.id, port: id };
+    const stereo = lane.jacks.filter((j) => channelsFrom(g, cat, gives(j)) === 2);
+    return new Set(stereo.map((j) => j.id));
   }
 
   /** What letting go of the items being dragged would mean for a lane. */
@@ -293,7 +306,7 @@ export class RigCanvas {
       view.group.remove();
       this.cables.delete(id);
     }
-    const plugged = new Map<HTMLElement, number>();
+    const plugged = new Map<HTMLElement, { color: number; stereo: boolean }>();
     for (const c of shown) {
       const color = cableColor(c.from);
       let view = this.cables.get(c.id);
@@ -305,24 +318,28 @@ export class RigCanvas {
         this.cableLayer.append(group);
         if (this.drawn) this.swing(view);
       }
-      view.group.classList.toggle('is-stereo', signalChannels(g, this.editor.cat, c) === 2);
+      const stereo = signalChannels(g, this.editor.cat, c) === 2;
+      view.group.classList.toggle('is-stereo', stereo);
       view.group.classList.toggle('is-selected', this.editor.selection.cable === c.id);
       // A cable that swings is drawn by its animation.
       if (view.swingFrom === null || view.curve === '') this.drawCable(c, view, 0);
       for (const end of [c.from, c.to]) {
         const jack = this.jack(end);
-        if (jack) plugged.set(jack, color);
+        if (jack) plugged.set(jack, { color, stereo });
       }
     }
     for (const jack of this.allJacks()) {
-      const color = plugged.get(jack);
-      const isPlugged = color !== undefined;
+      const plug = plugged.get(jack);
+      const isPlugged = plug !== undefined;
       // Only a plug that goes in now is animated, not every one when the rig is first drawn.
       if (isPlugged !== jack.classList.contains('is-plugged')) {
         jack.classList.toggle('is-new', isPlugged && this.drawn);
       }
       jack.classList.toggle('is-plugged', isPlugged);
-      for (let i = 0; i < CABLE_COLORS; i++) jack.classList.toggle(`rig-c${i}`, color === i);
+      // One plug where a mono cable goes into a stereo jack, or the other way round.
+      const isTwin = plug?.stereo === true && jack.classList.contains('rig-jack--stereo');
+      jack.classList.toggle('is-twin', isTwin);
+      for (let i = 0; i < CABLE_COLORS; i++) jack.classList.toggle(`rig-c${i}`, plug?.color === i);
     }
   }
 
@@ -385,6 +402,9 @@ export class RigCanvas {
     for (let i = 0; i < CABLE_COLORS; i++) {
       this.handLayer.classList.toggle(`rig-c${i}`, i === color);
     }
+    const source = isSource ? drag.fixed : (drag.target ?? pulled?.from);
+    const stereo = source !== undefined && channelsFrom(g, cat, source) === 2;
+    this.handLayer.classList.toggle('is-stereo', stereo);
     for (const p of this.handPaths) p.setAttribute('d', d);
   }
 
