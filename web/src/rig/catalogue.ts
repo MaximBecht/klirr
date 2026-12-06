@@ -312,9 +312,16 @@ export function defaultRig(cat: Catalogue, params: readonly number[]): Graph {
   return g;
 }
 
+/** Whether a cabinet of `g` plays the custom impulse response. */
+export function usesCustomIr(g: Graph): boolean {
+  return Object.values(g.nodes).some(
+    (n) => n.type === 'cab' && n.params.cabinet === CABINET_CUSTOM,
+  );
+}
+
 /**
- * The impulse response is not kept between visits: a cabinet that played one goes back to
- * the default.
+ * The impulse response is not kept between visits, nor in presets: a cabinet that played one
+ * goes back to the default.
  */
 export function withoutCustomIr(g: Graph): Graph {
   const nodes = { ...g.nodes };

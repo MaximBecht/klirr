@@ -228,6 +228,11 @@ enough to become the normal view: `?rig` in the address, or (desktop)
 window's storage. Only a change of the patch itself is sent to the engine as a graph; knobs
 and footswitches are sent as such, and moving nodes changes nothing there.
 
+Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
+from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
+damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
+default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
+
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
 The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
@@ -456,8 +461,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   exactly like today's chain; wasm and desktop bridges take a graph
 - [x] Canvas, behind a flag: node faces, knob-styled cables with plug-in animation,
   inspector, Tidy up, copy and paste, undo
-- [ ] Presets store graphs (old presets become the default rig); the desktop window becomes
-  resizable
+- [x] Presets on the canvas store rigs (amp presets open as the default rig)
+- [ ] The desktop window becomes resizable
 - [ ] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
 - [ ] NAM models as amp and pedal nodes (after the NAM loader is merged): a model library,
   resampling when the device rate differs, levels from the file's metadata

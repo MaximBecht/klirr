@@ -2,11 +2,19 @@
 
 import './rig.css';
 
-import { GRID, itemsInRect, type Point } from '../graph';
+import {
+  graphFromDocument,
+  graphToDocument,
+  GRID,
+  itemsInRect,
+  type Graph,
+  type GraphDocument,
+  type Point,
+} from '../graph';
 import { CABINET_CUSTOM } from '../params';
 import { el } from '../ui/knob';
 import { RigCanvas } from './canvas';
-import { defaultRig, rigCatalogue, withoutCustomIr } from './catalogue';
+import { defaultRig, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
 import { button, CATEGORY_NAMES, Inspector } from './inspector';
 import { RigLink, type RigEngine } from './link';
@@ -20,6 +28,12 @@ export interface RigOptions {
   say: (message: string, isError?: boolean) => void;
 }
 
+/**
+ * How a preset opened: in full, without the custom impulse response it uses (none is loaded),
+ * or not at all, because there is no usable rig in it.
+ */
+export type Opened = 'ok' | 'no-ir' | 'broken';
+
 const SAVE_MS = 300;
 
 export class Rig {
@@ -30,6 +44,8 @@ export class Rig {
   private readonly menu = el('div', 'rig-menu');
   /** Where the menu adds a node; null for the middle of the view. */
   private addAt: Point | null = null;
+  /** Whether an impulse response is loaded. */
+  private hasIr = false;
 
   constructor(opts: RigOptions) {
     const { engine, storage, say } = opts;
@@ -126,6 +142,7 @@ export class Rig {
    * selected.
    */
   useCustomIr(): void {
+    this.hasIr = true;
     this.canvas.setCustomIr(true);
     const { graph: g, selection } = this.editor;
     const cabs = Object.values(g.nodes).filter((n) => n.type === 'cab');
@@ -134,6 +151,32 @@ export class Rig {
       this.editor.setParam(n.id, 'cabinet', CABINET_CUSTOM);
     }
     this.editor.seal();
+  }
+
+  // ── Presets ──────────────────────────────────────────────
+
+  /** The rig as a preset stores it; null if there is nothing in it. */
+  toPreset(): GraphDocument | null {
+    const g = this.editor.graph;
+    return Object.keys(g.nodes).length > 0 ? graphToDocument(g) : null;
+  }
+
+  /** Opens a stored rig in place of this one (undo brings it back). */
+  openRig(stored: object): Opened {
+    return this.open(graphFromDocument(stored, this.cat));
+  }
+
+  /** Opens an amp preset: the default rig with the amp's knobs where `params` has them. */
+  openAmp(params: readonly number[]): Opened {
+    return this.open(defaultRig(this.cat, params));
+  }
+
+  private open(g: Graph): Opened {
+    if (Object.keys(g.nodes).length === 0) return 'broken';
+    const lostIr = !this.hasIr && usesCustomIr(g);
+    this.editor.replace(lostIr ? withoutCustomIr(g) : g);
+    this.canvas.fit();
+    return lostIr ? 'no-ir' : 'ok';
   }
 
   // ── The menu of nodes to add ─────────────────────────────

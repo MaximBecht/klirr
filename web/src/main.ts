@@ -22,14 +22,19 @@ import {
   deletePreset,
   findPreset,
   loadPresets,
+  loadRigPresets,
   presetsFromRaw,
   presetsToRaw,
+  rigPresetsFromRaw,
   savePreset,
+  saveRigPreset,
   storePresets,
+  storeRigPresets,
   type Preset,
+  type RigPreset,
 } from './presets';
 import { RecentMessages } from './report';
-import type { Rig } from './rig';
+import type { Opened, Rig } from './rig';
 import { rigEnabled } from './rig/flag';
 import { loadSettings, saveSettings } from './settings';
 import {
@@ -185,6 +190,7 @@ if (Native) {
       config = {
         ...writeConfig(loaded.config, settings, defaultHost),
         presets: presetsToRaw(loadPresets(storage)),
+        rigPresets: loadRigPresets(storage),
       };
       void Native.saveConfig(config).catch(() => undefined);
     } else {
@@ -213,6 +219,10 @@ if (Native) {
 
 /** Saved presets, sorted by name. */
 let presets: Preset[] = config ? presetsFromRaw(config.presets) : loadPresets(storage);
+/** Saved rigs, likewise; used only on the rig canvas. */
+let rigPresets: RigPreset[] = config
+  ? rigPresetsFromRaw(config.rigPresets)
+  : loadRigPresets(storage);
 
 // The custom IR itself is not stored, so a stored "custom" cabinet cannot be restored.
 if (settings.params[P.Cabinet] === CABINET_CUSTOM)
@@ -420,6 +430,8 @@ if (rigModule) {
   knobPanel.after(rig.element);
   $('footer-hint').textContent =
     'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select';
+  $('preset-info').textContent =
+    'A preset holds the whole rig. Choosing one loads it, and UNDO brings back the rig from before; saving under the name of a saved rig updates it. An amp preset opens as the default rig.';
 }
 
 // ── Devices ────────────────────────────────────────────────
@@ -1316,24 +1328,40 @@ window.addEventListener('drop', (e) => {
 });
 
 // ── Presets ────────────────────────────────────────────────
+/** An amp preset, or (on the rig canvas, which opens both) a rig. */
+type PresetKind = 'amp' | 'rig';
+/** What is saved here: rigs on the canvas. */
+const ownKind: PresetKind = rig ? 'rig' : 'amp';
+const presetsOf = (kind: PresetKind): readonly { name: string }[] =>
+  kind === 'rig' ? rigPresets : presets;
+
 /** The preset last loaded or saved, shown in the menu. */
-let currentPreset: string | null = null;
+let currentPreset: { kind: PresetKind; name: string } | null = null;
+/** A preset's value in the menu: an amp preset and a rig may share a name. */
+const presetValue = (kind: PresetKind, name: string) => `${kind}:${name}`;
 /** Whether the delete button waits for a second click. */
 let deleteArmed = false;
 let armTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Writes the presets where the settings go: the settings file, or localStorage. */
-function keepPresets(): void {
+/**
+ * Writes the presets of one kind where the settings go (the settings file, or localStorage),
+ * then says `done`, or that storage refused them.
+ */
+function keepPresets(kind: PresetKind, done: string): void {
+  let kept = true;
   if (config) {
-    config = { ...config, presets: presetsToRaw(presets) };
+    config =
+      kind === 'rig' ? { ...config, rigPresets } : { ...config, presets: presetsToRaw(presets) };
     persist();
-  } else if (!storePresets(storage, presets)) {
-    say('Could not keep the presets: storage is full or turned off.', true);
+  } else {
+    kept = kind === 'rig' ? storeRigPresets(storage, rigPresets) : storePresets(storage, presets);
   }
+  if (kept) say(done);
+  else say('Could not keep the presets: storage is full or turned off.', true);
 }
 
 /** Sets every parameter but bypass to the preset's. */
-function applyPreset(preset: Preset): void {
+function applyPreset(preset: Preset): Opened {
   for (const sp of PARAMS) {
     if (sp.index === P.Bypass) continue;
     let v = preset.params[sp.index] ?? sp.default;
@@ -1346,12 +1374,24 @@ function applyPreset(preset: Preset): void {
   channelButtons.select(settings.params[P.Channel] ?? 0);
   cabinetButtons.select(settings.params[P.Cabinet] ?? spec(P.Cabinet).default);
   persist();
+  return preset.params[P.Cabinet] === CABINET_CUSTOM && !irLoaded ? 'no-ir' : 'ok';
+}
+
+/** Opens a preset of either kind; null if there is none of that name. */
+function openPreset(kind: PresetKind, name: string): Opened | null {
+  if (kind === 'rig') {
+    const preset = findPreset(rigPresets, name);
+    return preset && rig ? rig.openRig(preset.rig) : null;
+  }
+  const preset = findPreset(presets, name);
+  if (!preset) return null;
+  return rig ? rig.openAmp(preset.params) : applyPreset(preset);
 }
 
 function renderSaveButton(): void {
   const name = cleanName(presetName.value);
   presetSave.disabled = !name;
-  presetSave.textContent = findPreset(presets, name) ? 'UPDATE' : 'SAVE';
+  presetSave.textContent = findPreset(presetsOf(ownKind), name) ? 'UPDATE' : 'SAVE';
 }
 
 function setDeleteArmed(armed: boolean): void {
@@ -1370,8 +1410,24 @@ function setDeleteArmed(armed: boolean): void {
 /** Fills the preset menu; it shows the current preset, if there is one. */
 function renderPresets(): void {
   setDeleteArmed(false);
-  const options = presets.map((p) => new Option(p.name, p.name));
-  if (presets.length === 0) {
+  const optionsOf = (kind: PresetKind) =>
+    presetsOf(kind).map((p) => new Option(p.name, presetValue(kind, p.name)));
+  const options: HTMLElement[] = [];
+  if (rig) {
+    for (const [kind, label] of [
+      ['rig', 'Rigs'],
+      ['amp', 'Amp presets'],
+    ] as const) {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      group.append(...optionsOf(kind));
+      if (group.childElementCount > 0) options.push(group);
+    }
+  } else {
+    options.push(...optionsOf('amp'));
+  }
+  const none = options.length === 0;
+  if (none) {
     options.unshift(new Option('No presets yet', '', true, true));
   } else if (currentPreset === null) {
     const prompt = new Option('Choose a preset…', '', true, true);
@@ -1379,24 +1435,32 @@ function renderPresets(): void {
     options.unshift(prompt);
   }
   presetSelect.replaceChildren(...options);
-  if (currentPreset !== null) presetSelect.value = currentPreset;
-  presetSelect.disabled = presets.length === 0;
+  if (currentPreset !== null) {
+    presetSelect.value = presetValue(currentPreset.kind, currentPreset.name);
+  }
+  presetSelect.disabled = none;
   presetDelete.disabled = currentPreset === null;
   renderSaveButton();
 }
 
 presetSelect.addEventListener('change', () => {
-  const preset = findPreset(presets, presetSelect.value);
-  if (!preset) return;
-  applyPreset(preset);
-  currentPreset = preset.name;
-  presetName.value = preset.name;
+  const { value } = presetSelect;
+  const kind: PresetKind = value.startsWith('rig:') ? 'rig' : 'amp';
+  const name = value.slice(presetValue(kind, '').length);
+  const opened = openPreset(kind, name);
+  if (opened === null) return;
+  if (opened === 'broken') {
+    renderPresets(); // back to the preset from before
+    say(`Could not load ${name}: there is no usable rig in it.`, true);
+    return;
+  }
+  currentPreset = { kind, name };
+  presetName.value = name;
   renderPresets();
-  const lostCabinet = preset.params[P.Cabinet] === CABINET_CUSTOM && !irLoaded;
   say(
-    lostCabinet
-      ? `Preset loaded: ${preset.name}. It uses a custom IR: load one in the Cabinet menu.`
-      : `Preset loaded: ${preset.name}`,
+    opened === 'no-ir'
+      ? `Preset loaded: ${name}. It uses a custom IR: load one in the Cabinet menu.`
+      : `Preset loaded: ${name}`,
   );
 });
 
@@ -1406,13 +1470,13 @@ presetDelete.addEventListener('click', () => {
     setDeleteArmed(true);
     return;
   }
-  const name = currentPreset;
-  presets = deletePreset(presets, name);
+  const { kind, name } = currentPreset;
+  if (kind === 'rig') rigPresets = deletePreset(rigPresets, name);
+  else presets = deletePreset(presets, name);
   currentPreset = null;
-  keepPresets();
+  keepPresets(kind, `Preset deleted: ${name}`);
   renderPresets();
   presetSelect.focus();
-  say(`Preset deleted: ${name}`);
 });
 
 presetName.addEventListener('input', renderSaveButton);
@@ -1420,13 +1484,21 @@ presetForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const name = cleanName(presetName.value);
   if (!name) return;
-  const existed = findPreset(presets, name) !== undefined;
-  presets = savePreset(presets, name, settings.params);
-  currentPreset = findPreset(presets, name)?.name ?? name;
-  presetName.value = currentPreset;
-  keepPresets();
+  const existed = findPreset(presetsOf(ownKind), name) !== undefined;
+  if (rig) {
+    const content = rig.toPreset();
+    if (!content) {
+      say('The rig is empty: there is nothing to save.', true);
+      return;
+    }
+    rigPresets = saveRigPreset(rigPresets, name, content);
+  } else {
+    presets = savePreset(presets, name, settings.params);
+  }
+  currentPreset = { kind: ownKind, name };
+  presetName.value = name;
+  keepPresets(ownKind, `${existed ? 'Preset updated' : 'Preset saved'}: ${name}`);
   renderPresets();
-  say(`${existed ? 'Preset updated' : 'Preset saved'}: ${currentPreset}`);
 });
 renderPresets();
 
