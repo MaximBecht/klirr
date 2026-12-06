@@ -97,7 +97,7 @@ describe('nodes', () => {
   });
 
   it('removes the selection: nodes, or a cable', () => {
-    editor.selectNodes(['delay', 'reverb']);
+    editor.selectItems(['delay', 'reverb']);
     editor.removeSelected();
     expect(Object.keys(editor.graph.nodes)).toHaveLength(5);
     expect(editor.selection.nodes.size).toBe(0);
@@ -137,7 +137,7 @@ describe('nodes', () => {
 
 describe('copy and paste', () => {
   it('pastes into another rig with fresh ids and the cables between', () => {
-    editor.selectNodes(['delay', 'reverb']);
+    editor.selectItems(['delay', 'reverb']);
     const text = editor.copy() ?? '';
     const other = new RigEditor(cat, defaultRig(cat, defaults()));
     expect(other.paste(text, { x: 0, y: 800 })).toBe(true);

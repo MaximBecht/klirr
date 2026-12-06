@@ -1,19 +1,25 @@
 // The canvas: draws the rig and turns pointer and keyboard into changes of the editor's.
 //
 // Node faces are HTML and cables SVG, both in world coordinates inside one element (`world`)
-// that pans and zooms as a whole. Cables lie behind the faces; the one in the user's hand is
-// in front.
+// that pans and zooms as a whole. From the back: the areas of lanes, the cables, the lanes'
+// title bars and jacks, the nodes, and the cable in the user's hand.
 
 import {
   cableAt,
   cableCurve,
   cableNear,
+  endInfo,
   graphBounds,
   GRID,
+  isEndHidden,
+  isHidden,
   itemAt,
   itemsInRect,
   jackAt,
   jackPosition,
+  LANE_HEADER,
+  laneContents,
+  laneDepth,
   liveNodes,
   sameEnd,
   snap,
@@ -23,10 +29,12 @@ import {
   type Graph,
   type Point,
   type Rect,
+  type Size,
 } from '../graph';
 import { el } from '../ui/knob';
 import type { RigEditor } from './editor';
 import { faceKey, NodeFace } from './face';
+import { LaneFace, laneKey, type LaneState } from './lane-face';
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2;
@@ -57,12 +65,13 @@ interface CableDrag {
 type Drag =
   | CableDrag
   | { kind: 'pan'; start: Point; pan: Point; moved: boolean }
-  | { kind: 'box'; start: Point; end: Point; keep: ReadonlySet<string> }
+  | { kind: 'box'; start: Point; end: Point; keep: readonly string[] }
+  | { kind: 'resize'; start: Point; lane: string; from: Size; key: string; moved: boolean }
   | {
-      kind: 'nodes';
+      kind: 'items';
       start: Point;
       from: Graph;
-      /** The node under the pointer, which snaps to the grid; the others keep their distance. */
+      /** The node or lane under the pointer, which snaps to the grid; the others keep their distance. */
       lead: string;
       key: string;
       moved: boolean;
@@ -91,7 +100,10 @@ export class RigCanvas {
   private readonly cableLayer = svg('svg', 'rig-cables');
   private readonly handLayer = svg('svg', 'rig-cables rig-cables--hand is-hidden');
   private readonly handPaths: SVGPathElement[];
+  private readonly backLayer = el('div', 'rig-layer');
+  private readonly frontLayer = el('div', 'rig-layer');
   private readonly faces = new Map<string, NodeFace>();
+  private readonly lanes = new Map<string, LaneFace>();
   private readonly cables = new Map<string, CableView>();
   private drag: Drag | null = null;
   private dragCount = 0;
@@ -110,7 +122,7 @@ export class RigCanvas {
     this.element.setAttribute('aria-label', 'Rig canvas');
     this.box.hidden = true;
     this.handPaths = cablePaths(this.handLayer);
-    this.world.append(this.cableLayer);
+    this.world.append(this.backLayer, this.cableLayer, this.frontLayer);
     this.element.append(this.world, this.handLayer, this.box);
     this.bindPointer();
     this.bindKeys();
@@ -197,11 +209,12 @@ export class RigCanvas {
     const live = liveNodes(g, cat);
     for (const [id, face] of this.faces) {
       const n = g.nodes[id];
-      if (n && faceKey(g, cat, n) === face.key) continue;
+      if (n && !isHidden(g, id) && faceKey(g, cat, n) === face.key) continue;
       face.element.remove();
       this.faces.delete(id);
     }
     for (const n of Object.values(g.nodes)) {
+      if (isHidden(g, n.id)) continue;
       let face = this.faces.get(n.id);
       if (!face) {
         face = new NodeFace(g, cat, n, {
@@ -221,14 +234,58 @@ export class RigCanvas {
         customIr: this.customIr,
       });
     }
+    this.renderLanes(live);
     this.renderCables();
     this.renderHand();
     this.drawn = true;
   }
 
+  private renderLanes(live: ReadonlySet<string>): void {
+    const { graph: g, selection } = this.editor;
+    for (const [id, face] of this.lanes) {
+      const l = g.lanes[id];
+      if (l && !isHidden(g, id) && laneKey(l) === face.key) continue;
+      face.remove();
+      this.lanes.delete(id);
+    }
+    for (const l of Object.values(g.lanes)) {
+      if (isHidden(g, l.id)) continue;
+      let face = this.lanes.get(l.id);
+      if (!face) {
+        face = new LaneFace(l, (lane) => {
+          this.editor.toggleLane(lane);
+        });
+        this.lanes.set(l.id, face);
+        this.backLayer.append(face.back);
+        this.frontLayer.append(face.front);
+      }
+      const { nodes } = laneContents(g, l.id);
+      face.update(l, {
+        selected: selection.lanes.has(l.id),
+        live: nodes.length === 0 || nodes.some((n) => live.has(n)),
+        count: nodes.length,
+        depth: laneDepth(g, l.id),
+        drop: this.dropOn(l.id),
+      });
+    }
+  }
+
+  /** What letting go of the items being dragged would mean for a lane. */
+  private dropOn(lane: string): LaneState['drop'] {
+    const { drag, pointer } = this;
+    if (drag?.kind !== 'items' || !drag.moved || !pointer) return null;
+    const from = this.editor.scopeOfDrag(drag.lead);
+    const to = this.editor.dropTarget(pointer);
+    if (from === to) return null;
+    return lane === to ? 'enter' : lane === from ? 'leave' : null;
+  }
+
   private renderCables(): void {
     const inHand = this.drag?.kind === 'cable' && this.drag.moved ? this.drag.pulled : null;
-    const shown = Object.values(this.editor.graph.cables).filter((c) => c.id !== inHand);
+    const { graph: g } = this.editor;
+    const shown = Object.values(g.cables).filter(
+      (c) => c.id !== inHand && !isEndHidden(g, c.from) && !isEndHidden(g, c.to),
+    );
     const ids = new Set(shown.map((c) => c.id));
     for (const [id, view] of this.cables) {
       if (ids.has(id)) continue;
@@ -255,17 +312,15 @@ export class RigCanvas {
         if (jack) plugged.set(jack, color);
       }
     }
-    for (const face of this.faces.values()) {
-      for (const jack of face.jacks.values()) {
-        const color = plugged.get(jack);
-        const isPlugged = color !== undefined;
-        // Only a plug that goes in now is animated, not every one when the rig is first drawn.
-        if (isPlugged !== jack.classList.contains('is-plugged')) {
-          jack.classList.toggle('is-new', isPlugged && this.drawn);
-        }
-        jack.classList.toggle('is-plugged', isPlugged);
-        for (let i = 0; i < CABLE_COLORS; i++) jack.classList.toggle(`rig-c${i}`, color === i);
+    for (const jack of this.allJacks()) {
+      const color = plugged.get(jack);
+      const isPlugged = color !== undefined;
+      // Only a plug that goes in now is animated, not every one when the rig is first drawn.
+      if (isPlugged !== jack.classList.contains('is-plugged')) {
+        jack.classList.toggle('is-new', isPlugged && this.drawn);
       }
+      jack.classList.toggle('is-plugged', isPlugged);
+      for (let i = 0; i < CABLE_COLORS; i++) jack.classList.toggle(`rig-c${i}`, color === i);
     }
   }
 
@@ -308,9 +363,7 @@ export class RigCanvas {
     const drag = this.drag?.kind === 'cable' && this.drag.moved ? this.drag : null;
     this.element.classList.toggle('is-patching', drag !== null);
     this.handLayer.classList.toggle('is-hidden', !drag);
-    for (const face of this.faces.values()) {
-      for (const jack of face.jacks.values()) jack.classList.remove('is-candidate', 'is-target');
-    }
+    for (const jack of this.allJacks()) jack.classList.remove('is-candidate', 'is-target');
     if (!drag) return;
     const { graph: g, cat } = this.editor;
     const from = jackPosition(g, cat, drag.fixed);
@@ -320,11 +373,10 @@ export class RigCanvas {
         this.jack(end)?.classList.add('is-candidate');
       }
     }
-    const jack = this.jack(drag.fixed);
-    jack?.classList.add('is-target');
+    this.jack(drag.fixed)?.classList.add('is-target');
     if (drag.target) this.jack(drag.target)?.classList.add('is-target');
     const to = (drag.target && jackPosition(g, cat, drag.target)) ?? drag.at;
-    const isSource = jack?.classList.contains('rig-jack--out') ?? true;
+    const isSource = endInfo(g, cat, drag.fixed)?.role !== 'sink';
     const d = isSource ? curvePath(from, to, 0) : curvePath(to, from, 0);
     const pulled = drag.pulled === null ? undefined : g.cables[drag.pulled];
     const color = cableColor(pulled?.from ?? drag.fixed);
@@ -335,7 +387,16 @@ export class RigCanvas {
   }
 
   private jack(end: End): HTMLButtonElement | undefined {
-    return this.faces.get(end.id)?.jacks.get(end.port);
+    const lane = this.lanes.get(end.id);
+    return (end.inner ? lane?.innerJacks : (lane ?? this.faces.get(end.id))?.jacks)?.get(end.port);
+  }
+
+  private *allJacks(): Iterable<HTMLButtonElement> {
+    for (const face of this.faces.values()) yield* face.jacks.values();
+    for (const lane of this.lanes.values()) {
+      yield* lane.jacks.values();
+      yield* lane.innerJacks.values();
+    }
   }
 
   // ── Pointer ──────────────────────────────────────────────
@@ -358,8 +419,11 @@ export class RigCanvas {
       this.pointer = null;
     });
     e.addEventListener('dblclick', (ev) => {
+      if (ev.target instanceof Element && ev.target.closest('button')) return;
       const p = this.toWorld(this.local(ev));
-      if (this.isBackground(p)) this.onAdd(p, { x: ev.clientX, y: ev.clientY });
+      const lane = this.laneBarAt(p);
+      if (lane !== null) this.editor.toggleLane(lane);
+      else if (this.isBackground(p)) this.onAdd(p, { x: ev.clientX, y: ev.clientY });
     });
     // A jack pressed from the keyboard (or by assistive technology).
     e.addEventListener('click', (ev) => {
@@ -378,11 +442,12 @@ export class RigCanvas {
       },
       { passive: false },
     );
-    // A node reached with the Tab key is selected.
+    // A node or a lane reached with the Tab key is selected.
     e.addEventListener('focusin', (ev) => {
       const t = ev.target;
-      if (!(t instanceof HTMLElement) || !t.matches('.rig-node:focus-visible')) return;
-      if (!this.drag && t.dataset.node) this.editor.selectNodes([t.dataset.node]);
+      if (!(t instanceof HTMLElement) || !t.matches(`:is(${FOCUSABLE}):focus-visible`)) return;
+      const id = itemOf(t);
+      if (!this.drag && id !== null) this.editor.selectItems([id]);
     });
     // A knob turn ends where the pointer lets go, or the keyboard moves on.
     window.addEventListener('pointerup', () => {
@@ -396,10 +461,20 @@ export class RigCanvas {
     });
   }
 
+  /** The lane whose title bar (or, closed, any part) is at `p`. */
+  private laneBarAt(p: Point): string | null {
+    const { graph: g, cat } = this.editor;
+    const item = itemAt(g, cat, p);
+    const lane = item?.kind === 'lane' ? g.lanes[item.id] : undefined;
+    return lane && (lane.collapsed || p.y < lane.y + LANE_HEADER) ? lane.id : null;
+  }
+
+  /** Whether there is nothing at `p`, or only the inside of an open lane. */
   private isBackground(p: Point): boolean {
     const { graph: g, cat } = this.editor;
     const near = 10 / this.zoom;
-    return !itemAt(g, cat, p) && !jackAt(g, cat, p, 2 * near) && !cableNear(g, cat, p, near);
+    if (itemAt(g, cat, p)?.kind === 'node' || this.laneBarAt(p) !== null) return false;
+    return !jackAt(g, cat, p, 2 * near) && !cableNear(g, cat, p, near);
   }
 
   private onDown(e: PointerEvent): void {
@@ -427,14 +502,21 @@ export class RigCanvas {
       this.begin(e, this.pickUp(end, at));
       return;
     }
-    const id = e.target.closest<HTMLElement>('.rig-node')?.dataset.node;
-    if (id !== undefined) {
+    const sized = this.editor.graph.lanes[laneOf(e.target.closest('.rig-lane-resize')) ?? ''];
+    if (sized) {
+      const key = `drag${++this.dragCount}`;
+      const from = { w: sized.w, h: sized.h };
+      this.begin(e, { kind: 'resize', start: at, lane: sized.id, from, key, moved: false });
+      return;
+    }
+    const id = itemOf(e.target);
+    if (id !== null) {
       const onControl = e.target.closest('.knob, button, select') !== null;
-      if (adding && !onControl) this.editor.toggleNode(id);
-      else if (!this.editor.selection.nodes.has(id)) this.editor.selectNodes([id]);
-      if (onControl || !this.editor.selection.nodes.has(id)) return;
+      if (adding && !onControl) this.editor.toggleItem(id);
+      else if (!this.editor.isSelected(id)) this.editor.selectItems([id]);
+      if (onControl || !this.editor.isSelected(id)) return;
       this.begin(e, {
-        kind: 'nodes',
+        kind: 'items',
         start: at,
         from: this.editor.graph,
         lead: id,
@@ -450,7 +532,7 @@ export class RigCanvas {
       return;
     }
     if (adding) {
-      this.begin(e, { kind: 'box', start: at, end: at, keep: this.editor.selection.nodes });
+      this.begin(e, { kind: 'box', start: at, end: at, keep: this.editor.selectedItems });
     } else {
       this.begin(e, { kind: 'pan', start: at, pan: this.pan, moved: false });
     }
@@ -482,13 +564,24 @@ export class RigCanvas {
         drag.end = at;
         this.drawBox(rectOf(drag.start, drag.end));
         break;
-      case 'nodes': {
-        const lead = drag.from.nodes[drag.lead];
+      case 'resize':
+        this.viewTouched = true;
+        this.editor.resizeLane(
+          drag.lane,
+          drag.from.w + (at.x - drag.start.x) / this.zoom,
+          drag.from.h + (at.y - drag.start.y) / this.zoom,
+          drag.key,
+        );
+        break;
+      case 'items': {
+        const lead = drag.from.nodes[drag.lead] ?? drag.from.lanes[drag.lead];
         if (!lead) break;
         this.viewTouched = true;
         const dx = snap(lead.x + (at.x - drag.start.x) / this.zoom) - lead.x;
         const dy = snap(lead.y + (at.y - drag.start.y) / this.zoom) - lead.y;
-        this.editor.move(drag.from, this.editor.selection.nodes, dx, dy, drag.key);
+        this.editor.move(drag.from, this.editor.selectedItems, dx, dy, drag.key);
+        // Which lane they would go into depends on the pointer alone.
+        this.renderLanes(liveNodes(this.editor.graph, this.editor.cat));
         break;
       }
       case 'cable':
@@ -511,12 +604,19 @@ export class RigCanvas {
       case 'box': {
         this.box.hidden = true;
         const r = rectOf(this.toWorld(drag.start), this.toWorld(drag.end));
-        const { nodes } = itemsInRect(this.editor.graph, this.editor.cat, r);
-        this.editor.selectNodes([...drag.keep, ...nodes]);
+        const { nodes, lanes } = itemsInRect(this.editor.graph, this.editor.cat, r);
+        this.editor.selectItems([...drag.keep, ...nodes, ...lanes]);
         break;
       }
-      case 'nodes':
-        if (!drag.moved && !drag.adding) this.editor.selectNodes([drag.lead]);
+      case 'resize':
+        if (drag.moved) this.editor.settle(drag.key);
+        break;
+      case 'items':
+        if (drag.moved) {
+          const at = this.toWorld(this.local(e));
+          if (!this.editor.drop(drag.lead, at, drag.key)) this.putBack(drag);
+          this.render();
+        } else if (!drag.adding) this.editor.selectItems([drag.lead]);
         break;
       case 'cable':
         if (drag.moved) this.dropCable(drag);
@@ -524,6 +624,11 @@ export class RigCanvas {
         else this.hold(drag);
         break;
     }
+  }
+
+  /** Undoes the moves of a drag. */
+  private putBack({ from, key }: { from: Graph; key: string }): void {
+    this.editor.move(from, this.editor.selectedItems, 0, 0, key);
   }
 
   private drawBox(r: Rect): void {
@@ -593,8 +698,9 @@ export class RigCanvas {
     this.drag = null;
     this.box.hidden = true;
     this.element.classList.remove('is-panning');
-    if (drag?.kind === 'nodes' && drag.moved) {
-      this.editor.move(drag.from, this.editor.selection.nodes, 0, 0, drag.key);
+    if (drag?.kind === 'items' && drag.moved) this.putBack(drag);
+    if (drag?.kind === 'resize' && drag.moved) {
+      this.editor.resizeLane(drag.lane, drag.from.w, drag.from.h, drag.key);
     }
     this.render();
   }
@@ -603,7 +709,19 @@ export class RigCanvas {
 
   private bindKeys(): void {
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || elsewhere(e.target)) return;
+      if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        // Never the browser's, which would open its search: not from a field either, where the
+        // key means nothing else.
+        e.preventDefault();
+        if (isPanelOpen()) return;
+        // What was typed into the field counts, before the field goes.
+        if (isField(e.target)) e.target.blur();
+        if (e.shiftKey) this.editor.ungroup();
+        else this.editor.group();
+        return;
+      }
+      if (elsewhere(e.target)) return;
       if (this.onKey(e)) e.preventDefault();
     });
     const copy = (e: ClipboardEvent) => {
@@ -654,9 +772,9 @@ export class RigCanvas {
         return true;
     }
     const step = ARROWS[e.key];
-    if (!step || !(e.target instanceof Element) || !e.target.matches('.rig-node')) return false;
+    if (!step || !(e.target instanceof Element) || !e.target.matches(FOCUSABLE)) return false;
     const by = GRID * (e.shiftKey ? 4 : 1);
-    editor.move(editor.graph, editor.selection.nodes, step.x * by, step.y * by, 'nudge');
+    editor.nudge(step.x * by, step.y * by);
     return true;
   }
 }
@@ -672,16 +790,39 @@ const ARROWS: Readonly<Record<string, Point>> = {
 
 /** Whether keys and clipboard belong to something else: a text field, an open panel. */
 function elsewhere(target: EventTarget | null): boolean {
-  if (target instanceof Element && target.closest('input, textarea, select')) return true;
+  return isField(target) || isPanelOpen();
+}
+
+function isField(target: EventTarget | null): target is HTMLElement {
+  return target instanceof HTMLElement && target.matches('input, textarea, select');
+}
+
+function isPanelOpen(): boolean {
   return document.querySelector(':popover-open') !== null;
+}
+
+/** Nodes and lanes as the keyboard reaches them. */
+const FOCUSABLE = '.rig-node, .rig-lane-head';
+
+/** The lane an element is part of. */
+function laneOf(e: Element | null): string | undefined {
+  return e?.closest<HTMLElement>('.rig-lane-front')?.dataset.lane;
+}
+
+/** The node an element is on, or the lane whose title bar (or, closed, any part) it is on. */
+function itemOf(e: Element): string | null {
+  const node = e.closest<HTMLElement>('.rig-node')?.dataset.node;
+  return node ?? laneOf(e.closest('.rig-lane-head, .rig-lane-front.is-closed')) ?? null;
 }
 
 /** The jack an event is on. */
 function endOf(target: EventTarget | null): End | null {
   if (!(target instanceof Element)) return null;
-  const port = target.closest<HTMLElement>('.rig-jack')?.dataset.port;
-  const id = target.closest<HTMLElement>('.rig-node')?.dataset.node;
-  return port !== undefined && id !== undefined ? { id, port } : null;
+  const jack = target.closest<HTMLElement>('.rig-jack');
+  const port = jack?.dataset.port;
+  const id = jack?.closest<HTMLElement>('.rig-node')?.dataset.node ?? laneOf(jack);
+  if (!jack || port === undefined || id === undefined) return null;
+  return jack.dataset.inner === undefined ? { id, port } : { id, port, inner: true };
 }
 
 function rectOf(a: Point, b: Point): Rect {

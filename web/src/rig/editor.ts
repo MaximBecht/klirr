@@ -2,54 +2,94 @@
 // the canvas can make. No DOM; the canvas draws it and calls it.
 
 import {
+  addLaneJack,
   addNode,
   autoLayout,
+  boundsOf,
   cableCurve,
   checkCable,
   connect,
   copyItems,
+  createLane,
   cubicPoint,
   disconnect,
+  endInfo,
+  groupWithRoom,
   History,
   isEmptySnippet,
+  isHidden,
+  itemRect,
+  itemsIn,
   JACK_SPACING,
   jackPosition,
+  LANE_LEAD,
+  laneAt,
+  laneContents,
+  laneRectFor,
+  laneWithin,
+  MAX_LANE_DEPTH,
+  MAX_NODES,
+  MIN_LANE,
+  moveIntoLane,
   moveItems,
   NODE_HEADER,
   nodePorts,
-  nodeSize,
+  openLane,
   pasteSnippet,
   placeItems,
   randomId,
   removeItems,
+  removeLaneJack,
+  renameLane,
+  renameLaneJack,
   sameEnd,
+  scopeOf,
   setBypass,
   setConfig,
+  setLaneRect,
   setParam,
+  settleLanes,
   snap,
+  snippetFromRaw,
   snippetFromText,
+  snippetToRaw,
   snippetToText,
   switchType,
+  ungroupLane,
   type Catalogue,
   type ConfigValue,
+  type Dir,
   type End,
   type Graph,
   type IdGen,
   type Point,
+  type Rect,
   type Reconciled,
   type Refusal,
+  type Result,
+  type Snippet,
 } from '../graph';
 
-/** Nodes, or one cable. */
+/** Nodes and lanes, or one cable. */
 export interface Selection {
   nodes: ReadonlySet<string>;
+  lanes: ReadonlySet<string>;
   cable: string | null;
+}
+
+/** Nodes and lanes by id. */
+interface Items {
+  nodes: string[];
+  lanes: string[];
 }
 
 /** Length of a cable to a node that is put into another cable. */
 const CABLE_GAP = 64;
 
-const NOTHING: Selection = { nodes: new Set(), cable: null };
+/** How far a duplicate lands from its original. */
+const DUPLICATE_OFFSET = 48;
+
+const NOTHING: Selection = { nodes: new Set(), lanes: new Set(), cable: null };
 
 const REFUSALS: Readonly<Record<Refusal, string>> = {
   'unknown-jack': 'That jack is gone.',
@@ -67,6 +107,8 @@ export class RigEditor {
   onChange: () => void = () => undefined;
   /** Called with a sentence for the user: why something was refused, what came out. */
   onMessage: (message: string, isError: boolean) => void = () => undefined;
+  /** Changes what comes from outside (the clipboard, a saved lane) to fit this machine. */
+  adapt: (graph: Graph) => Graph = (g) => g;
 
   private readonly history: History;
   private selected: Selection = NOTHING;
@@ -94,23 +136,46 @@ export class RigEditor {
 
   // ── Selection ────────────────────────────────────────────
 
-  selectNodes(ids: Iterable<string>): void {
-    this.select({ nodes: new Set(ids), cable: null });
+  /** Selects nodes and lanes. */
+  selectItems(ids: Iterable<string>): void {
+    const g = this.graph;
+    const all = [...ids].filter((id) => !isHidden(g, id));
+    this.select({
+      nodes: new Set(all.filter((id) => id in g.nodes)),
+      lanes: new Set(all.filter((id) => id in g.lanes)),
+      cable: null,
+    });
   }
 
-  /** Adds a node to the selection, or takes it out. */
-  toggleNode(id: string): void {
-    const nodes = new Set(this.selected.nodes);
-    if (!nodes.delete(id)) nodes.add(id);
-    this.select({ nodes, cable: null });
+  /** The selected nodes and lanes. */
+  get selectedItems(): string[] {
+    return [...this.selected.nodes, ...this.selected.lanes];
+  }
+
+  isSelected(id: string): boolean {
+    return this.selected.nodes.has(id) || this.selected.lanes.has(id);
+  }
+
+  /** Adds a node or a lane to the selection, or takes it out. */
+  toggleItem(id: string): void {
+    const items = this.selectedItems;
+    this.selectItems(items.includes(id) ? items.filter((i) => i !== id) : [...items, id]);
   }
 
   selectCable(id: string): void {
-    this.select({ nodes: new Set(), cable: id });
+    this.select({ ...NOTHING, cable: id });
   }
 
   selectAll(): void {
-    this.selectNodes(Object.keys(this.graph.nodes));
+    this.selectItems([...Object.keys(this.graph.nodes), ...Object.keys(this.graph.lanes)]);
+  }
+
+  /** What is selected, without what lies in a lane that is selected too. */
+  private topItems(): Items {
+    const { nodes, lanes } = this.selected;
+    const g = this.graph;
+    const top = (id: string) => ![...lanes].some((l) => laneWithin(g, scopeOf(g, id), l));
+    return { nodes: [...nodes].filter(top), lanes: [...lanes].filter(top) };
   }
 
   clearSelection(): void {
@@ -118,11 +183,12 @@ export class RigEditor {
   }
 
   private select(next: Selection): void {
-    const same =
-      next.cable === this.selected.cable &&
-      next.nodes.size === this.selected.nodes.size &&
-      [...next.nodes].every((id) => this.selected.nodes.has(id));
-    if (same) return;
+    const now = this.selected;
+    const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+      a.size === b.size && [...a].every((id) => b.has(id));
+    if (next.cable === now.cable && same(next.nodes, now.nodes) && same(next.lanes, now.lanes)) {
+      return;
+    }
     this.selected = next;
     this.onChange();
   }
@@ -130,76 +196,308 @@ export class RigEditor {
   // ── Nodes ────────────────────────────────────────────────
 
   /**
-   * Adds a node with its corner at `at` and selects it. With a cable selected, the node goes
-   * into that cable instead, if it has an `in` and an `out` jack.
+   * Adds a node with its corner at `at`, in the lane that is there, and selects it. With a
+   * cable selected, the node goes into that cable instead, if it has an input and an output.
    */
   addNode(type: string, at: Point): string | null {
+    const added = this.insert(at, 1, (lane) => {
+      const r = addNode(this.graph, this.cat, this.newId, { type, at: snapped(at), lane });
+      return r.ok ? { ...r, nodes: [r.node], lanes: [] } : r;
+    });
+    return added?.nodes[0] ?? null;
+  }
+
+  /**
+   * Puts in what `make` adds to a lane: into the selected cable, or the lane at `at`. `count`
+   * is how many nodes that is.
+   */
+  private insert(
+    at: Point,
+    count: number,
+    make: (lane: string | null) => Result<Items>,
+  ): Items | null {
     const g = this.graph;
-    const r = addNode(g, this.cat, this.newId, { type, at: snapped(at) });
+    const cable = g.cables[this.selected.cable ?? ''];
+    if (cable) {
+      const r = make(endInfo(g, this.cat, cable.from)?.scope ?? null);
+      const [id, ...more] = r.ok ? [...r.nodes, ...r.lanes] : [];
+      if (r.ok && id !== undefined && more.length === 0) {
+        const graph = this.intoCable(r.graph, id, cable.id);
+        if (graph) return this.add({ ...r, graph });
+      }
+    }
+    const r = make(laneAt(g, at));
+    if (r.ok) return this.add(r);
+    this.refuse(r.reason, count);
+    return null;
+  }
+
+  /** Takes over a graph with new items in it, and selects them. */
+  private add({ graph, nodes, lanes }: Items & { graph: Graph }): Items {
+    this.arrange(graph);
+    this.selectItems([...nodes, ...lanes]);
+    return { nodes, lanes };
+  }
+
+  /** `g` with a node or a lane in a cable, at its first jacks; null if it does not fit there. */
+  private intoCable(g: Graph, id: string, cableId: string): Graph | null {
+    const cable = g.cables[cableId];
+    const node = g.nodes[id];
+    const ports = node ? nodePorts(g, this.cat, node) : (g.lanes[id]?.jacks ?? []);
+    const input = ports.find((p) => p.dir === 'in');
+    const output = ports.find((p) => p.dir === 'out');
+    const rect = itemRect(g, this.cat, id);
+    if (!cable || !input || !output || !rect) return null;
+    const a = jackPosition(g, this.cat, cable.from);
+    const b = jackPosition(g, this.cat, cable.to);
+    if (!a || !b) return null;
+    const plug = (into: Graph, from: End, to: End) => connect(into, this.cat, this.newId, from, to);
+    const first = plug(disconnect(g, cable.id), cable.from, { id, port: input.id });
+    if (!first.ok) return null;
+    const second = plug(first.graph, { id, port: output.id }, cable.to);
+    if (!second.ok) return null;
+
+    const { w, h } = rect;
+    const moveTo = (into: Graph, p: Point) =>
+      moveItems(into, [id], [id], p.x - rect.x, p.y - rect.y);
+    if (b.x <= a.x) {
+      // A cable that runs back, to another row: in its middle.
+      const middle = cubicPoint(cableCurve(a, b), 0.5);
+      return moveTo(second.graph, snapped({ x: middle.x - w / 2, y: middle.y - h / 2 }));
+    }
+    // Right after where the cable comes from; what is in the way to the right makes room.
+    // An open lane's jacks are further down than a node's.
+    const lane = g.lanes[id];
+    const lead = lane && !lane.collapsed ? LANE_LEAD : 0;
+    const at = snapped({
+      x: a.x + CABLE_GAP,
+      y: a.y - NODE_HEADER - JACK_SPACING / 2 - lead,
+    });
+    const shift = snap(Math.max(0, at.x + w + CABLE_GAP - b.x));
+    const { nodes, lanes } = itemsIn(g, scopeOf(g, id));
+    const beside = [...nodes, ...lanes]
+      .map((o) => o.id)
+      .filter((o) => {
+        const r = itemRect(g, this.cat, o);
+        return o !== id && r && r.x > a.x && r.y < at.y + h && r.y + r.h > at.y;
+      });
+    return moveTo(moveItems(second.graph, beside, beside, shift, 0), at);
+  }
+
+  /** Removes what is selected: nodes and lanes with their cables, or the cable. */
+  removeSelected(): void {
+    const { nodes, lanes, cable } = this.selected;
+    if (cable !== null) this.commit(disconnect(this.graph, cable));
+    else if (nodes.size + lanes.size > 0) this.commit(removeItems(this.graph, nodes, lanes));
+  }
+
+  // ── Moving ───────────────────────────────────────────────
+
+  /**
+   * Moves nodes and lanes by (dx, dy) from where they are in `from`; one drag (`key`) is one
+   * step. They stay in their lane until `drop`.
+   */
+  move(from: Graph, ids: Iterable<string>, dx: number, dy: number, key: string): void {
+    const items = [...ids];
+    const moved = moveItems(from, items, items, dx, dy);
+    const nodes = new Map<string, Point>();
+    const lanes = new Map<string, Rect>();
+    for (const n of Object.values(moved.nodes)) {
+      const now = this.graph.nodes[n.id];
+      if (now && (now.x !== n.x || now.y !== n.y)) nodes.set(n.id, { x: n.x, y: n.y });
+    }
+    for (const l of Object.values(moved.lanes)) {
+      const now = this.graph.lanes[l.id];
+      if (now && (now.x !== l.x || now.y !== l.y)) {
+        lanes.set(l.id, { x: l.x, y: l.y, w: now.w, h: now.h });
+      }
+    }
+    if (nodes.size + lanes.size === 0) return;
+    // Placed in the graph as it is now: a drag changes nothing but positions.
+    this.commit(placeItems(this.graph, nodes, lanes), key);
+  }
+
+  /** Moves what is selected a little. It stays in its lane, which grows with it. */
+  nudge(dx: number, dy: number): void {
+    const items = this.selectedItems;
+    if (items.length > 0) this.arrange(moveItems(this.graph, items, items, dx, dy), 'nudge');
+  }
+
+  /** The lane that what is selected is dragged from, by the item `lead`. */
+  scopeOfDrag(lead: string): string | null {
+    const g = this.graph;
+    // Held by something inside a lane that moves as a whole, it is the lane that is dragged.
+    const lane = this.topItems().lanes.find((l) => laneWithin(g, scopeOf(g, lead), l));
+    return scopeOf(g, lane ?? lead);
+  }
+
+  /** The lane that what is selected would go into, dropped at `at`; null for the top level. */
+  dropTarget(at: Point): string | null {
+    const { lanes } = this.selected;
+    const own = [...lanes].flatMap((l) => [l, ...laneContents(this.graph, l).lanes]);
+    return laneAt(this.graph, at, new Set(own));
+  }
+
+  /**
+   * Ends a drag (`key`) of what is selected, by the item `lead`, at `at`: it goes into the
+   * lane that is there. False if it cannot.
+   */
+  drop(lead: string, at: Point, key: string): boolean {
+    const g = this.graph;
+    const { nodes, lanes } = this.topItems();
+    const target = this.dropTarget(at);
+    if (this.scopeOfDrag(lead) === target) {
+      this.arrange(g, key);
+      return true;
+    }
+    const r = moveIntoLane(g, this.cat, nodes, lanes, target);
+    if (!r.ok) {
+      this.refuse(r.reason);
+      return false;
+    }
+    this.arrange(r.graph, key);
+    const n = r.detached.length;
+    if (n > 0) {
+      this.onMessage(
+        `${n === 1 ? 'One cable' : `${n} cables`} came out at the lane’s edge. Plug in through its jacks.`,
+        false,
+      );
+    }
+    return true;
+  }
+
+  // ── Lanes ────────────────────────────────────────────────
+
+  /**
+   * Adds a lane at `at` (or in the selected cable), with a jack on either side and a cable
+   * right through it.
+   */
+  addLane(at: Point): string | null {
+    const added = this.insert(at, 0, (parent) => {
+      const r = createLane(this.graph, this.newId, {
+        name: this.freeLaneName(),
+        parent,
+        rect: { ...snapped(at), ...MIN_LANE },
+      });
+      if (!r.ok) return r;
+      const input = addLaneJack(r.graph, r.lane, 'in');
+      if (!input.ok) return input;
+      const output = addLaneJack(input.graph, r.lane, 'out');
+      if (!output.ok) return output;
+      const through = connect(
+        output.graph,
+        this.cat,
+        this.newId,
+        { id: r.lane, port: input.jack, inner: true },
+        { id: r.lane, port: output.jack, inner: true },
+      );
+      return through.ok ? { ...through, nodes: [], lanes: [r.lane] } : through;
+    });
+    return added?.lanes[0] ?? null;
+  }
+
+  /** Packs what is selected into a new lane; its cables run through the lane's jacks. */
+  group(): string | null {
+    const g = this.graph;
+    const { nodes, lanes } = this.topItems();
+    const items = [...nodes, ...lanes];
+    if (items.length === 0) {
+      this.onMessage('Select the nodes to group into a lane first.', true);
+      return null;
+    }
+    if (new Set(items.map((id) => scopeOf(g, id))).size > 1) {
+      this.onMessage('Only what is side by side, in the same lane, can be grouped.', true);
+      return null;
+    }
+    const r = groupWithRoom(g, this.cat, this.newId, nodes, lanes, this.freeLaneName());
     if (!r.ok) {
       this.refuse(r.reason);
       return null;
     }
-    const inserted = this.intoCable(r.graph, r.node, this.selected.cable);
-    this.commit(inserted ?? r.graph);
-    this.selectNodes([r.node]);
-    return r.node;
+    this.add({ graph: r.graph, nodes: [], lanes: [r.lane] });
+    return r.lane;
   }
 
-  /** `g` with `node` in a cable, at its first jacks; null if it does not fit there. */
-  private intoCable(g: Graph, node: string, cableId: string | null): Graph | null {
-    const cable = cableId === null ? undefined : g.cables[cableId];
-    const n = g.nodes[node];
-    if (!cable || !n) return null;
-    const ports = nodePorts(g, this.cat, n);
-    const input = ports.find((p) => p.dir === 'in');
-    const output = ports.find((p) => p.dir === 'out');
-    const a = jackPosition(g, this.cat, cable.from);
-    const b = jackPosition(g, this.cat, cable.to);
-    if (!input || !output || !a || !b) return null;
-    const plug = (into: Graph, from: End, to: End) => connect(into, this.cat, this.newId, from, to);
-    const first = plug(disconnect(g, cable.id), cable.from, { id: node, port: input.id });
-    if (!first.ok) return null;
-    const second = plug(first.graph, { id: node, port: output.id }, cable.to);
-    if (!second.ok) return null;
-
-    const { w, h } = nodeSize(g, this.cat, n);
-    const at = new Map<string, Point>();
-    if (b.x > a.x) {
-      // Right after where the cable comes from; what is in the way to the right makes room.
-      const { x, y } = snapped({ x: a.x + CABLE_GAP, y: a.y - NODE_HEADER - JACK_SPACING / 2 });
-      at.set(node, { x, y });
-      const shift = snap(Math.max(0, x + w + CABLE_GAP - b.x));
-      for (const o of Object.values(g.nodes)) {
-        const beside = o.y < y + h && o.y + nodeSize(g, this.cat, o).h > y;
-        if (o.id !== node && o.x > a.x && beside) at.set(o.id, { x: o.x + shift, y: o.y });
-      }
-    } else {
-      // A cable that runs back, to another row: in its middle.
-      const middle = cubicPoint(cableCurve(a, b), 0.5);
-      at.set(node, snapped({ x: middle.x - w / 2, y: middle.y - h / 2 }));
-    }
-    return placeItems(second.graph, at);
-  }
-
-  /** Removes what is selected: the nodes with their cables, or the cable. */
-  removeSelected(): void {
-    const { nodes, cable } = this.selected;
+  /** Dissolves the selected lanes; what was in them stays, connected as it was. */
+  ungroup(): void {
     const g = this.graph;
-    this.commit(cable === null ? removeItems(g, nodes, []) : disconnect(g, cable));
+    const { lanes } = this.topItems();
+    if (lanes.length === 0) return;
+    const inside = lanes.flatMap((l) => {
+      const { nodes, lanes: inner } = itemsIn(g, l);
+      return [...nodes, ...inner].map((i) => i.id);
+    });
+    let next = g;
+    for (const l of lanes) {
+      next = ungroupLane(openLane(next, this.cat, l, true), this.newId, l);
+    }
+    this.arrange(next);
+    this.selectItems(inside);
   }
 
-  /** Moves nodes by (dx, dy) from where they are in `from`; one drag (`key`) is one step. */
-  move(from: Graph, ids: Iterable<string>, dx: number, dy: number, key: string): void {
-    const at = new Map<string, Point>();
-    for (const n of Object.values(moveItems(from, ids, [], dx, dy).nodes)) {
-      const now = this.graph.nodes[n.id];
-      if (now && (now.x !== n.x || now.y !== n.y)) at.set(n.id, { x: n.x, y: n.y });
-    }
-    if (at.size === 0) return;
-    // Placed in the graph as it is now: a drag changes nothing but positions.
-    this.commit(placeItems(this.graph, at), key);
+  /** Opens a lane, or closes it to a small block. */
+  toggleLane(lane: string): void {
+    const l = this.graph.lanes[lane];
+    if (l) this.commit(openLane(this.graph, this.cat, lane, l.collapsed));
   }
+
+  renameLane(lane: string, name: string): void {
+    this.commit(renameLane(this.graph, lane, name));
+  }
+
+  /** Gives an open lane a size, but room for its contents; one drag (`key`) is one step. */
+  resizeLane(lane: string, w: number, h: number, key: string): void {
+    const l = this.graph.lanes[lane];
+    if (!l || l.collapsed) return;
+    const asked = { x: l.x, y: l.y, w: Math.max(0, snap(w)), h: Math.max(0, snap(h)) };
+    const rect = laneRectFor(this.graph, this.cat, l, asked);
+    if (rect.w !== l.w || rect.h !== l.h) this.commit(setLaneRect(this.graph, lane, rect), key);
+  }
+
+  /** Ends a drag (`key`) that may have left lanes too small for their contents. */
+  settle(key: string): void {
+    this.arrange(this.graph, key);
+  }
+
+  addJack(lane: string, dir: Dir): void {
+    const r = addLaneJack(this.graph, lane, dir);
+    if (r.ok) this.arrange(r.graph);
+  }
+
+  removeJack(lane: string, jack: string): void {
+    this.commit(removeLaneJack(this.graph, lane, jack));
+  }
+
+  renameJack(lane: string, jack: string, label: string): void {
+    const now = this.graph.lanes[lane]?.jacks.find((j) => j.id === jack);
+    if (now && now.label !== label) this.commit(renameLaneJack(this.graph, lane, jack, label));
+  }
+
+  /** A lane as the lane library stores it. */
+  storedLane(lane: string): object {
+    return snippetToRaw(copyItems(this.graph, [], [lane]));
+  }
+
+  /** Adds a stored lane, like `addNode`; false if there is nothing usable in it. */
+  addStoredLane(stored: object, at: Point): boolean {
+    const s = snippetFromRaw(stored, this.cat);
+    if (!s || isEmptySnippet(s)) return false;
+    const snippet = this.adapted(s);
+    this.insert(at, Object.keys(s.graph.nodes).length, (lane) =>
+      pasteSnippet(this.graph, this.cat, this.newId, snippet, { lane, at: snapped(at) }),
+    );
+    return true;
+  }
+
+  private freeLaneName(): string {
+    const taken = new Set(Object.values(this.graph.lanes).map((l) => l.name));
+    for (let i = 1; ; i++) {
+      const name = i === 1 ? 'Lane' : `Lane ${i}`;
+      if (!taken.has(name)) return name;
+    }
+  }
+
+  // ── Settings ─────────────────────────────────────────────
 
   /** One turn of a knob is one step: until `seal`. */
   setParam(node: string, name: string, value: number): void {
@@ -225,7 +523,7 @@ export class RigEditor {
   }
 
   private reconciled({ graph, detached }: Reconciled): void {
-    this.commit(graph);
+    this.arrange(graph);
     const n = detached.length;
     if (n > 0) {
       this.onMessage(
@@ -291,24 +589,48 @@ export class RigEditor {
 
   // ── Clipboard ────────────────────────────────────────────
 
-  /** The selected nodes as clipboard text; null if none is selected. */
+  /** What is selected as clipboard text; null if that is no node and no lane. */
   copy(): string | null {
-    const s = copyItems(this.graph, this.selected.nodes, []);
-    return isEmptySnippet(s) ? null : snippetToText(s);
+    const s = this.copied();
+    return s && snippetToText(s);
   }
 
-  /** Pastes clipboard text with its corner at `at`; false if it holds no nodes. */
+  private copied(): Snippet | null {
+    const s = copyItems(this.graph, this.selected.nodes, this.selected.lanes);
+    return isEmptySnippet(s) ? null : s;
+  }
+
+  /**
+   * Pastes clipboard text with its corner at `at`, into the lane that is there; false if it
+   * holds no nodes or lanes.
+   */
   paste(text: string, at: Point): boolean {
     const s = snippetFromText(text, this.cat);
     if (!s || isEmptySnippet(s)) return false;
-    const r = pasteSnippet(this.graph, this.cat, this.newId, s, { lane: null, at: snapped(at) });
-    if (!r.ok) {
-      this.refuse(r.reason);
-      return true;
-    }
-    this.commit(r.graph);
-    this.selectNodes(r.nodes);
+    this.place(this.adapted(s), at, laneAt(this.graph, at));
     return true;
+  }
+
+  /** Puts a copy of what is selected next to it, in the same lane. */
+  duplicate(): void {
+    const s = this.copied();
+    const { nodes, lanes } = this.topItems();
+    const top = [...nodes, ...lanes];
+    const r = boundsOf(this.graph, this.cat, top);
+    if (!s || !r) return;
+    const scopes = new Set(top.map((id) => scopeOf(this.graph, id)));
+    const lane = scopes.size === 1 ? ([...scopes][0] ?? null) : null;
+    this.place(s, { x: r.x + DUPLICATE_OFFSET, y: r.y + DUPLICATE_OFFSET }, lane);
+  }
+
+  private place(s: Snippet, at: Point, lane: string | null): void {
+    const r = pasteSnippet(this.graph, this.cat, this.newId, s, { lane, at: snapped(at) });
+    if (r.ok) this.add(r);
+    else this.refuse(r.reason, Object.keys(s.graph.nodes).length);
+  }
+
+  private adapted(s: Snippet): Snippet {
+    return { ...s, graph: this.adapt(s.graph) };
   }
 
   // ── Changes ──────────────────────────────────────────────
@@ -319,18 +641,31 @@ export class RigEditor {
     this.changed();
   }
 
+  /** Commits a change after which lanes may be too small for what is in them. */
+  private arrange(next: Graph, key?: string): void {
+    this.commit(settleLanes(next, this.cat), key);
+  }
+
   private changed(): void {
-    const { nodes, cable } = this.selected;
+    const { nodes, lanes, cable } = this.selected;
     const g = this.graph;
+    const kept = (ids: ReadonlySet<string>, of: Readonly<Record<string, unknown>>) =>
+      new Set([...ids].filter((id) => id in of && !isHidden(g, id)));
     this.selected = {
-      nodes: new Set([...nodes].filter((id) => id in g.nodes)),
+      nodes: kept(nodes, g.nodes),
+      lanes: kept(lanes, g.lanes),
       cable: cable !== null && cable in g.cables ? cable : null,
     };
     this.onChange();
   }
 
-  private refuse(reason: Refusal): void {
-    this.onMessage(REFUSALS[reason], true);
+  /** Says why something was not done; `adding` is how many nodes it would have added. */
+  private refuse(reason: Refusal, adding = 0): void {
+    const full = Object.keys(this.graph.nodes).length + adding > MAX_NODES;
+    this.onMessage(
+      reason === 'limit' && !full ? `Lanes nest at most ${MAX_LANE_DEPTH} deep.` : REFUSALS[reason],
+      true,
+    );
   }
 }
 

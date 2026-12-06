@@ -9,7 +9,17 @@
 
 import type { Catalogue } from './catalogue';
 import { endInfo, itemsIn } from './model';
-import { GRID, JACK_SPACING, LANE_HEADER, LANE_PAD, laneRect, nodeSize, snap } from './geometry';
+import {
+  GRID,
+  LANE_LEAD,
+  LANE_PAD,
+  LANE_SIDE,
+  laneJacksHeight,
+  laneRect,
+  MIN_LANE,
+  nodeSize,
+  snap,
+} from './geometry';
 import type { End, Graph, Point, Rect, Size } from './types';
 
 export interface LayoutOptions {
@@ -29,6 +39,8 @@ export interface Layout {
 interface Item {
   id: string;
   size: Size;
+  /** How much further down its jacks are than a node's. */
+  lead: number;
   /** Where it is now: keeps the result close to the user's own arrangement. */
   x: number;
   y: number;
@@ -48,8 +60,6 @@ interface Local {
   at: Map<string, Point>;
 }
 
-const MIN_LANE: Size = { w: 256, h: 128 };
-
 /**
  * New positions for every node and lane. Apply with `placeItems`. The top level keeps its
  * top-left corner where it is now, so the graph does not jump away.
@@ -65,26 +75,18 @@ export function autoLayout(g: Graph, cat: Catalogue, opts: LayoutOptions = {}): 
     const { nodes, lanes } = itemsIn(g, scope);
     for (const l of lanes) {
       const inner = measure(l.id);
-      const perSide = Math.max(
-        1,
-        l.jacks.filter((j) => j.dir === 'in').length,
-        l.jacks.filter((j) => j.dir === 'out').length,
-      );
       laneSizes.set(l.id, {
-        w: Math.max(MIN_LANE.w, inner.size.w + 2 * LANE_PAD),
-        h: Math.max(
-          MIN_LANE.h,
-          LANE_HEADER + inner.size.h + 2 * LANE_PAD,
-          LANE_HEADER + perSide * JACK_SPACING + 2 * GRID,
-        ),
+        w: Math.max(MIN_LANE.w, inner.size.w + 2 * LANE_SIDE),
+        h: Math.max(MIN_LANE.h, LANE_LEAD + Math.max(inner.size.h + LANE_PAD, laneJacksHeight(l))),
       });
     }
     const items: Item[] = [
-      ...nodes.map((n) => ({ id: n.id, size: nodeSize(g, cat, n), x: n.x, y: n.y })),
+      ...nodes.map((n) => ({ id: n.id, size: nodeSize(g, cat, n), lead: 0, x: n.x, y: n.y })),
       ...lanes.map((l) => {
         const open = laneSizes.get(l.id) ?? MIN_LANE;
         const shown = l.collapsed ? laneRect(l) : open;
-        return { id: l.id, size: { w: shown.w, h: shown.h }, x: l.x, y: l.y };
+        const lead = l.collapsed ? 0 : LANE_LEAD;
+        return { id: l.id, size: { w: shown.w, h: shown.h }, lead, x: l.x, y: laneRect(l).y };
       }),
     ];
     const local = layoutScope(items, edgesIn(g, cat, scope), gapX, gapY, groupGap);
@@ -95,7 +97,7 @@ export function autoLayout(g: Graph, cat: Catalogue, opts: LayoutOptions = {}): 
   const top = measure(null);
   const result: Layout = { nodes: new Map(), lanes: new Map() };
   const { nodes: topNodes, lanes: topLanes } = itemsIn(g, null);
-  const corners = [...topNodes, ...topLanes];
+  const corners = [...topNodes, ...topLanes.map(laneRect)];
   const origin = {
     x: corners.length > 0 ? snap(minOf(corners, (c) => c.x)) : 0,
     y: corners.length > 0 ? snap(minOf(corners, (c) => c.y)) : 0,
@@ -104,7 +106,8 @@ export function autoLayout(g: Graph, cat: Catalogue, opts: LayoutOptions = {}): 
   const place = (ox: number, oy: number, local: Local) => {
     for (const [id, p] of local.at) {
       const x = ox + p.x;
-      const y = oy + p.y;
+      // A closed lane's block is drawn below the top of its open bounds.
+      const y = oy + p.y - (g.lanes[id]?.collapsed ? LANE_LEAD : 0);
       if (g.nodes[id]) {
         result.nodes.set(id, { x, y });
         continue;
@@ -112,7 +115,7 @@ export function autoLayout(g: Graph, cat: Catalogue, opts: LayoutOptions = {}): 
       const size = laneSizes.get(id) ?? MIN_LANE;
       result.lanes.set(id, { x, y, w: size.w, h: size.h });
       const inner = locals.get(id);
-      if (inner) place(x + LANE_PAD, y + LANE_HEADER + LANE_PAD, inner);
+      if (inner) place(x + LANE_SIDE, y + LANE_LEAD, inner);
     }
   };
   place(origin.x, origin.y, top);
@@ -285,9 +288,15 @@ function layoutGroup(
     sweep('succs', columns.slice(0, -1).reverse());
   }
 
-  // Rows: the n-th item of every column shares row n; a row is as tall as its tallest item.
+  // Rows: the n-th item of every column shares row n, with its jacks level with the others';
+  // a row is as tall as its items need.
+  const lead: number[] = [];
+  for (const col of columns) col.forEach((i, r) => (lead[r] = Math.max(lead[r] ?? 0, i.lead)));
+  const dropOf = (i: Item, r: number) => (lead[r] ?? 0) - i.lead;
   const rowH: number[] = [];
-  for (const col of columns) col.forEach((i, r) => (rowH[r] = Math.max(rowH[r] ?? 0, i.size.h)));
+  for (const col of columns) {
+    col.forEach((i, r) => (rowH[r] = Math.max(rowH[r] ?? 0, dropOf(i, r) + i.size.h)));
+  }
   const rowY: number[] = [];
   let y = 0;
   rowH.forEach((h, r) => {
@@ -298,7 +307,7 @@ function layoutGroup(
   let x = 0;
   for (const col of columns) {
     const w = Math.max(...col.map((i) => i.size.w));
-    col.forEach((i, r) => at.set(i.id, { x, y: rowY[r] ?? 0 }));
+    col.forEach((i, r) => at.set(i.id, { x, y: (rowY[r] ?? 0) + dropOf(i, r) }));
     x += snapUp(w) + gapX;
   }
   return { size: { w: Math.max(0, x - gapX), h: Math.max(0, y - gapY) }, at };

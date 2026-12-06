@@ -21,17 +21,22 @@ import {
   cleanName,
   deletePreset,
   findPreset,
+  lanesFromRaw,
+  loadLanes,
   loadPresets,
   loadRigPresets,
   presetsFromRaw,
   presetsToRaw,
   rigPresetsFromRaw,
+  saveLane,
   savePreset,
   saveRigPreset,
+  storeLanes,
   storePresets,
   storeRigPresets,
   type Preset,
   type RigPreset,
+  type SavedLane,
 } from './presets';
 import { RecentMessages } from './report';
 import type { Opened, Rig } from './rig';
@@ -191,6 +196,7 @@ if (Native) {
         ...writeConfig(loaded.config, settings, defaultHost),
         presets: presetsToRaw(loadPresets(storage)),
         rigPresets: loadRigPresets(storage),
+        rigLanes: loadLanes(storage),
       };
       void Native.saveConfig(config).catch(() => undefined);
     } else {
@@ -425,11 +431,47 @@ renderBypass();
 
 // ── Rig ────────────────────────────────────────────────────
 if (rigModule) {
-  rig = new rigModule.Rig({ engine, storage, params: () => settings.params, say });
+  /** Saved lanes, sorted by name; kept where the presets are. */
+  let lanes = config ? lanesFromRaw(config.rigLanes) : loadLanes(storage);
+  // Another tab may save lanes too.
+  if (!config) {
+    window.addEventListener('storage', () => {
+      lanes = loadLanes(storage);
+    });
+  }
+  const keepLanes = (next: SavedLane[], done: string) => {
+    lanes = next;
+    let kept = true;
+    if (config) {
+      config = { ...config, rigLanes: lanes };
+      persist();
+    } else {
+      kept = storeLanes(storage, lanes);
+    }
+    if (kept) say(done);
+    else say('Could not keep the lane: storage is full or turned off.', true);
+  };
+  rig = new rigModule.Rig({
+    engine,
+    storage,
+    params: () => settings.params,
+    say,
+    lanes: {
+      list: () => lanes,
+      has: (name) => findPreset(lanes, name) !== undefined,
+      save: (name, lane) => {
+        const known = findPreset(lanes, name) !== undefined;
+        keepLanes(saveLane(lanes, name, lane), `${known ? 'Lane updated' : 'Lane saved'}: ${name}`);
+      },
+      remove: (name) => {
+        keepLanes(deletePreset(lanes, name), `Saved lane deleted: ${name}`);
+      },
+    },
+  });
   app.classList.add('has-rig');
   knobPanel.after(rig.element);
   $('footer-hint').textContent =
-    'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select';
+    'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
   $('preset-info').textContent =
     'A preset holds the whole rig. Choosing one loads it, and UNDO brings back the rig from before; saving under the name of a saved rig updates it. An amp preset opens as the default rig.';
 }

@@ -11,12 +11,21 @@ export const GRID = 16;
 export const NODE_HEADER = 32;
 /** Height of a lane's title bar. */
 export const LANE_HEADER = 32;
-/** Space between a lane's edge and its contents. */
+/** Space between a lane's top or bottom edge and its contents. */
 export const LANE_PAD = 32;
+/** Space between a lane's sides and its contents: room for the jacks and their cables. */
+export const LANE_SIDE = 96;
+/** Smallest size of an open lane. */
+export const MIN_LANE: Readonly<Size> = { w: 256, h: 160 };
+/**
+ * How far below an open lane's top its contents start. Its jacks are level with those of a
+ * node there, and that is where the lane's block is when it closes: its jacks stay put.
+ */
+export const LANE_LEAD = LANE_HEADER + LANE_PAD;
 /** Vertical distance between two jacks on one side. */
 export const JACK_SPACING = 32;
 /** How far inside the lane's edge the inner face of a lane jack sits. */
-export const LANE_JACK_INSET = 12;
+export const LANE_JACK_INSET = 32;
 /** Width of a closed lane. */
 export const COLLAPSED_LANE_W = 192;
 
@@ -72,19 +81,24 @@ export function isHidden(g: Graph, id: string): boolean {
   return false;
 }
 
-/** A lane's bounds as drawn: the full area when open, a compact block when closed. */
-export function laneRect(lane: Lane): Rect {
-  if (!lane.collapsed) return { x: lane.x, y: lane.y, w: lane.w, h: lane.h };
+/** The height a lane needs for its jacks, when closed; `LANE_LEAD` more when open. */
+export function laneJacksHeight(lane: Lane): number {
   const perSide = Math.max(
     1,
     lane.jacks.filter((j) => j.dir === 'in').length,
     lane.jacks.filter((j) => j.dir === 'out').length,
   );
+  return LANE_HEADER + perSide * JACK_SPACING + GRID;
+}
+
+/** A lane's bounds as drawn: the full area when open, a compact block when closed. */
+export function laneRect(lane: Lane): Rect {
+  if (!lane.collapsed) return { x: lane.x, y: lane.y, w: lane.w, h: lane.h };
   return {
     x: lane.x,
-    y: lane.y,
+    y: lane.y + LANE_LEAD,
     w: COLLAPSED_LANE_W,
-    h: LANE_HEADER + perSide * JACK_SPACING + 16,
+    h: laneJacksHeight(lane),
   };
 }
 
@@ -119,7 +133,7 @@ export function jackPosition(g: Graph, cat: Catalogue, end: End): Point | null {
   const inset = end.inner ? LANE_JACK_INSET : 0;
   return {
     x: left ? r.x + inset : r.x + r.w - inset,
-    y: r.y + LANE_HEADER + JACK_SPACING * (i + 0.5),
+    y: lane.y + LANE_LEAD + LANE_HEADER + JACK_SPACING * (i + 0.5),
   };
 }
 
@@ -168,7 +182,7 @@ export function contains(r: Rect, p: Point): boolean {
   return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
 
-function intersects(a: Rect, b: Rect): boolean {
+export function intersects(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 

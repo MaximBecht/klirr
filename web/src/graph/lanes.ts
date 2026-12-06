@@ -29,6 +29,9 @@ import {
 /** Longest lane name, in characters. */
 export const MAX_LANE_NAME = 40;
 
+/** Longest label of a lane's jack, in characters. */
+export const MAX_JACK_LABEL = 24;
+
 export function cleanLaneName(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_LANE_NAME).trim();
 }
@@ -120,7 +123,7 @@ export function removeLaneJack(g: Graph, laneId: string, jackId: string): Graph 
 
 export function renameLaneJack(g: Graph, laneId: string, jackId: string, label: string): Graph {
   const lane = g.lanes[laneId];
-  const clean = label.replace(/\s+/g, ' ').trim().slice(0, 24);
+  const clean = label.replace(/\s+/g, ' ').trim().slice(0, MAX_JACK_LABEL);
   if (!lane || !clean) return g;
   return withLane(g, {
     ...lane,

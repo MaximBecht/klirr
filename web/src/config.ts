@@ -52,6 +52,8 @@ export interface DesktopConfig {
   presets?: unknown;
   /** Presets saved on the rig canvas, likewise. */
   rigPresets?: unknown;
+  /** Lanes saved on the rig canvas, likewise. */
+  rigLanes?: unknown;
   [other: string]: unknown;
 }
 

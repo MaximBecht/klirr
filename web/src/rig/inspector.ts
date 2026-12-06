@@ -1,12 +1,19 @@
 // The bar under the canvas: what is selected, its model and settings, exact values.
 
-import { activeParams, endInfo, type End, type Graph, type GraphNode } from '../graph';
+import {
+  activeParams,
+  endInfo,
+  MAX_JACK_LABEL,
+  MAX_LANE_NAME,
+  type End,
+  type Graph,
+  type GraphNode,
+  type Lane,
+} from '../graph';
 import { el } from '../ui/knob';
 import { canBypass, lookOf, MIX_INPUTS } from './catalogue';
+import type { SavedLane } from '../presets';
 import type { RigEditor } from './editor';
-
-/** How far a duplicate lands from its original. */
-const DUPLICATE_OFFSET = 48;
 
 /** Node categories, in menu order. */
 export const CATEGORY_NAMES = {
@@ -18,14 +25,26 @@ export const CATEGORY_NAMES = {
   output: 'Output',
 } as const;
 
+/** The lanes the user has saved, to add to any rig. */
+export interface LaneLibrary {
+  list: () => readonly SavedLane[];
+  has: (name: string) => boolean;
+  /** Keeps a lane under `name`, in place of one that has that name. */
+  save: (name: string, lane: object) => void;
+  remove: (name: string) => void;
+}
+
 export class Inspector {
   readonly element = el('div', 'rig-inspector');
   /** What the bar was built for; it is rebuilt when this changes. */
   private built = '';
-  /** Brings the fields up to date with the node. */
-  private refresh: ((n: GraphNode) => void)[] = [];
+  /** Brings the fields up to date with the node or lane. */
+  private refresh: ((g: Graph) => void)[] = [];
 
-  constructor(private readonly editor: RigEditor) {
+  constructor(
+    private readonly editor: RigEditor,
+    private readonly library: LaneLibrary,
+  ) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Selection');
     this.render();
@@ -33,24 +52,130 @@ export class Inspector {
 
   render(): void {
     const { graph: g, selection } = this.editor;
-    const only = selection.nodes.size === 1 ? g.nodes[[...selection.nodes][0] ?? ''] : undefined;
-    const key = only
-      ? JSON.stringify([only.id, only.type, only.config])
-      : JSON.stringify([selection.nodes.size, selection.cable]);
+    const [id, ...more] = this.editor.selectedItems;
+    const only = id !== undefined && more.length === 0 ? id : '';
+    const node = g.nodes[only];
+    const lane = g.lanes[only];
+    const key = JSON.stringify(
+      node
+        ? [node.id, node.type, node.config]
+        : lane
+          ? [lane.id, lane.jacks.map((j) => j.id)]
+          : [selection.nodes.size, selection.lanes.size, selection.cable],
+    );
     if (key !== this.built) {
       this.built = key;
       this.refresh = [];
-      this.element.replaceChildren(...this.build(g, only));
+      this.element.replaceChildren(...this.build(g, node, lane));
     }
-    if (only) for (const f of this.refresh) f(only);
+    for (const f of this.refresh) f(g);
   }
 
-  private build(g: Graph, only: GraphNode | undefined): HTMLElement[] {
-    const { nodes, cable } = this.editor.selection;
-    if (only) return this.forNode(only);
+  private build(g: Graph, node: GraphNode | undefined, lane: Lane | undefined): HTMLElement[] {
+    const { nodes, lanes, cable } = this.editor.selection;
+    if (node) return this.forNode(node);
+    if (lane) return this.forLane(lane);
     if (cable !== null) return this.forCable(g, cable);
-    if (nodes.size > 1) return [title(`${nodes.size} nodes`, 'Selected'), this.actions()];
-    return [hint('Select a node or a cable to see its settings.')];
+    const counts = [count(nodes.size, 'node'), count(lanes.size, 'lane')].filter((c) => c !== '');
+    if (counts.length > 0) {
+      const actions = this.actions();
+      if (lanes.size > 0) actions.prepend(this.ungroupButton());
+      return [title(counts.join(', '), 'Selected'), actions];
+    }
+    return [hint('Select a node, a lane or a cable to see its settings.')];
+  }
+
+  private forLane({ id, jacks }: Lane): HTMLElement[] {
+    const { editor } = this;
+    const head = title('', 'Lane');
+    const name = this.textField(
+      MAX_LANE_NAME,
+      (g) => g.lanes[id]?.name,
+      (text) => {
+        editor.renameLane(id, text);
+      },
+    );
+    const out = [head, field('Name', name)];
+    for (const { id: jack, dir } of jacks) {
+      const label = this.textField(
+        MAX_JACK_LABEL,
+        (g) => g.lanes[id]?.jacks.find((j) => j.id === jack)?.label,
+        (text) => {
+          editor.renameJack(id, jack, text);
+        },
+      );
+      label.classList.add('rig-jack-name');
+      const remove = button('×', () => {
+        editor.removeJack(id, jack);
+      });
+      remove.title = 'Remove this jack';
+      remove.classList.add('rig-remove');
+      this.refresh.push((g) => {
+        const now = g.lanes[id]?.jacks.find((j) => j.id === jack);
+        remove.setAttribute('aria-label', `Remove jack ${now?.label ?? jack}`);
+      });
+      const pair = el('div', 'rig-jack-field');
+      pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
+      out.push(pair);
+    }
+    const open = button('', () => {
+      editor.toggleLane(id);
+    });
+    const save = button('', () => {
+      const lane = editor.graph.lanes[id];
+      if (!lane) return;
+      this.library.save(lane.name, editor.storedLane(id));
+      this.render();
+    });
+    save.title = 'Keep this lane, to add it to any rig';
+    this.refresh.push((g) => {
+      const lane = g.lanes[id];
+      if (!lane) return;
+      const strong = head.querySelector('strong');
+      if (strong) strong.textContent = lane.name;
+      open.textContent = lane.collapsed ? 'OPEN' : 'CLOSE';
+      save.textContent = this.library.has(lane.name) ? 'UPDATE SAVED LANE' : 'SAVE LANE';
+    });
+    const actions = this.actions();
+    actions.prepend(
+      button('+ IN', () => {
+        editor.addJack(id, 'in');
+      }),
+      button('+ OUT', () => {
+        editor.addJack(id, 'out');
+      }),
+      open,
+      save,
+      this.ungroupButton(),
+    );
+    return [...out, actions];
+  }
+
+  /** A field for a name that must not be empty. */
+  private textField(
+    max: number,
+    get: (g: Graph) => string | undefined,
+    set: (text: string) => void,
+  ): HTMLInputElement {
+    const input = el('input', 'text-input rig-text');
+    input.type = 'text';
+    input.maxLength = max;
+    input.addEventListener('change', () => {
+      set(input.value);
+      input.value = get(this.editor.graph) ?? '';
+    });
+    this.refresh.push((g) => {
+      if (document.activeElement !== input) input.value = get(g) ?? '';
+    });
+    return input;
+  }
+
+  private ungroupButton(): HTMLButtonElement {
+    const b = button('UNGROUP', () => {
+      this.editor.ungroup();
+    });
+    b.title = 'Dissolve the lane; what is in it stays (Ctrl+Shift+G)';
+    return b;
   }
 
   private forNode(n: GraphNode): HTMLElement[] {
@@ -102,8 +227,9 @@ export class Inspector {
         const now = this.editor.graph.nodes[n.id];
         if (now) input.value = shown(now);
       });
-      this.refresh.push((node) => {
-        if (document.activeElement !== input) input.value = shown(node);
+      this.refresh.push((g) => {
+        const node = g.nodes[n.id];
+        if (node && document.activeElement !== input) input.value = shown(node);
       });
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
@@ -112,9 +238,10 @@ export class Inspector {
       const b = button('BYPASS', () => {
         this.editor.toggleBypass(n.id);
       });
-      this.refresh.push((node) => {
-        b.setAttribute('aria-pressed', String(node.bypass));
-        b.classList.toggle('active', node.bypass);
+      this.refresh.push((g) => {
+        const bypass = g.nodes[n.id]?.bypass === true;
+        b.setAttribute('aria-pressed', String(bypass));
+        b.classList.toggle('active', bypass);
       });
       actions.prepend(b);
     }
@@ -128,7 +255,8 @@ export class Inspector {
     const name = (end: End) => {
       const n = g.nodes[end.id];
       const jack = endInfo(g, cat, end)?.label ?? end.port;
-      return `${(n && cat.get(n.type)?.label) ?? end.id} ${jack}`;
+      const owner = n ? (cat.get(n.type)?.label ?? n.type) : g.lanes[end.id]?.name;
+      return `${owner ?? end.id} ${jack}`;
     };
     const actions = el('div', 'rig-actions');
     actions.append(
@@ -143,12 +271,17 @@ export class Inspector {
     ];
   }
 
-  /** What can be done with the selected nodes. */
+  /** What can be done with whatever nodes and lanes are selected. */
   private actions(): HTMLElement {
     const actions = el('div', 'rig-actions');
+    const group = button('GROUP', () => {
+      this.editor.group();
+    });
+    group.title = 'Pack into a new lane (Ctrl+G)';
     actions.append(
+      group,
       button('DUPLICATE', () => {
-        this.duplicate();
+        this.editor.duplicate();
       }),
       button('DELETE', () => {
         this.editor.removeSelected();
@@ -156,17 +289,11 @@ export class Inspector {
     );
     return actions;
   }
+}
 
-  private duplicate(): void {
-    const { graph: g, selection } = this.editor;
-    const nodes = Object.values(g.nodes).filter((n) => selection.nodes.has(n.id));
-    const text = this.editor.copy();
-    if (text === null) return;
-    this.editor.paste(text, {
-      x: Math.min(...nodes.map((n) => n.x)) + DUPLICATE_OFFSET,
-      y: Math.min(...nodes.map((n) => n.y)) + DUPLICATE_OFFSET,
-    });
-  }
+/** "1 lane", "3 lanes"; nothing for none. */
+function count(n: number, what: string): string {
+  return n === 0 ? '' : n === 1 ? `1 ${what}` : `${n} ${what}s`;
 }
 
 function rounded(v: number): string {
