@@ -92,6 +92,7 @@ pub(crate) fn add(x: &[f32], y: &mut [f32]) {
 }
 
 /// `y = W·x + b`: a 1×1 convolution, i.e. a dense layer applied to each frame of a block.
+#[derive(Clone)]
 pub(crate) struct Dense {
     inputs: usize,
     outputs: usize,

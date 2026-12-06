@@ -1,13 +1,31 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flatten, graphFromDocument, graphToDocument, nodeSize, type FlatGraph } from '../graph';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  flatten,
+  graphFromDocument,
+  graphToDocument,
+  isMissing,
+  nodeSize,
+  type FlatGraph,
+} from '../graph';
+import type { ModelInfo } from '../models/types';
 import { CABINET_CUSTOM, defaults, P } from '../params';
-import { defaultRig, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
+import {
+  defaultRig,
+  nameOf,
+  namType,
+  rigCatalogue,
+  usesCustomIr,
+  withoutCustomIr,
+} from './catalogue';
 import { RigEditor } from './editor';
 import { rigEnabled } from './flag';
-import { RigLink, type RigEngine } from './link';
+import { RigLink, type RigEngine, type RigLinkOptions } from './link';
 import { loadRig, saveRig } from './store';
 
 const cat = rigCatalogue();
+const never = (): never => {
+  throw new Error('no such node');
+};
 let editor: RigEditor;
 let messages: string[];
 /** The signal path as node ids, for a rig that is one chain. */
@@ -172,9 +190,20 @@ describe('link to the engine', () => {
     };
   }
 
+  function linkTo(engine: RigEngine, opts: Partial<RigLinkOptions> = {}): RigLink {
+    return new RigLink({
+      engine,
+      cat,
+      loadModel: () => Promise.resolve(),
+      onError: () => undefined,
+      onModelError: () => undefined,
+      ...opts,
+    });
+  }
+
   it('sends graphs only when the patch changes', () => {
     const engine = fake();
-    const link = new RigLink(engine, cat, () => undefined);
+    const link = linkTo(engine);
     editor.onChange = () => {
       link.update(editor.graph);
     };
@@ -200,7 +229,7 @@ describe('link to the engine', () => {
 
   it('follows undo', () => {
     const engine = fake();
-    const link = new RigLink(engine, cat, () => undefined);
+    const link = linkTo(engine);
     link.update(editor.graph);
     editor.setParam('amp', 'gain', 0.9);
     link.update(editor.graph);
@@ -211,7 +240,7 @@ describe('link to the engine', () => {
 
   it('ignores the order nodes are drawn in, for parallel chains', () => {
     const engine = fake();
-    const link = new RigLink(engine, cat, () => undefined);
+    const link = linkTo(engine);
     const second = editor.addNode('input', { x: 0, y: 800 }) ?? '';
     const out = editor.addNode('output', { x: 400, y: 800 }) ?? '';
     editor.connect({ id: second, port: 'out' }, { id: out, port: 'in' });
@@ -229,7 +258,7 @@ describe('link to the engine', () => {
     const engine = fake();
     engine.setRig.mockRejectedValueOnce(new Error('no'));
     const errors: string[] = [];
-    const link = new RigLink(engine, cat, (m) => errors.push(m));
+    const link = linkTo(engine, { onError: (m) => errors.push(m) });
     link.update(editor.graph);
     await Promise.resolve();
     await Promise.resolve();
@@ -241,7 +270,7 @@ describe('link to the engine', () => {
 
   it('re-patches nothing for a rig that differs in its knobs only', () => {
     const engine = fake();
-    const link = new RigLink(engine, cat, () => undefined);
+    const link = linkTo(engine);
     link.update(editor.graph);
     const loud = defaults();
     loud[P.Gain] = 0.9;
@@ -253,13 +282,105 @@ describe('link to the engine', () => {
 
   it('sends a mixer only the levels it has', () => {
     const engine = fake();
-    const link = new RigLink(engine, cat, () => undefined);
+    const link = linkTo(engine);
     const mix = editor.addNode('mix', { x: 0, y: 0 }) ?? '';
     editor.connect({ id: 'cab', port: 'out' }, { id: mix, port: 'in' });
     editor.connect({ id: mix, port: 'out' }, { id: 'delay', port: 'in' });
     link.update(editor.graph);
     const sent = engine.setRig.mock.calls[0]?.[0].nodes.find((n) => n.id === mix);
     expect(Object.keys(sent?.params ?? {})).toEqual(['in_db', 'in2_db']);
+  });
+
+  describe('with a NAM model', () => {
+    const model: ModelInfo = {
+      id: '0123456789abcdef0123456789abcdef',
+      name: 'Plexi',
+      gearType: 'amp',
+      gearMake: null,
+      gearModel: null,
+      modeledBy: null,
+      inputLevelDbu: null,
+      outputLevelDbu: null,
+    };
+    const type = `nam:${model.id}`;
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    const typesSent = (engine: ReturnType<typeof fake>) =>
+      engine.setRig.mock.calls.map(([rig]) => rig.nodes.find((n) => n.id === 'amp')?.type);
+
+    beforeEach(() => {
+      cat.register(namType(model));
+    });
+    afterEach(() => {
+      cat.unregister(type);
+    });
+
+    it('waits until the model is loaded, then sends what the rig is by then', async () => {
+      const engine = fake();
+      let done: () => void = never;
+      const loadModel = vi.fn<RigLinkOptions['loadModel']>(
+        () => new Promise((resolve) => (done = resolve)),
+      );
+      const link = linkTo(engine, { loadModel });
+      link.update(editor.graph);
+      editor.switchType('amp', type);
+      link.update(editor.graph);
+      editor.setParam('amp', 'input_db', 6);
+      link.update(editor.graph);
+      await settle();
+      expect(loadModel.mock.calls).toEqual([[model.id]]);
+      expect(typesSent(engine)).toEqual(['amp']);
+      expect(engine.setNodeParam).not.toHaveBeenCalled();
+
+      done();
+      await settle();
+      expect(typesSent(engine)).toEqual(['amp', type]);
+      const sent = engine.setRig.mock.calls[1]?.[0].nodes.find((n) => n.id === 'amp');
+      expect(sent?.params).toEqual({ input_db: 6, output_db: 0 });
+      // The engine knows no names.
+      expect(sent?.config).toEqual({});
+
+      // Once is enough.
+      editor.undo();
+      editor.undo();
+      link.update(editor.graph);
+      editor.redo();
+      link.update(editor.graph);
+      expect(typesSent(engine)).toEqual(['amp', type, 'amp', type]);
+      expect(loadModel).toHaveBeenCalledTimes(1);
+    });
+
+    it('does without a model that will not load', async () => {
+      const engine = fake();
+      const errors: string[][] = [];
+      const link = linkTo(engine, {
+        loadModel: () => Promise.reject(new Error('gone')),
+        onModelError: (...e) => errors.push(e),
+      });
+      editor.switchType('amp', type);
+      link.update(editor.graph);
+      await settle();
+      expect(errors).toEqual([[model.id, 'gone']]);
+      expect(isMissing(cat, editor.graph.nodes.amp ?? never())).toBe(true);
+      // Nothing gets past the missing node.
+      expect(engine.setRig.mock.calls.map(([rig]) => rig.nodes)).toEqual([[]]);
+    });
+
+    it('keeps the name on the node, and only on that', () => {
+      editor.switchType('amp', type);
+      expect(editor.graph.nodes.amp?.config).toEqual({ name: 'Plexi' });
+      const other = { ...model, id: 'f'.repeat(32), name: 'Twin' };
+      cat.register(namType(other));
+      editor.switchType('amp', `nam:${other.id}`);
+      expect(editor.graph.nodes.amp?.config).toEqual({ name: 'Twin' });
+      // Elsewhere, where the model is missing.
+      const elsewhere = rigCatalogue();
+      const g = graphFromDocument(graphToDocument(editor.graph), elsewhere);
+      expect(nameOf(elsewhere, g.nodes.amp ?? never())).toBe('Twin');
+      expect(Object.keys(g.cables)).toHaveLength(6);
+      editor.switchType('amp', 'amp');
+      expect(editor.graph.nodes.amp?.config).toEqual({});
+      cat.unregister(`nam:${other.id}`);
+    });
   });
 });
 

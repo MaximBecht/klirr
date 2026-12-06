@@ -3,26 +3,29 @@
 //! Every smoother ticks once per sample, whatever the channel count, and every stage runs
 //! per sample, so a node's output does not depend on the block size.
 
-use klirr_dsp::amp::AmpStage;
+use klirr_dsp::amp::{AmpStage, DcBlocker};
 use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr};
 use klirr_dsp::delay::Delay;
 use klirr_dsp::gate::{Gate, OFF_DB};
 use klirr_dsp::limiter::Limiter;
+use klirr_dsp::resample::RateAdapter;
 use klirr_dsp::reverb::Reverb;
 use klirr_dsp::smooth::Smoothed;
 use klirr_dsp::tone::ToneStack;
 use klirr_dsp::tuner::{Pitch, Tuner};
 use klirr_dsp::util::db_to_gain;
 use klirr_dsp::{Channel, ParamInfo};
-use klirr_graph::{Bus, BusMut, Processor};
+use klirr_graph::{BLOCK, Bus, BusMut, Processor};
+use klirr_nam::{Model, NAM_TARGET_LOUDNESS_DB};
 
 use crate::catalogue::{NodeKind, Shape};
+use crate::models::model_rate;
 
 const GAIN_SMOOTH_MS: f32 = 20.0;
 const SWITCH_FADE_MS: f32 = 10.0;
 
-/// Builds the processor for `kind` (parameters not yet set). A cabinet gets `custom_ir`,
-/// prepared for `sample_rate`.
+/// Builds the processor for `kind`, a factory type (parameters not yet set). A cabinet gets
+/// `custom_ir`, prepared for `sample_rate`.
 pub(crate) fn build(
     kind: NodeKind,
     shape: &Shape,
@@ -75,6 +78,7 @@ pub(crate) fn build(
             info: kind.params(shape),
         }),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
+        NodeKind::Nam => unreachable!("built from its model"),
     }
 }
 
@@ -279,6 +283,99 @@ impl Processor for AmpNode {
                 self.tone.set_gains_db(self.eq[0], self.eq[1], self.eq[2]);
             }
             _ => self.master.set_target(db_to_gain(v)),
+        }
+    }
+}
+
+/// Furthest a model's output is turned up or down to even out models' loudness, in dB.
+const MAX_MAKEUP_DB: f32 = 30.0;
+
+/// A Neural Amp Modeler model, at the sample rate it was trained at whatever the rig's is.
+///
+/// A pedal plays at the level it was captured at, as its drive into the next amp matters;
+/// anything else is brought to the loudness the NAM plugin normalises to, if the file says how
+/// loud it is.
+pub struct NamNode {
+    info: Vec<ParamInfo>,
+    model: Model,
+    /// None if the rig runs at the model's rate.
+    adapter: Option<RateAdapter>,
+    dc: DcBlocker,
+    input: Smoothed,
+    output: Smoothed,
+    makeup: f32,
+}
+
+impl NamNode {
+    pub(crate) fn new(model: &Model, sample_rate: f32) -> Self {
+        let outer = sample_rate.round() as u32;
+        let inner = model_rate(model).round() as u32;
+        let meta = model.metadata();
+        let gain = match meta.gear_type.as_deref() {
+            Some("pedal") => None,
+            _ => meta.normalization_gain(NAM_TARGET_LOUDNESS_DB),
+        };
+        let shape = Shape {
+            stereo: false,
+            channel: 0,
+            inputs: 1,
+        };
+        let mut model = model.clone();
+        model.reset();
+        Self {
+            info: NodeKind::Nam.params(&shape),
+            model,
+            adapter: (outer != inner).then(|| RateAdapter::new(outer, inner, BLOCK)),
+            dc: DcBlocker::new(sample_rate),
+            input: Smoothed::new(1.0, GAIN_SMOOTH_MS, sample_rate),
+            output: Smoothed::new(1.0, GAIN_SMOOTH_MS, sample_rate),
+            makeup: gain
+                .unwrap_or(1.0)
+                .clamp(db_to_gain(-MAX_MAKEUP_DB), db_to_gain(MAX_MAKEUP_DB)),
+        }
+    }
+}
+
+impl Processor for NamNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let x = &input.channel(0)[..frames];
+        let y = &mut output.channel_mut(0)[..frames];
+        for (y, x) in y.iter_mut().zip(x) {
+            *y = x * self.input.tick();
+        }
+        let model = &mut self.model;
+        match &mut self.adapter {
+            Some(adapter) => adapter.process(y, |block| model.process_in_place(block)),
+            None => model.process_in_place(y),
+        }
+        for y in y {
+            *y = self.dc.process(*y) * self.makeup * self.output.tick();
+        }
+    }
+
+    fn reset(&mut self) {
+        self.model.reset();
+        if let Some(adapter) = &mut self.adapter {
+            adapter.reset();
+        }
+        self.dc.reset();
+        for gain in [&mut self.input, &mut self.output] {
+            let t = gain.target();
+            gain.set_immediate(t);
+        }
+    }
+
+    fn latency(&self) -> usize {
+        self.adapter.as_ref().map_or(0, RateAdapter::latency)
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(v) = sanitise(&self.info, index, value) {
+            let gain = [&mut self.input, &mut self.output];
+            gain[index].set_target(db_to_gain(v));
         }
     }
 }

@@ -29,6 +29,9 @@ interface KlirrExports {
   klirr_set_node_bypass(idLen: number, on: number): number;
   klirr_catalogue(): number;
   klirr_node_type(typeLen: number, configLen: number): number;
+  klirr_model_info(len: number): number;
+  klirr_model_prepare(len: number): number;
+  klirr_model_load(idLen: number, len: number): number;
 }
 
 export interface Meters {
@@ -66,6 +69,30 @@ export function writeText(x: KlirrExports, ...parts: Utf8[]): void {
 /** A copy of the text the last call left. */
 export function readText(x: KlirrExports): Utf8 {
   return new Uint8Array(x.memory.buffer, x.klirr_text_ptr(), x.klirr_text_len()).slice();
+}
+
+/**
+ * What a `.nam` file is, as JSON text. Throws if Klirr cannot play it. Takes tens of
+ * milliseconds: not for the audio thread.
+ */
+export function readModelInfo(x: KlirrExports, file: Uint8Array): Utf8 {
+  return modelCall(x, file, (len) => x.klirr_model_info(len));
+}
+
+/**
+ * A `.nam` file in the form `KlirrDsp.loadModel` takes. Throws if Klirr cannot play it. Takes
+ * tens of milliseconds: not for the audio thread.
+ */
+export function prepareModel(x: KlirrExports, file: Uint8Array): Uint8Array {
+  return modelCall(x, file, (len) => x.klirr_model_prepare(len));
+}
+
+function modelCall(x: KlirrExports, file: Uint8Array, f: (len: number) => number): Uint8Array {
+  writeText(x, file);
+  const ok = f(file.length) > 0;
+  const out = readText(x);
+  if (!ok) throw new Error(new TextDecoder().decode(out));
+  return out;
 }
 
 /** Messages for the error codes of `klirr_ir_load`. */
@@ -141,6 +168,15 @@ export class KlirrDsp {
   setTopology(json: Utf8): Utf8 | null {
     writeText(this.x, json);
     return this.x.klirr_set_topology(json.length) === 0 ? null : readText(this.x);
+  }
+
+  /**
+   * Loads a NAM model (from `prepareModel`) for rig graphs to use. Returns null, or why it was
+   * refused. Allocates: call from a message handler, not `process`.
+   */
+  loadModel(id: Utf8, prepared: Uint8Array): Utf8 | null {
+    writeText(this.x, id, prepared);
+    return this.x.klirr_model_load(id.length, prepared.length) === 0 ? null : readText(this.x);
   }
 
   /** Sets a node's parameter; false if there is no such node or parameter. */

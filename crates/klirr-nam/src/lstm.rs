@@ -18,6 +18,7 @@ struct Config {
     num_layers: usize,
 }
 
+#[derive(Clone)]
 pub(crate) struct Lstm {
     cells: Vec<Cell>,
     head_weight: Vec<f32>,
@@ -58,10 +59,26 @@ impl Lstm {
         })
     }
 
-    pub(crate) fn clear(&mut self) {
-        for cell in &mut self.cells {
-            cell.clear();
+    /// Appends the state (hidden and cell) to `state`.
+    pub(crate) fn save(&self, state: &mut Vec<f32>) {
+        for cell in &self.cells {
+            state.extend_from_slice(cell.hidden());
+            state.extend_from_slice(&cell.c);
         }
+    }
+
+    /// Goes back to a saved state.
+    pub(crate) fn restore(&mut self, state: &[f32]) {
+        let mut rest = state;
+        for cell in &mut self.cells {
+            let h = cell.c.len();
+            let (hidden, after) = rest.split_at(h);
+            let (c, after) = after.split_at(h);
+            cell.xh[cell.inputs..].copy_from_slice(hidden);
+            cell.c.copy_from_slice(c);
+            rest = after;
+        }
+        debug_assert!(rest.is_empty());
     }
 
     #[inline]
@@ -81,6 +98,7 @@ impl Lstm {
     }
 }
 
+#[derive(Clone)]
 struct Cell {
     inputs: usize,
     /// `[W_ih | W_hh]`, row-major `4H × (I + H)`.
@@ -89,8 +107,6 @@ struct Cell {
     /// `[x | h]`: this step's input, then the hidden state.
     xh: Vec<f32>,
     c: Vec<f32>,
-    initial_h: Vec<f32>,
-    initial_c: Vec<f32>,
     gates: Vec<f32>,
 }
 
@@ -98,26 +114,18 @@ impl Cell {
     fn read(inputs: usize, h: usize, w: &mut Weights) -> Self {
         let weight = w.take(4 * h * (inputs + h)).to_vec();
         let bias = w.take(4 * h).to_vec();
-        let initial_h = w.take(h).to_vec();
-        let initial_c = w.take(h).to_vec();
-        let mut cell = Self {
+        let initial_h = w.take(h);
+        let initial_c = w.take(h);
+        let mut xh = vec![0.0; inputs];
+        xh.extend_from_slice(initial_h);
+        Self {
             inputs,
             weight,
             bias,
-            xh: vec![0.0; inputs + h],
-            c: vec![0.0; h],
-            initial_h,
-            initial_c,
+            xh,
+            c: initial_c.to_vec(),
             gates: vec![0.0; 4 * h],
-        };
-        cell.clear();
-        cell
-    }
-
-    fn clear(&mut self) {
-        self.xh[..self.inputs].fill(0.0);
-        self.xh[self.inputs..].copy_from_slice(&self.initial_h);
-        self.c.copy_from_slice(&self.initial_c);
+        }
     }
 
     fn hidden(&self) -> &[f32] {

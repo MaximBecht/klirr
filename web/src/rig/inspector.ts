@@ -11,8 +11,9 @@ import {
   type Lane,
 } from '../graph';
 import { el } from '../ui/knob';
-import { canBypass, lookOf, MIX_INPUTS } from './catalogue';
+import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
+import { canBypass, lookOf, missingNote, MIX_INPUTS, nameOf } from './catalogue';
 import type { RigEditor } from './editor';
 
 /** Node categories, in menu order. */
@@ -34,6 +35,18 @@ export interface LaneLibrary {
   remove: (name: string) => void;
 }
 
+/** What the inspector needs to know about NAM models. */
+export interface ModelSettings {
+  /** The model with this id, if it is in the library. */
+  info: (id: string) => ModelInfo | undefined;
+  /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
+  interfaceDbu: () => number | null;
+  setInterfaceDbu: (dbu: number | null) => void;
+}
+
+/** Interface levels that make sense, in dBu. */
+export const INTERFACE_DBU = { min: -20, max: 40 } as const;
+
 export class Inspector {
   readonly element = el('div', 'rig-inspector');
   /** What the bar was built for; it is rebuilt when this changes. */
@@ -44,6 +57,7 @@ export class Inspector {
   constructor(
     private readonly editor: RigEditor,
     private readonly library: LaneLibrary,
+    private readonly models: ModelSettings,
   ) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Selection');
@@ -69,6 +83,12 @@ export class Inspector {
       this.element.replaceChildren(...this.build(g, node, lane));
     }
     for (const f of this.refresh) f(g);
+  }
+
+  /** Builds the bar anew: the node types changed. */
+  rebuild(): void {
+    this.built = '';
+    this.render();
   }
 
   private build(g: Graph, node: GraphNode | undefined, lane: Lane | undefined): HTMLElement[] {
@@ -181,8 +201,12 @@ export class Inspector {
   private forNode(n: GraphNode): HTMLElement[] {
     const { cat } = this.editor;
     const def = cat.get(n.type);
-    if (!def) return [title(n.type, 'Not available here'), this.actions()];
-    const out = [title(def.label, CATEGORY_NAMES[def.category])];
+    if (!def) return [title(nameOf(cat, n), missingNote(n.type)), this.actions()];
+    const nam = n.type.startsWith(NAM_PREFIX)
+      ? this.models.info(n.type.slice(NAM_PREFIX.length))
+      : undefined;
+    const category = CATEGORY_NAMES[def.category];
+    const out = [title(def.label, nam ? `${category} · ${describe(nam)}` : category)];
     const models = cat.inCategory(def.category);
     if (models.length > 1) {
       const menu = select(
@@ -233,6 +257,7 @@ export class Inspector {
       });
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
+    if (nam) out.push(...this.calibration(n.id, nam));
     const actions = this.actions();
     if (canBypass(def)) {
       const b = button('BYPASS', () => {
@@ -248,6 +273,44 @@ export class Inspector {
     return [...out, actions];
   }
 
+  /** Sets the levels so that the model hears the guitar as loud as the captured gear did. */
+  private calibration(id: string, model: ModelInfo): HTMLElement[] {
+    const { gearType, inputLevelDbu, outputLevelDbu } = model;
+    if (inputLevelDbu === null) return [];
+    const level = el('input', 'text-input rig-number');
+    level.type = 'number';
+    level.min = String(INTERFACE_DBU.min);
+    level.max = String(INTERFACE_DBU.max);
+    level.step = 'any';
+    level.title =
+      'The input level your audio interface clips at, from its specifications (“maximum input level”, at the gain you use)';
+    const calibrate = button('CALIBRATE', () => {
+      const dbu = this.models.interfaceDbu();
+      if (dbu === null) return;
+      this.editor.setParam(id, 'input_db', dbu - inputLevelDbu);
+      // A pedal hands on the level it really puts out. An amp's would be a speaker's.
+      if (gearType === 'pedal' && outputLevelDbu !== null) {
+        this.editor.setParam(id, 'output_db', outputLevelDbu - dbu);
+      }
+      this.editor.seal();
+    });
+    calibrate.title =
+      'Set the levels so that the model hears your guitar as loud as the real one would';
+    const show = () => {
+      const dbu = this.models.interfaceDbu();
+      level.value = dbu === null ? '' : rounded(dbu);
+      calibrate.disabled = dbu === null;
+    };
+    level.addEventListener('change', () => {
+      const v = level.valueAsNumber;
+      const { min, max } = INTERFACE_DBU;
+      this.models.setInterfaceDbu(Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : null);
+      show();
+    });
+    show();
+    return [field('Interface (dBu)', level), calibrate];
+  }
+
   private forCable(g: Graph, id: string): HTMLElement[] {
     const c = g.cables[id];
     if (!c) return [];
@@ -255,7 +318,7 @@ export class Inspector {
     const name = (end: End) => {
       const n = g.nodes[end.id];
       const jack = endInfo(g, cat, end)?.label ?? end.port;
-      const owner = n ? (cat.get(n.type)?.label ?? n.type) : g.lanes[end.id]?.name;
+      const owner = n ? nameOf(cat, n) : g.lanes[end.id]?.name;
       return `${owner ?? end.id} ${jack}`;
     };
     const actions = el('div', 'rig-actions');
@@ -291,6 +354,22 @@ export class Inspector {
   }
 }
 
+/** What a NAM model is, in a few words. */
+export function describe(m: ModelInfo): string {
+  // Some files have the whole name in both.
+  const gear = new Set([m.gearMake, m.gearModel].filter((t) => t !== null));
+  return [
+    ...(hasCab(m) ? ['with cabinet'] : []),
+    [...gear].join(' ') || 'NAM model',
+    ...(m.modeledBy === null ? [] : [`by ${m.modeledBy}`]),
+  ].join(' · ');
+}
+
+/** Whether a capture has its cabinet in it, so that it needs none after it. */
+export function hasCab(m: ModelInfo): boolean {
+  return m.gearType?.includes('cab') ?? false;
+}
+
 /** "1 lane", "3 lanes"; nothing for none. */
 function count(n: number, what: string): string {
   return n === 0 ? '' : n === 1 ? `1 ${what}` : `${n} ${what}s`;
@@ -306,6 +385,9 @@ function title(name: string, detail: string): HTMLElement {
   strong.textContent = name;
   const small = el('span');
   small.textContent = detail;
+  if (name)
+    e.title = `${name}
+${detail}`; // they may be too long to show
   e.append(strong, small);
   return e;
 }

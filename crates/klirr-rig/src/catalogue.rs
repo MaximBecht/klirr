@@ -6,14 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use klirr_dsp::gate::OFF_DB;
 use klirr_dsp::{Param, ParamInfo};
 use klirr_graph::{Config, ConfigValue, Factory, NodeSpec, PortSpec, Processor};
+use klirr_nam::Model;
 use serde::Serialize;
 
-use crate::nodes;
+use crate::models::{ModelStore, NAM_PREFIX};
+use crate::nodes::{self, NamNode};
 
 /// Highest device channel a node can be bound to.
 pub const MAX_DEVICE_CHANNEL: i64 = 63;
 
-/// The node types.
+/// The kinds of node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeKind {
     /// Device input: trim, meter; the tuner listens here.
@@ -36,6 +38,9 @@ pub enum NodeKind {
     Mix,
     /// Device output: level, meter.
     Output,
+    /// Neural Amp Modeler model. Not one node type but one for each model ([`NAM_PREFIX`] then
+    /// the model's id), so not in [`NodeKind::ALL`].
+    Nam,
 }
 
 /// Where a node type belongs in the editor's menus.
@@ -158,7 +163,7 @@ pub const MIX_LEVELS: [&str; 4] = ["in_db", "in2_db", "in3_db", "in4_db"];
 pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
-    /// Every node type, in menu order.
+    /// Every factory node type, in menu order.
     pub const ALL: [Self; 10] = [
         Self::Input,
         Self::Gate,
@@ -172,7 +177,7 @@ impl NodeKind {
         Self::Output,
     ];
 
-    /// The type's key in graph descriptions.
+    /// The type's key in graph descriptions (for [`NodeKind::Nam`], without a model's id).
     pub fn key(self) -> &'static str {
         match self {
             Self::Input => "input",
@@ -185,10 +190,11 @@ impl NodeKind {
             Self::Split => "split",
             Self::Mix => "mix",
             Self::Output => "output",
+            Self::Nam => "nam",
         }
     }
 
-    /// The type with `key`.
+    /// The factory type with `key`.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.key() == key)
     }
@@ -206,15 +212,16 @@ impl NodeKind {
             Self::Split => "A/B-Y",
             Self::Mix => "Mixer",
             Self::Output => "Output",
+            Self::Nam => "NAM Model",
         }
     }
 
-    /// Menu category.
+    /// Menu category (a NAM model's own may be another: see [`crate::ModelInfo::gear_type`]).
     pub fn category(self) -> Category {
         match self {
             Self::Input => Category::Input,
             Self::Output => Category::Output,
-            Self::Amp => Category::Amp,
+            Self::Amp | Self::Nam => Category::Amp,
             Self::Cab => Category::Cab,
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq => Category::Pedal,
             Self::Split | Self::Mix => Category::Utility,
@@ -227,7 +234,7 @@ impl NodeKind {
             Self::Input | Self::Output => &[STEREO, CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq | Self::Split => &[STEREO],
-            Self::Amp | Self::Cab => &[],
+            Self::Amp | Self::Cab | Self::Nam => &[],
         }
     }
 
@@ -301,7 +308,9 @@ impl NodeKind {
                 PortSpec::input("in", ch),
                 PortSpec::device_output("device", ch, shape.channel),
             ],
-            Self::Amp | Self::Cab => vec![PortSpec::input("in", 1), PortSpec::output("out", 1)],
+            Self::Amp | Self::Cab | Self::Nam => {
+                vec![PortSpec::input("in", 1), PortSpec::output("out", 1)]
+            }
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq => {
                 vec![PortSpec::input("in", ch), PortSpec::output("out", ch)]
             }
@@ -360,6 +369,10 @@ impl NodeKind {
                 .map(|name| level(name, 0.0))
                 .collect(),
             Self::Output => vec![level("level_db", 0.0)],
+            Self::Nam => vec![
+                plain("input_db", -24.0, 24.0, 0.0, "dB"),
+                plain("output_db", -24.0, 24.0, 0.0, "dB"),
+            ],
         }
     }
 
@@ -389,13 +402,31 @@ impl SharedIr {
     }
 }
 
-/// The [`Factory`] for the rig graph: builds the node types of [`NodeKind`].
+/// The [`Factory`] for the rig graph: builds the node types of [`NodeKind`], with the NAM
+/// models that are loaded.
 #[derive(Clone, Debug, Default)]
 pub struct RigFactory {
     pub(crate) custom_ir: SharedIr,
+    pub(crate) models: ModelStore,
+}
+
+impl RigFactory {
+    /// The model of a NAM node type; None for any other type.
+    fn model(&self, node_type: &str) -> Result<Option<Arc<Model>>, String> {
+        let Some(id) = node_type.strip_prefix(NAM_PREFIX) else {
+            return Ok(None);
+        };
+        match self.models.get(id) {
+            Some(model) => Ok(Some(model)),
+            None => Err(format!("the NAM model {id} is not loaded")),
+        }
+    }
 }
 
 fn kind_of(node_type: &str) -> Result<NodeKind, String> {
+    if node_type.starts_with(NAM_PREFIX) {
+        return Ok(NodeKind::Nam);
+    }
     NodeKind::from_key(node_type).ok_or_else(|| format!("unknown node type \"{node_type}\""))
 }
 
@@ -403,6 +434,7 @@ impl Factory for RigFactory {
     fn spec(&self, node_type: &str, config: &Config) -> Result<NodeSpec, String> {
         let kind = kind_of(node_type)?;
         let shape = kind.shape(config)?;
+        self.model(node_type)?;
         Ok(NodeSpec {
             ports: kind.ports(&shape),
             params: kind
@@ -421,8 +453,13 @@ impl Factory for RigFactory {
     ) -> Result<Box<dyn Processor>, String> {
         let kind = kind_of(node_type)?;
         let shape = kind.shape(config)?;
-        let custom_ir = self.custom_ir.get();
-        let mut node = nodes::build(kind, &shape, sample_rate, custom_ir.as_deref());
+        let mut node = match self.model(node_type)? {
+            Some(model) => Box::new(NamNode::new(&model, sample_rate)),
+            None => {
+                let custom_ir = self.custom_ir.get();
+                nodes::build(kind, &shape, sample_rate, custom_ir.as_deref())
+            }
+        };
         for (i, p) in kind.params(&shape).iter().enumerate() {
             node.set_param(i, p.default);
         }
@@ -449,9 +486,9 @@ struct ParamJson {
 }
 
 #[derive(Serialize)]
-struct TypeJson {
+struct TypeJson<'a> {
     #[serde(rename = "type")]
-    node_type: &'static str,
+    node_type: &'a str,
     label: &'static str,
     category: Category,
     config: &'static [ConfigDef],
@@ -459,9 +496,9 @@ struct TypeJson {
     params: Vec<ParamJson>,
 }
 
-fn type_json(kind: NodeKind, shape: &Shape) -> TypeJson {
+fn type_json<'a>(node_type: &'a str, kind: NodeKind, shape: &Shape) -> TypeJson<'a> {
     TypeJson {
-        node_type: kind.key(),
+        node_type,
         label: kind.label(),
         category: kind.category(),
         config: kind.config(),
@@ -507,7 +544,7 @@ pub fn catalogue_json() -> String {
     #[derive(Serialize)]
     struct Catalogue {
         version: u32,
-        types: Vec<TypeJson>,
+        types: Vec<TypeJson<'static>>,
     }
     let types = NodeKind::ALL
         .into_iter()
@@ -515,14 +552,15 @@ pub fn catalogue_json() -> String {
             let shape = kind
                 .shape(&Config::new())
                 .unwrap_or_else(|_| unreachable!("defaults are valid"));
-            type_json(kind, &shape)
+            type_json(kind.key(), kind, &shape)
         })
         .collect();
     serde_json::to_string(&Catalogue { version: 1, types }).unwrap_or_default()
 }
 
 /// One type's entry (as in [`catalogue_json`]) for a given configuration, as JSON: the
-/// ports and parameters of a stereo input or a four-input mixer.
+/// ports and parameters of a stereo input or a four-input mixer, or of any NAM model (loaded
+/// or not).
 ///
 /// # Errors
 ///
@@ -535,7 +573,7 @@ pub fn node_type_json(node_type: &str, config_json: &str) -> Result<String, Stri
         serde_json::from_str(config_json).map_err(|e| e.to_string())?
     };
     let shape = kind.shape(&config)?;
-    serde_json::to_string(&type_json(kind, &shape)).map_err(|e| e.to_string())
+    serde_json::to_string(&type_json(node_type, kind, &shape)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

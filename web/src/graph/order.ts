@@ -153,11 +153,18 @@ export function flatten(g: Graph, cat: Catalogue): FlatGraph {
       id: n.id,
       type: n.type,
       bypass: n.bypass,
-      config: n.config,
+      config: engineConfig(n, cat),
       params: paramsInUse(n, cat),
     })),
     cables: liveCables,
   };
+}
+
+/** The node's config without what only the editor needs. */
+function engineConfig(n: GraphNode, cat: Catalogue): Config {
+  const fixed = cat.get(n.type)?.fixedConfig;
+  if (!fixed) return n.config;
+  return Object.fromEntries(Object.entries(n.config).filter(([key]) => !(key in fixed)));
 }
 
 /** The values of the parameters the node has with its config: the engine knows no others. */

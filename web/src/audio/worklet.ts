@@ -44,7 +44,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
-    if (!this.dsp && ['rig', 'node-params', 'node-bypass'].includes(msg.type)) {
+    if (!this.dsp && ['models', 'rig', 'node-params', 'node-bypass'].includes(msg.type)) {
       this.early.push(msg);
       return;
     }
@@ -57,6 +57,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
             dsp.setParam(i, v);
           });
           dsp.setTuner(this.tuner.on, this.tuner.mute);
+          for (const m of msg.models) dsp.loadModel(m.id, m.prepared);
           const refused = msg.rig && dsp.setTopology(msg.rig);
           if (refused) {
             this.post({ type: 'rig-refused', error: refused });
@@ -74,6 +75,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
         break;
       case 'params':
         for (const [i, v] of msg.changes) this.dsp?.setParam(i, v);
+        break;
+      case 'models':
+        // A model that is refused shows in the graph that needs it.
+        for (const m of msg.models) this.dsp?.loadModel(m.id, m.prepared);
         break;
       case 'rig':
         if (this.dsp) this.post({ type: 'rig-result', error: this.dsp.setTopology(msg.rig) });

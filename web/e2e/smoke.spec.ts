@@ -400,6 +400,10 @@ test('rig presets that cannot open in full say so', async ({ app: page }) => {
       JSON.stringify([
         { name: 'Broken', rig: { nodes: 'none' } },
         { name: 'My IR', rig: { nodes: [cab] } },
+        {
+          name: 'My model',
+          rig: { nodes: [{ id: 'amp', type: 'nam:0', x: 0, y: 0, config: { name: 'Plexi' } }] },
+        },
       ]),
     );
   });
@@ -415,6 +419,10 @@ test('rig presets that cannot open in full say so', async ({ app: page }) => {
   await select.selectOption('rig:My IR');
   await expect(status).toContainText('It uses a custom IR');
   await expect(page.locator('.rig-node')).toHaveCount(1);
+  // Without the model, its node stays, and says so.
+  await select.selectOption('rig:My model');
+  await expect(status).toContainText('It uses a NAM model that is not here');
+  await expect(node(page, 'Plexi')).toHaveClass(/is-missing/);
 });
 
 test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) => {
@@ -655,4 +663,136 @@ test('the browser never gets Ctrl+G, which would open its search', async ({ app:
   await page.keyboard.press('Control+g');
   await expect(lanes).toHaveCount(1);
   expect(await leaked()).toBe(0);
+});
+
+/** A made-up NAM model (no capture of any gear) that plays its input `gain` times as loud. */
+function namFile(name: string, gain: number, metadata: object) {
+  const layer = {
+    input_size: 1,
+    condition_size: 1,
+    head_size: 1,
+    channels: 1,
+    kernel_size: 1,
+    dilations: [1],
+    activation: { type: 'LeakyReLU', negative_slope: 1 },
+    gated: false,
+    head_bias: false,
+  };
+  const model = {
+    version: '0.5.4',
+    architecture: 'WaveNet',
+    config: { layers: [layer], head: null, head_scale: 1 },
+    weights: [1, 1, 0, 0, 0, 0, 1, gain],
+    sample_rate: 48000,
+    metadata,
+  };
+  return {
+    name,
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(JSON.stringify(model)),
+  };
+}
+
+test('NAM models are loaded, played and kept', async ({ app: page }) => {
+  test.slow(); // it listens often
+  const picker = page.getByLabel('NAM model files');
+  const status = page.locator('#footer-status');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const menu = page.getByRole('group', { name: 'Add a node' });
+  const add = page.getByRole('button', { name: '+ ADD' });
+  const loud = namFile('Loud Amp.nam', 4, { gear_type: 'amp', input_level_dbu: 12 });
+  await openRig(page);
+  await engage(page);
+
+  // In place of the selected amp. This one is silent.
+  await node(page, 'Amp').locator('.rig-title').click();
+  await picker.setInputFiles(namFile('Silent Amp.nam', 0, { gear_type: 'amp_cab' }));
+  await expect(status).toContainText('NAM model loaded: Silent Amp. It has its cabinet in it');
+  await expect(node(page, 'Silent Amp')).toBeVisible();
+  await expect(node(page, 'Amp')).toHaveCount(0);
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  await page.waitForTimeout(1000); // the delay and the reverb of the amp before it
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxPeak)).toBeLessThan(-50);
+
+  // This one is not.
+  await picker.setInputFiles(loud);
+  await expect(node(page, 'Loud Amp')).toBeVisible();
+  const playing = await measure(page, LOOP_MS);
+  expect(playing.output.nonFinite).toBe(0);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+
+  // Its input level, from the interface's.
+  await inspector.getByLabel('Interface (dBu)').fill('15.5');
+  await inspector.getByLabel('Interface (dBu)').press('Enter');
+  await inspector.getByRole('button', { name: 'CALIBRATE' }).click();
+  await expect(inspector.getByLabel('Input (dB)', { exact: true })).toHaveValue('3.5');
+
+  // A model is just another amp.
+  const model = inspector.getByLabel('Model');
+  await expect(model.locator('option')).toHaveText(['Amp', 'Loud Amp', 'Silent Amp']);
+  await model.selectOption('Amp');
+  await expect(node(page, 'Amp')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(node(page, 'Loud Amp')).toBeVisible();
+
+  // A pedal goes into the selected cable.
+  await page.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
+  await picker.setInputFiles(namFile('Boost.nam', 1.5, { gear_type: 'pedal' }));
+  await expect(node(page, 'Boost')).toBeVisible();
+  await expect(node(page, 'Boost')).toHaveClass(/rig-node--pedal/);
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+
+  // Other files are refused.
+  await picker.setInputFiles({ ...loud, name: 'Song.nam', buffer: Buffer.from('RIFF') });
+  await expect(status).toContainText('Could not load Song.nam: not a valid .nam file');
+
+  // It is all still there after a reload, and still plays.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(node(page, 'Loud Amp')).toBeVisible();
+  await expect(page.locator('.rig-node.is-missing')).toHaveCount(0);
+  await engage(page);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+
+  // Deleted, it leaves a gap in the rig, which says what was there.
+  await add.click();
+  await menu.getByRole('button', { name: 'Delete NAM model Loud Amp' }).click();
+  await menu.getByRole('button', { name: 'Really delete NAM model Loud Amp' }).click();
+  await expect(status).toHaveText('NAM model deleted: Loud Amp');
+  await page.keyboard.press('Escape');
+  await expect(node(page, 'Loud Amp')).toHaveClass(/is-missing/);
+  await expect(node(page, 'Loud Amp')).toContainText('This NAM model is not here');
+  await expect(page.locator('.rig-cable')).toHaveCount(7);
+  await page.waitForTimeout(2500); // the delay and the reverb
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxPeak)).toBeLessThan(-50);
+
+  // Loaded again, it takes its place.
+  await picker.setInputFiles(loud);
+  await expect(node(page, 'Loud Amp')).not.toHaveClass(/is-missing/);
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+});
+
+test('a dropped NAM model goes into the rig, and only there', async ({ app: page }) => {
+  const drop = async (name: string) => {
+    const { buffer } = namFile(name, 2, { gear_type: 'amp' });
+    const data = await page.evaluateHandle(
+      ([file, text]) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([text ?? ''], file ?? ''));
+        return transfer;
+      },
+      [name, buffer.toString()],
+    );
+    await page.dispatchEvent('body', 'drop', { dataTransfer: data });
+  };
+  // The amp takes impulse responses.
+  await drop('Plexi.nam');
+  await expect(page.locator('#footer-status')).toContainText('Could not load Plexi.nam');
+
+  await openRig(page);
+  await drop('Plexi.nam');
+  await expect(page.locator('#footer-status')).toHaveText('NAM model loaded: Plexi');
+  await expect(node(page, 'Plexi')).toHaveClass(/rig-node--amp/);
+  await expect(page.locator('.rig-node')).toHaveCount(8);
 });

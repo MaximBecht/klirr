@@ -385,6 +385,7 @@ fn validate(arrays: &[ArrayParams]) -> Result<(), NamError> {
 /// Most samples one pass through the network handles; longer buffers are split.
 const BLOCK: usize = 64;
 
+#[derive(Clone)]
 pub(crate) struct WaveNet {
     arrays: Vec<LayerArray>,
     head_scale: f32,
@@ -454,10 +455,25 @@ impl WaveNet {
         self.receptive_field
     }
 
-    pub(crate) fn clear(&mut self) {
-        for array in &mut self.arrays {
-            array.clear();
+    /// Appends the state (every history) to `state`.
+    pub(crate) fn save(&self, state: &mut Vec<f32>) {
+        for array in &self.arrays {
+            for layer in &array.layers {
+                layer.input.save(state);
+            }
+            array.head.save(state);
         }
+    }
+
+    /// Goes back to a saved state.
+    pub(crate) fn restore(&mut self, mut state: &[f32]) {
+        for array in &mut self.arrays {
+            for layer in &mut array.layers {
+                state = layer.input.restore(state);
+            }
+            state = array.head.restore(state);
+        }
+        debug_assert!(state.is_empty());
     }
 
     /// Runs `samples` samples of silence through the network.
@@ -508,6 +524,7 @@ impl WaveNet {
 /// convolutions read. Channel-major, so that one tap over a whole block reads one slice: each
 /// channel is a run of `len` samples in time order, the current block starting at `pos`.
 /// When the run is nearly full, its last `span` samples move back to the start.
+#[derive(Clone)]
 struct History {
     /// Past samples kept before the current block.
     span: usize,
@@ -558,13 +575,27 @@ impl History {
         }
     }
 
-    fn clear(&mut self) {
-        self.data.fill(0.0);
+    /// Appends the past samples the next block reads to `state`.
+    fn save(&self, state: &mut Vec<f32>) {
+        for channel in self.data.chunks_exact(self.len) {
+            state.extend_from_slice(&channel[self.pos - self.span..self.pos]);
+        }
+    }
+
+    /// Takes the past samples from the start of a saved state; returns the rest of it.
+    fn restore<'a>(&mut self, state: &'a [f32]) -> &'a [f32] {
+        let (own, rest) = state.split_at(self.channels() * self.span);
+        for c in 0..self.channels() {
+            self.data[c * self.len..][..self.span]
+                .copy_from_slice(&own[c * self.span..][..self.span]);
+        }
         self.pos = self.span;
+        rest
     }
 }
 
 /// A causal, dilated 1-D convolution.
+#[derive(Clone)]
 struct DilatedConv {
     inputs: usize,
     outputs: usize,
@@ -627,6 +658,7 @@ impl DilatedConv {
     }
 }
 
+#[derive(Clone)]
 struct LayerArray {
     rechannel: Dense,
     layers: Vec<Layer>,
@@ -660,13 +692,6 @@ impl LayerArray {
             output: vec![0.0; p.channels * BLOCK],
             head_out: vec![0.0; p.head_size * BLOCK],
         }
-    }
-
-    fn clear(&mut self) {
-        for layer in &mut self.layers {
-            layer.input.clear();
-        }
-        self.head.clear();
     }
 
     /// Processes `n` samples. `head_in` is the previous array's head output, which this
@@ -703,6 +728,7 @@ impl LayerArray {
     }
 }
 
+#[derive(Clone)]
 struct Layer {
     bottleneck: usize,
     /// This layer's input, with the history its dilated convolution reads.

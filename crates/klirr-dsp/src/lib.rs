@@ -49,6 +49,7 @@ pub mod gate;
 pub mod limiter;
 pub mod oversample;
 mod params;
+pub mod resample;
 pub mod reverb;
 pub mod shaper;
 pub mod smooth;

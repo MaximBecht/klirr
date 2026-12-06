@@ -42,6 +42,11 @@ export interface NodeTypeDef {
   routes?: readonly (readonly [string, string])[];
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
+  /**
+   * Config that every node of the type has, whatever it had as another type, and that the
+   * engine is not told. It stays on a node whose type is missing: a name to show it by.
+   */
+  fixedConfig?: Config;
   /** Size of the node's face; when absent, `geometry.nodeSize` picks one. */
   size?: Size | ((config: Config) => Size);
 }
@@ -108,5 +113,5 @@ export function configFor(def: NodeTypeDef, from: Config = {}): Record<string, C
     const v = from[key];
     out[key] = v !== undefined && typeof v === typeof dflt ? v : dflt;
   }
-  return out;
+  return { ...out, ...def.fixedConfig };
 }

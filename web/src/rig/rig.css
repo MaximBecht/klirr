@@ -152,6 +152,8 @@
   letter-spacing: 0.14em;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rig-node--amp .rig-title {
   color: var(--amber-glow);
@@ -223,6 +225,10 @@
 .rig-select {
   padding: 4px 24px 4px 8px;
   font-size: 0.72rem;
+}
+.rig-field .rig-select {
+  max-width: 200px;
+  text-overflow: ellipsis;
 }
 .rig-node .rig-select {
   width: 100%;
@@ -321,8 +327,6 @@
   border-bottom: 1px solid #0007;
 }
 .rig-lane-head .rig-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: #b9cdee;
 }
 .rig-lane-front.is-closed.is-unplugged .rig-title {
@@ -541,7 +545,12 @@
   display: flex;
   flex-direction: column;
   min-width: 90px;
+  max-width: 300px;
   white-space: nowrap;
+}
+.rig-selected > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rig-selected strong {
   font-family: var(--font-display);
@@ -601,6 +610,7 @@ input.rig-jack-name {
   inset: auto;
   margin: 0;
   min-width: 160px;
+  max-width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   padding: 6px;
   background: var(--bg3);
@@ -627,6 +637,20 @@ input.rig-jack-name {
   text-align: left;
   font-size: 0.85rem;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rig-menu-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+.rig-menu > [hidden] {
+  display: none;
 }
 .rig-menu-row {
   display: flex;

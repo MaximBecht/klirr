@@ -4,8 +4,15 @@
 import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
 import type { FlatGraph } from '../graph';
+import { NAM_PREFIX } from '../models/types';
 import { IR_ERRORS, type Utf8 } from './dsp';
-import { PROCESSOR_NAME, type FromWorklet, type ToWorklet, type TunerState } from './messages';
+import {
+  PROCESSOR_NAME,
+  type FromWorklet,
+  type PreparedModel,
+  type ToWorklet,
+  type TunerState,
+} from './messages';
 import { DropoutWatch } from './dropouts';
 import { decodeIr, type Ir } from './ir';
 import { NodeChanges, withNodeBypass, withNodeParam } from './node-changes';
@@ -34,7 +41,8 @@ const TONE_LEVEL = 0.1;
 const TONE_FADE_S = 0.008;
 
 let wasmBytes: Promise<ArrayBuffer> | null = null;
-function loadWasm(): Promise<ArrayBuffer> {
+/** The wasm module's bytes, fetched once. */
+export function loadWasm(): Promise<ArrayBuffer> {
   wasmBytes ??= fetch(wasmUrl).then((r) => {
     if (!r.ok) throw new Error(`could not load the engine (${r.status})`);
     return r.arrayBuffer();
@@ -80,6 +88,10 @@ export class AudioEngine implements AmpEngine {
   /** Counts the graphs set, to tell whether a refused one is still the latest. */
   private rigVersion = 0;
   private rigWaiters: ((error: Utf8 | null) => void)[] = [];
+  /** The NAM models for rigs, prepared for the worklet, by id. */
+  private readonly models = new Map<string, Uint8Array>();
+  /** Those the worklet has. */
+  private readonly sentModels = new Set<string>();
   private ir: Ir | null = null;
   private tuner: TunerState = { on: false, mute: false };
   private irWaiters: ((code: number) => void)[] = [];
@@ -167,6 +179,7 @@ export class AudioEngine implements AmpEngine {
         };
       });
       const copy = wasm.slice(0);
+      this.sentModels.clear();
       this.post(
         {
           type: 'init',
@@ -174,6 +187,7 @@ export class AudioEngine implements AmpEngine {
           params: opts.params,
           inputChannel: opts.inputChannel,
           tuner: this.tuner,
+          models: this.rig ? this.unsentModels(this.rig) : [],
           rig: this.rig && utf8(JSON.stringify(this.rig)),
         },
         [copy],
@@ -242,12 +256,33 @@ export class AudioEngine implements AmpEngine {
     this.pendingNodes.clear(); // the graph brings every value along
     if (!this.node) return;
     const result = new Promise<Utf8 | null>((resolve) => this.rigWaiters.push(resolve));
+    const models = this.unsentModels(rig);
+    if (models.length > 0) this.post({ type: 'models', models });
     this.post({ type: 'rig', rig: utf8(JSON.stringify(rig)) });
     const error = await result;
     if (error) {
       if (version === this.rigVersion) this.rig = before;
       throw new Error(new TextDecoder().decode(error));
     }
+  }
+
+  /** Takes a NAM model, from `prepareModel`, for rigs to use as node type `nam:` + id. */
+  addModel(id: string, prepared: Uint8Array): void {
+    this.models.set(id, prepared);
+  }
+
+  /** The models `rig` uses that the worklet lacks, which are now on their way to it. */
+  private unsentModels(rig: FlatGraph): PreparedModel[] {
+    const out: PreparedModel[] = [];
+    for (const { type } of rig.nodes) {
+      if (!type.startsWith(NAM_PREFIX)) continue;
+      const id = type.slice(NAM_PREFIX.length);
+      const prepared = this.models.get(id);
+      if (!prepared || this.sentModels.has(id)) continue;
+      this.sentModels.add(id);
+      out.push({ id: utf8(id), prepared });
+    }
+    return out;
   }
 
   setNodeParam(node: string, name: string, value: number): void {

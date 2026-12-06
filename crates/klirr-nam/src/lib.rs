@@ -25,7 +25,10 @@
 //! ## Real-time rules
 //!
 //! - [`Model::from_json`] parses, allocates and prewarms: call it outside the audio callback.
-//! - [`Model::process`] and [`Model::reset`] never allocate, lock or block.
+//! - [`Model::process`], [`Model::reset`] and [`Model::set_size`] never allocate, lock or block:
+//!   the settled state is kept from loading, and a reset copies it back.
+//! - Cloning a model copies its weights and its state, so that one loaded file can play in
+//!   several places: much cheaper than loading it again.
 //! - Output does not depend on how the host splits audio into blocks: the model keeps its
 //!   state from one call to the next and gives the same samples for any block size.
 //!
@@ -51,7 +54,7 @@ mod weights;
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use lstm::Lstm;
@@ -136,6 +139,31 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    /// Reads only the metadata of a `.nam` file, without loading the model: for listing files.
+    ///
+    /// # Errors
+    ///
+    /// If the file is not a `.nam` file, or of a version or architecture that cannot be
+    /// loaded. A file that passes can still fail to load.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, NamError> {
+        #[derive(Deserialize)]
+        struct Header {
+            version: String,
+            architecture: String,
+            #[serde(default)]
+            metadata: Option<Value>,
+        }
+        let header: Header =
+            serde_json::from_slice(bytes).map_err(|e| NamError::Json(e.to_string()))?;
+        check_version(&header.version)?;
+        match header.architecture.as_str() {
+            "WaveNet" | "LSTM" | "SlimmableContainer" => {
+                Ok(Self::from_value(header.metadata.as_ref()))
+            }
+            _ => Err(NamError::Architecture(header.architecture)),
+        }
+    }
+
     fn from_value(value: Option<&Value>) -> Self {
         let Some(value) = value else {
             return Self::default();
@@ -176,32 +204,45 @@ struct NamFile {
     metadata: Option<Value>,
 }
 
+#[derive(Clone)]
 enum Net {
     WaveNet(WaveNet),
     Lstm(Lstm),
 }
 
 impl Net {
-    fn from_file(file: &NamFile, rate: f64) -> Result<(Self, usize), NamError> {
-        Ok(match file.architecture.as_str() {
-            "WaveNet" => {
-                let net = WaveNet::new(&file.config, &file.weights)?;
-                let prewarm = net.receptive_field();
-                (Net::WaveNet(net), prewarm)
-            }
-            "LSTM" => {
-                let net = Lstm::new(file.config.clone(), &file.weights)?;
-                // As the reference implementation: half a second lets the state settle.
-                (Net::Lstm(net), (rate / 2.0).round() as usize)
-            }
-            other => return Err(NamError::Architecture(other.to_owned())),
-        })
+    fn new(architecture: &str, config: &Value, weights: &[f32]) -> Result<Self, NamError> {
+        match architecture {
+            "WaveNet" => Ok(Net::WaveNet(WaveNet::new(config, weights)?)),
+            "LSTM" => Ok(Net::Lstm(Lstm::new(config.clone(), weights)?)),
+            other => Err(NamError::Architecture(other.to_owned())),
+        }
     }
 
-    fn clear(&mut self) {
+    /// Samples of silence until the output has settled, at `rate`.
+    fn prewarm_samples(&self, rate: f64) -> usize {
         match self {
-            Net::WaveNet(net) => net.clear(),
-            Net::Lstm(net) => net.clear(),
+            Net::WaveNet(net) => net.receptive_field(),
+            // As the reference implementation: half a second lets the state settle.
+            Net::Lstm(_) => (rate / 2.0).round() as usize,
+        }
+    }
+
+    /// The state after the audio so far, without the weights.
+    fn state(&self) -> Vec<f32> {
+        let mut state = Vec::new();
+        match self {
+            Net::WaveNet(net) => net.save(&mut state),
+            Net::Lstm(net) => net.save(&mut state),
+        }
+        state
+    }
+
+    /// Goes back to a [`Net::state`] of this network. Does not allocate.
+    fn restore(&mut self, state: &[f32]) {
+        match self {
+            Net::WaveNet(net) => net.restore(state),
+            Net::Lstm(net) => net.restore(state),
         }
     }
 
@@ -215,15 +256,175 @@ impl Net {
     }
 }
 
+/// One size of a file: the only one, or one submodel of a `SlimmableContainer`.
+struct Part {
+    max_value: f64,
+    rate: f64,
+    architecture: String,
+    config: Value,
+    weights: Vec<f32>,
+}
+
+/// A file taken apart and checked, but for the networks themselves.
+struct Parts {
+    sample_rate: Option<f64>,
+    metadata: Option<Value>,
+    /// At least one, by ascending `max_value`.
+    sizes: Vec<Part>,
+}
+
+impl Parts {
+    fn new(file: NamFile) -> Result<Self, NamError> {
+        check_version(&file.version)?;
+        let mut sample_rate = valid_rate(file.sample_rate);
+        let mut sizes: Vec<Part> = Vec::new();
+        if file.architecture == "SlimmableContainer" {
+            let submodels = file
+                .config
+                .get("submodels")
+                .and_then(Value::as_array)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    NamError::Config("a SlimmableContainer needs a list of submodels".into())
+                })?;
+            for (i, entry) in submodels.iter().enumerate() {
+                let max_value = entry
+                    .get("max_value")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| NamError::Config(format!("submodel {i} has no max_value")))?;
+                if sizes.last().is_some_and(|s| max_value <= s.max_value) {
+                    return Err(NamError::Config(
+                        "submodels must be sorted by ascending max_value".into(),
+                    ));
+                }
+                let sub = entry
+                    .get("model")
+                    .map(NamFile::deserialize)
+                    .ok_or_else(|| NamError::Config(format!("submodel {i} has no model")))?
+                    .map_err(|e| NamError::Json(format!("submodel {i}: {e}")))?;
+                check_version(&sub.version)?;
+                let sub_rate = valid_rate(sub.sample_rate);
+                match (sample_rate, sub_rate) {
+                    (Some(a), Some(b)) if a != b => {
+                        return Err(NamError::Config(format!(
+                            "submodel {i} is trained at {b} Hz, the container at {a} Hz"
+                        )));
+                    }
+                    (None, Some(_)) => sample_rate = sub_rate,
+                    _ => {}
+                }
+                sizes.push(Part {
+                    max_value,
+                    rate: sub_rate.unwrap_or(DEFAULT_SAMPLE_RATE),
+                    architecture: sub.architecture,
+                    config: sub.config,
+                    weights: sub.weights,
+                });
+            }
+            if sizes.last().is_some_and(|s| s.max_value < 1.0) {
+                return Err(NamError::Config(
+                    "the last submodel's max_value must be at least 1".into(),
+                ));
+            }
+        } else {
+            sizes.push(Part {
+                max_value: f64::INFINITY,
+                rate: sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE),
+                architecture: file.architecture,
+                config: file.config,
+                weights: file.weights,
+            });
+        }
+        Ok(Self {
+            sample_rate,
+            metadata: file.metadata,
+            sizes,
+        })
+    }
+}
+
+/// The head of a prepared model; the numbers follow it, size by size.
+#[derive(Serialize, Deserialize)]
+struct Prepared {
+    sample_rate: Option<f64>,
+    metadata: Option<Value>,
+    sizes: Vec<PreparedSize>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PreparedSize {
+    /// None for a single model (its infinity is not JSON).
+    max_value: Option<f64>,
+    architecture: String,
+    config: Value,
+    prewarm_samples: usize,
+    /// How many weights there are.
+    weights: usize,
+    /// How many numbers the settled state is.
+    settled: usize,
+}
+
+/// Loads a `.nam` file and writes it out again in a form that [`Model::from_prepared`] loads
+/// quickly, where there is little time (a browser's audio thread). That form is not for
+/// keeping: it can change from version to version.
+pub fn prepare(file: &[u8]) -> Result<Vec<u8>, NamError> {
+    let file: NamFile = serde_json::from_slice(file).map_err(|e| NamError::Json(e.to_string()))?;
+    let parts = Parts::new(file)?;
+    let model = Model::from_parts(&parts)?;
+    let both = || parts.sizes.iter().zip(&model.variants);
+    let head = Prepared {
+        sample_rate: parts.sample_rate,
+        metadata: parts.metadata.clone(),
+        sizes: both()
+            .map(|(part, variant)| PreparedSize {
+                max_value: Some(part.max_value).filter(|v| v.is_finite()),
+                architecture: part.architecture.clone(),
+                config: part.config.clone(),
+                prewarm_samples: variant.prewarm_samples,
+                weights: part.weights.len(),
+                settled: variant.settled.len(),
+            })
+            .collect(),
+    };
+    let head = serde_json::to_vec(&head).map_err(|e| NamError::Json(e.to_string()))?;
+    let mut out = (head.len() as u32).to_le_bytes().to_vec();
+    out.extend(head);
+    for (part, variant) in both() {
+        for v in part.weights.iter().chain(&variant.settled) {
+            out.extend(v.to_le_bytes());
+        }
+    }
+    Ok(out)
+}
+
 /// One size of the model: the only one, or one submodel of a `SlimmableContainer`.
+#[derive(Clone)]
 struct Variant {
     /// Sizes below this pick this variant (the first that fits).
     max_value: f64,
     net: Net,
     prewarm_samples: usize,
+    /// The network's state once it has been prewarmed.
+    settled: Vec<f32>,
+}
+
+impl Variant {
+    /// Builds the network, prewarms it and keeps the state it settles in.
+    fn new(part: &Part) -> Result<Self, NamError> {
+        let mut net = Net::new(&part.architecture, &part.config, &part.weights)?;
+        let prewarm_samples = net.prewarm_samples(part.rate);
+        net.prewarm(prewarm_samples);
+        Ok(Self {
+            max_value: part.max_value,
+            settled: net.state(),
+            net,
+            prewarm_samples,
+        })
+    }
 }
 
 /// A loaded NAM model, ready to process audio.
+#[derive(Clone)]
 pub struct Model {
     variants: Vec<Variant>,
     active: usize,
@@ -248,86 +449,73 @@ impl Model {
     pub fn from_json(json: &str) -> Result<Self, NamError> {
         let file: NamFile =
             serde_json::from_str(json).map_err(|e| NamError::Json(e.to_string()))?;
-        Self::from_file(file)
+        Self::from_parts(&Parts::new(file)?)
     }
 
     /// Like [`Model::from_json`], from the file's raw bytes.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, NamError> {
         let file: NamFile =
             serde_json::from_slice(bytes).map_err(|e| NamError::Json(e.to_string()))?;
-        Self::from_file(file)
+        Self::from_parts(&Parts::new(file)?)
     }
 
-    fn from_file(file: NamFile) -> Result<Self, NamError> {
-        check_version(&file.version)?;
-        let mut sample_rate = valid_rate(file.sample_rate);
-        let variants = if file.architecture == "SlimmableContainer" {
-            let submodels = file
-                .config
-                .get("submodels")
-                .and_then(Value::as_array)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    NamError::Config("a SlimmableContainer needs a list of submodels".into())
-                })?;
-            let mut variants: Vec<Variant> = Vec::with_capacity(submodels.len());
-            for (i, entry) in submodels.iter().enumerate() {
-                let max_value = entry
-                    .get("max_value")
-                    .and_then(Value::as_f64)
-                    .ok_or_else(|| NamError::Config(format!("submodel {i} has no max_value")))?;
-                if variants.last().is_some_and(|v| max_value <= v.max_value) {
-                    return Err(NamError::Config(
-                        "submodels must be sorted by ascending max_value".into(),
-                    ));
-                }
-                let sub: NamFile = entry
-                    .get("model")
-                    .map(|m| serde_json::from_value(m.clone()))
-                    .ok_or_else(|| NamError::Config(format!("submodel {i} has no model")))?
-                    .map_err(|e| NamError::Json(format!("submodel {i}: {e}")))?;
-                check_version(&sub.version)?;
-                let sub_rate = valid_rate(sub.sample_rate);
-                match (sample_rate, sub_rate) {
-                    (Some(a), Some(b)) if a != b => {
-                        return Err(NamError::Config(format!(
-                            "submodel {i} is trained at {b} Hz, the container at {a} Hz"
-                        )));
-                    }
-                    (None, Some(_)) => sample_rate = sub_rate,
-                    _ => {}
-                }
-                let (net, prewarm_samples) =
-                    Net::from_file(&sub, sub_rate.unwrap_or(DEFAULT_SAMPLE_RATE))?;
-                variants.push(Variant {
-                    max_value,
-                    net,
-                    prewarm_samples,
-                });
-            }
-            if variants.last().is_some_and(|v| v.max_value < 1.0) {
-                return Err(NamError::Config(
-                    "the last submodel's max_value must be at least 1".into(),
-                ));
-            }
-            variants
-        } else {
-            let (net, prewarm_samples) =
-                Net::from_file(&file, sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE))?;
-            vec![Variant {
-                max_value: f64::INFINITY,
-                net,
-                prewarm_samples,
-            }]
+    /// Loads a file that [`prepare`] went through: no text to parse and no silence to run, so
+    /// it takes a fraction of the time. Allocates.
+    pub fn from_prepared(bytes: &[u8]) -> Result<Self, NamError> {
+        let bad = || NamError::Json("the prepared model is damaged".into());
+        let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(bad)?;
+        let len = u32::from_le_bytes(*len) as usize;
+        let (head, mut data) = rest.split_at_checked(len).ok_or_else(bad)?;
+        let head: Prepared = serde_json::from_slice(head).map_err(|_| bad())?;
+        let mut take = |count: usize| -> Option<Vec<f32>> {
+            let (floats, rest) = data.split_at_checked(count.checked_mul(4)?)?;
+            data = rest;
+            let floats = floats.chunks_exact(4);
+            Some(
+                floats
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect(),
+            )
         };
-        let mut model = Self {
+        let mut variants = Vec::with_capacity(head.sizes.len());
+        for size in head.sizes {
+            let weights = take(size.weights).ok_or_else(bad)?;
+            let settled = take(size.settled).ok_or_else(bad)?;
+            let mut net = Net::new(&size.architecture, &size.config, &weights)?;
+            if net.state().len() != settled.len() {
+                return Err(bad());
+            }
+            net.restore(&settled);
+            variants.push(Variant {
+                max_value: size.max_value.unwrap_or(f64::INFINITY),
+                net,
+                prewarm_samples: size.prewarm_samples,
+                settled,
+            });
+        }
+        if variants.is_empty() {
+            return Err(bad());
+        }
+        Ok(Self {
             active: variants.len() - 1,
             variants,
-            sample_rate,
-            metadata: Metadata::from_value(file.metadata.as_ref()),
-        };
-        model.reset();
-        Ok(model)
+            sample_rate: valid_rate(head.sample_rate),
+            metadata: Metadata::from_value(head.metadata.as_ref()),
+        })
+    }
+
+    fn from_parts(parts: &Parts) -> Result<Self, NamError> {
+        let variants: Vec<Variant> = parts
+            .sizes
+            .iter()
+            .map(Variant::new)
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            active: variants.len() - 1,
+            variants,
+            sample_rate: parts.sample_rate,
+            metadata: Metadata::from_value(parts.metadata.as_ref()),
+        })
     }
 
     /// The network type (of the active size, for a container).
@@ -357,9 +545,7 @@ impl Model {
     }
 
     /// Picks the submodel for `size` (0 to 1; 1 is the largest), as the NAM plugin's size
-    /// control does. When that changes the active submodel, it is reset and prewarmed: no
-    /// allocation, but [`Model::prewarm_samples`] samples of work, so call it outside the
-    /// audio callback where possible.
+    /// control does. When that changes the active submodel, it is reset. Real-time safe.
     pub fn set_size(&mut self, size: f64) {
         let index = self
             .variants
@@ -384,7 +570,7 @@ impl Model {
         &self.metadata
     }
 
-    /// How many samples of silence [`Model::reset`] runs through the model so that its output
+    /// How many samples of silence ran through the model when it was loaded, so that its output
     /// has settled (a WaveNet's receptive field; half a second for an LSTM).
     pub fn prewarm_samples(&self) -> usize {
         self.variants[self.active].prewarm_samples
@@ -409,12 +595,10 @@ impl Model {
         }
     }
 
-    /// Clears the model's state and prewarms it again, as if just loaded. Does not allocate,
-    /// but runs [`Model::prewarm_samples`] samples through the model.
+    /// Goes back to the settled state, as if just loaded. Real-time safe.
     pub fn reset(&mut self) {
         let variant = &mut self.variants[self.active];
-        variant.net.clear();
-        variant.net.prewarm(variant.prewarm_samples);
+        variant.net.restore(&variant.settled);
     }
 }
 

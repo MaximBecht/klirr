@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use klirr_nam::{Architecture, Model, NamError};
+use klirr_nam::{Architecture, Model, NamError, prepare};
 use serde_json::{Value, json};
 
 fn run(model: &mut Model, input: &[f32]) -> Vec<f32> {
@@ -194,6 +194,34 @@ fn container_mixes_architectures() {
     model.set_size(0.1);
     assert_eq!(model.architecture(), Architecture::Lstm);
     assert_eq!(model.prewarm_samples(), 1000);
+}
+
+#[test]
+fn prepared_models_play_the_same() {
+    let input = pluck_signal(1000, 48_000.0);
+    let weights = Rng::new(3).vec(lstm_weight_count(4, 2), 0.5);
+    let lstm = lstm_json(4, 2, &weights, json!({ "sample_rate": 2000.0 }));
+    for file in [container().0, lstm] {
+        let mut model = Model::from_json(&file).unwrap();
+        let bytes = prepare(file.as_bytes()).unwrap();
+        let mut prepared = Model::from_prepared(&bytes).unwrap();
+        assert_eq!(prepared.metadata(), model.metadata());
+        assert_eq!(prepared.sample_rate(), model.sample_rate());
+        assert_eq!(prepared.prewarm_samples(), model.prewarm_samples());
+        for size in [1.0, 0.0] {
+            model.set_size(size);
+            prepared.set_size(size);
+            assert_eq!(run(&mut prepared, &input), run(&mut model, &input));
+        }
+        prepared.reset();
+        model.reset();
+        assert_eq!(run(&mut prepared, &input), run(&mut model, &input));
+
+        for len in [0, 3, 4, 100, bytes.len() - 1] {
+            assert!(Model::from_prepared(&bytes[..len]).is_err(), "{len} bytes");
+        }
+    }
+    assert!(matches!(prepare(b"{}"), Err(NamError::Json(_))));
 }
 
 #[test]

@@ -54,6 +54,8 @@ export interface DesktopConfig {
   rigPresets?: unknown;
   /** Lanes saved on the rig canvas, likewise. */
   rigLanes?: unknown;
+  /** The folder the user chose for their NAM models. */
+  modelFolder?: unknown;
   [other: string]: unknown;
 }
 
