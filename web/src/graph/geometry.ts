@@ -1,7 +1,7 @@
 // Where things are: node and lane bounds, jack positions, hit tests, cable curves. World
 // coordinates throughout; the canvas maps them to the screen.
 
-import type { Catalogue, NodeTypeDef } from './catalogue';
+import { activeParams, type Catalogue, type NodeTypeDef } from './catalogue';
 import { nodePorts } from './model';
 import type { End, Graph, GraphNode, Lane, Point, Rect, Size } from './types';
 
@@ -39,7 +39,7 @@ export function snap(v: number): number {
 /** Size of a node's face. A type can fix its own; otherwise it follows its knobs and jacks. */
 export function nodeSize(g: Graph, cat: Catalogue, node: GraphNode): Size {
   const def = cat.get(node.type);
-  if (def?.size) return def.size;
+  if (def?.size) return typeof def.size === 'function' ? def.size(node.config) : def.size;
   const ports = nodePorts(g, cat, node);
   const perSide = Math.max(
     1,
@@ -48,7 +48,7 @@ export function nodeSize(g: Graph, cat: Catalogue, node: GraphNode): Size {
   );
   const w = def ? WIDTH[def.category] : 144;
   const perRow = Math.max(1, Math.floor((w - 16) / KNOB_W));
-  const rows = def ? Math.ceil(def.params.length / perRow) : 0;
+  const rows = def ? Math.ceil(activeParams(def, node.config).length / perRow) : 0;
   const footswitch = def?.category === 'pedal' ? 40 : 0;
   const h = Math.max(
     NODE_HEADER + rows * KNOB_H + footswitch + 16,
@@ -272,7 +272,9 @@ export type Cubic = readonly [Point, Point, Point, Point];
 export function cableCurve(a: Point, b: Point): Cubic {
   const dx = b.x - a.x;
   const dist = Math.hypot(dx, b.y - a.y);
-  const reach = Math.max(48, Math.abs(dx) * 0.4, dx < 0 ? 120 : 0);
+  // Short cables reach less, or they would kink; ones that run backwards more, to turn round.
+  const least = dx < 0 ? Math.min(120, 48 - dx) : Math.min(48, dist / 2);
+  const reach = Math.max(least, Math.abs(dx) * 0.4);
   const sag = Math.min(96, dist * 0.18);
   return [a, { x: a.x + reach, y: a.y + sag }, { x: b.x - reach, y: b.y + sag }, b];
 }

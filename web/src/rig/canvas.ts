@@ -1,0 +1,724 @@
+// The canvas: draws the rig and turns pointer and keyboard into changes of the editor's.
+//
+// Node faces are HTML and cables SVG, both in world coordinates inside one element (`world`)
+// that pans and zooms as a whole. Cables lie behind the faces; the one in the user's hand is
+// in front.
+
+import {
+  cableAt,
+  cableCurve,
+  cableNear,
+  graphBounds,
+  GRID,
+  itemAt,
+  itemsInRect,
+  jackAt,
+  jackPosition,
+  liveNodes,
+  sameEnd,
+  snap,
+  visibleJacks,
+  type Cable,
+  type End,
+  type Graph,
+  type Point,
+  type Rect,
+} from '../graph';
+import { el } from '../ui/knob';
+import type { RigEditor } from './editor';
+import { faceKey, NodeFace } from './face';
+
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 2;
+/** Space left around the rig when it is framed, in pixels. */
+const FIT_MARGIN = 40;
+/** How near a cable's end has to come to a jack to snap to it, in pixels. */
+const MAGNET = 30;
+/** Pointer travel that makes a press a drag, in pixels. */
+const DRAG_START = 4;
+const CABLE_COLORS = 5;
+/** How long a cable swings after it was plugged in, in seconds. */
+const SWING_S = 0.9;
+
+interface CableDrag {
+  kind: 'cable';
+  start: Point;
+  /** The end that stays plugged in. */
+  fixed: End;
+  /** The cable the user pulled out, or null for a new one. */
+  pulled: string | null;
+  at: Point;
+  target: End | null;
+  moved: boolean;
+  /** After a click on a jack: the cable follows the pointer until the next click. */
+  loose: boolean;
+}
+
+type Drag =
+  | CableDrag
+  | { kind: 'pan'; start: Point; pan: Point; moved: boolean }
+  | { kind: 'box'; start: Point; end: Point; keep: ReadonlySet<string> }
+  | {
+      kind: 'nodes';
+      start: Point;
+      from: Graph;
+      /** The node under the pointer, which snaps to the grid; the others keep their distance. */
+      lead: string;
+      key: string;
+      moved: boolean;
+      /** Pressed with a key that adds to the selection. */
+      adding: boolean;
+    };
+
+interface CableView {
+  group: SVGGElement;
+  paths: SVGPathElement[];
+  /** When it was plugged in, while it still swings. */
+  swingFrom: number | null;
+  curve: string;
+}
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+export class RigCanvas {
+  readonly element = el('div', 'rig-canvas');
+  /** Called to add a node at a point: in the rig, and where that is on the screen. */
+  onAdd: (at: Point, screen: Point) => void = () => undefined;
+  onZoom: (zoom: number) => void = () => undefined;
+
+  private readonly world = el('div', 'rig-world');
+  private readonly box = el('div', 'rig-box');
+  private readonly cableLayer = svg('svg', 'rig-cables');
+  private readonly handLayer = svg('svg', 'rig-cables rig-cables--hand is-hidden');
+  private readonly handPaths: SVGPathElement[];
+  private readonly faces = new Map<string, NodeFace>();
+  private readonly cables = new Map<string, CableView>();
+  private drag: Drag | null = null;
+  private dragCount = 0;
+  private pan: Point = { x: 0, y: 0 };
+  private zoom = 1;
+  /** Whether the user has moved the view; until then the rig is kept in frame. */
+  private viewTouched = false;
+  private drawn = false;
+  private swinging = false;
+  private customIr = false;
+  /** Where the pointer was last, in the rig; null when it is not over the canvas. */
+  private pointer: Point | null = null;
+
+  constructor(private readonly editor: RigEditor) {
+    this.element.setAttribute('role', 'region');
+    this.element.setAttribute('aria-label', 'Rig canvas');
+    this.box.hidden = true;
+    this.handPaths = cablePaths(this.handLayer);
+    this.world.append(this.cableLayer);
+    this.element.append(this.world, this.handLayer, this.box);
+    this.bindPointer();
+    this.bindKeys();
+    new ResizeObserver(() => {
+      if (!this.viewTouched) this.fit();
+    }).observe(this.element);
+  }
+
+  // ── View ─────────────────────────────────────────────────
+
+  /** Frames the whole rig, at full size if it fits. */
+  fit(): void {
+    const { clientWidth: w, clientHeight: h } = this.element;
+    if (w === 0 || h === 0) return;
+    const r = graphBounds(this.editor.graph, this.editor.cat) ?? { x: 0, y: 0, w: 1, h: 1 };
+    const scale = Math.min((w - 2 * FIT_MARGIN) / r.w, (h - 2 * FIT_MARGIN) / r.h);
+    this.zoom = clamp(scale, MIN_ZOOM, 1);
+    this.pan = {
+      x: (w - r.w * this.zoom) / 2 - r.x * this.zoom,
+      y: (h - r.h * this.zoom) / 2 - r.y * this.zoom,
+    };
+    this.viewTouched = false;
+    this.applyView();
+  }
+
+  /** Frames the rig again if it has outgrown the view, unless the user has moved the view. */
+  keepInFrame(): void {
+    const r = graphBounds(this.editor.graph, this.editor.cat);
+    if (this.viewTouched || !r) return;
+    const a = this.toWorld({ x: 0, y: 0 });
+    const b = this.toWorld({ x: this.element.clientWidth, y: this.element.clientHeight });
+    if (r.x < a.x || r.y < a.y || r.x + r.w > b.x || r.y + r.h > b.y) this.fit();
+  }
+
+  /** Zooms by `factor`, keeping the point at `at` (from the canvas's corner) where it is. */
+  zoomBy(factor: number, at?: Point): void {
+    const p = at ?? { x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 };
+    const zoom = clamp(this.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+    const k = zoom / this.zoom;
+    this.pan = { x: p.x - (p.x - this.pan.x) * k, y: p.y - (p.y - this.pan.y) * k };
+    this.zoom = zoom;
+    this.viewTouched = true;
+    this.applyView();
+  }
+
+  private applyView(): void {
+    const { x, y } = this.pan;
+    const t = `translate(${x}px, ${y}px) scale(${this.zoom})`;
+    this.world.style.transform = t;
+    this.handLayer.style.transform = t;
+    const grid = 2 * GRID * this.zoom;
+    this.element.style.backgroundSize = `${grid}px ${grid}px`;
+    this.element.style.backgroundPosition = `${x}px ${y}px`;
+    this.onZoom(this.zoom);
+  }
+
+  /** A point of the rig, from where it is on the canvas. */
+  private toWorld(p: Point): Point {
+    return { x: (p.x - this.pan.x) / this.zoom, y: (p.y - this.pan.y) / this.zoom };
+  }
+
+  /** Where a pointer event is, from the canvas's corner. */
+  private local(e: MouseEvent): Point {
+    const r = this.element.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  /** The middle of the view, in the rig. */
+  centre(): Point {
+    return this.toWorld({ x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 });
+  }
+
+  /** Tells cabinets whether there is an impulse response to choose. */
+  setCustomIr(loaded: boolean): void {
+    this.customIr = loaded;
+    this.render();
+  }
+
+  // ── Drawing ──────────────────────────────────────────────
+
+  /** Brings the canvas up to date with the editor. */
+  render(): void {
+    const { graph: g, cat, selection } = this.editor;
+    const live = liveNodes(g, cat);
+    for (const [id, face] of this.faces) {
+      const n = g.nodes[id];
+      if (n && faceKey(g, cat, n) === face.key) continue;
+      face.element.remove();
+      this.faces.delete(id);
+    }
+    for (const n of Object.values(g.nodes)) {
+      let face = this.faces.get(n.id);
+      if (!face) {
+        face = new NodeFace(g, cat, n, {
+          onParam: (node, name, value) => {
+            this.editor.setParam(node, name, value);
+          },
+          onBypass: (node) => {
+            this.editor.toggleBypass(node);
+          },
+        });
+        this.faces.set(n.id, face);
+        this.world.append(face.element);
+      }
+      face.update(n, {
+        selected: selection.nodes.has(n.id),
+        live: live.has(n.id),
+        customIr: this.customIr,
+      });
+    }
+    this.renderCables();
+    this.renderHand();
+    this.drawn = true;
+  }
+
+  private renderCables(): void {
+    const inHand = this.drag?.kind === 'cable' && this.drag.moved ? this.drag.pulled : null;
+    const shown = Object.values(this.editor.graph.cables).filter((c) => c.id !== inHand);
+    const ids = new Set(shown.map((c) => c.id));
+    for (const [id, view] of this.cables) {
+      if (ids.has(id)) continue;
+      view.group.remove();
+      this.cables.delete(id);
+    }
+    const plugged = new Map<HTMLElement, number>();
+    for (const c of shown) {
+      const color = cableColor(c.from);
+      let view = this.cables.get(c.id);
+      if (!view) {
+        const group = svg('g', `rig-cable rig-c${color}`);
+        group.dataset.cable = c.id;
+        view = { group, paths: cablePaths(group), swingFrom: null, curve: '' };
+        this.cables.set(c.id, view);
+        this.cableLayer.append(group);
+        if (this.drawn) this.swing(view);
+      }
+      view.group.classList.toggle('is-selected', this.editor.selection.cable === c.id);
+      // A cable that swings is drawn by its animation.
+      if (view.swingFrom === null || view.curve === '') this.drawCable(c, view, 0);
+      for (const end of [c.from, c.to]) {
+        const jack = this.jack(end);
+        if (jack) plugged.set(jack, color);
+      }
+    }
+    for (const face of this.faces.values()) {
+      for (const jack of face.jacks.values()) {
+        const color = plugged.get(jack);
+        const isPlugged = color !== undefined;
+        // Only a plug that goes in now is animated, not every one when the rig is first drawn.
+        if (isPlugged !== jack.classList.contains('is-plugged')) {
+          jack.classList.toggle('is-new', isPlugged && this.drawn);
+        }
+        jack.classList.toggle('is-plugged', isPlugged);
+        for (let i = 0; i < CABLE_COLORS; i++) jack.classList.toggle(`rig-c${i}`, color === i);
+      }
+    }
+  }
+
+  private drawCable(c: Cable, view: CableView, swing: number): void {
+    const { graph: g, cat } = this.editor;
+    const a = jackPosition(g, cat, c.from);
+    const b = jackPosition(g, cat, c.to);
+    if (!a || !b) return;
+    const d = curvePath(a, b, swing);
+    if (d === view.curve) return;
+    view.curve = d;
+    for (const p of view.paths) p.setAttribute('d', d);
+  }
+
+  /** Lets a cable that was just plugged in swing until it hangs still. */
+  private swing(view: CableView): void {
+    if (reducedMotion.matches) return;
+    view.swingFrom = performance.now();
+    if (this.swinging) return;
+    this.swinging = true;
+    const frame = (now: number) => {
+      let busy = false;
+      for (const [id, v] of this.cables) {
+        const c = this.editor.graph.cables[id];
+        if (v.swingFrom === null || !c) continue;
+        const t = Math.max(0, now - v.swingFrom) / 1000;
+        const still = t > SWING_S;
+        this.drawCable(c, v, still ? 0 : 22 * Math.exp(-5 * t) * Math.sin(20 * t));
+        if (still) v.swingFrom = null;
+        else busy = true;
+      }
+      this.swinging = busy;
+      if (busy) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  /** The cable in the user's hand, and the jacks it can go to. */
+  private renderHand(): void {
+    const drag = this.drag?.kind === 'cable' && this.drag.moved ? this.drag : null;
+    this.element.classList.toggle('is-patching', drag !== null);
+    this.handLayer.classList.toggle('is-hidden', !drag);
+    for (const face of this.faces.values()) {
+      for (const jack of face.jacks.values()) jack.classList.remove('is-candidate', 'is-target');
+    }
+    if (!drag) return;
+    const { graph: g, cat } = this.editor;
+    const from = jackPosition(g, cat, drag.fixed);
+    if (!from) return;
+    for (const { end } of visibleJacks(g, cat)) {
+      if (this.editor.canConnect(drag.fixed, end, drag.pulled)) {
+        this.jack(end)?.classList.add('is-candidate');
+      }
+    }
+    const jack = this.jack(drag.fixed);
+    jack?.classList.add('is-target');
+    if (drag.target) this.jack(drag.target)?.classList.add('is-target');
+    const to = (drag.target && jackPosition(g, cat, drag.target)) ?? drag.at;
+    const isSource = jack?.classList.contains('rig-jack--out') ?? true;
+    const d = isSource ? curvePath(from, to, 0) : curvePath(to, from, 0);
+    const pulled = drag.pulled === null ? undefined : g.cables[drag.pulled];
+    const color = cableColor(pulled?.from ?? drag.fixed);
+    for (let i = 0; i < CABLE_COLORS; i++) {
+      this.handLayer.classList.toggle(`rig-c${i}`, i === color);
+    }
+    for (const p of this.handPaths) p.setAttribute('d', d);
+  }
+
+  private jack(end: End): HTMLButtonElement | undefined {
+    return this.faces.get(end.id)?.jacks.get(end.port);
+  }
+
+  // ── Pointer ──────────────────────────────────────────────
+
+  private bindPointer(): void {
+    const e = this.element;
+    e.addEventListener('pointerdown', (ev) => {
+      this.onDown(ev);
+    });
+    e.addEventListener('pointermove', (ev) => {
+      this.onMove(ev);
+    });
+    e.addEventListener('pointerup', (ev) => {
+      this.onUp(ev);
+    });
+    e.addEventListener('pointercancel', () => {
+      this.cancelDrag();
+    });
+    e.addEventListener('pointerleave', () => {
+      this.pointer = null;
+    });
+    e.addEventListener('dblclick', (ev) => {
+      const p = this.toWorld(this.local(ev));
+      if (this.isBackground(p)) this.onAdd(p, { x: ev.clientX, y: ev.clientY });
+    });
+    // A jack pressed from the keyboard (or by assistive technology).
+    e.addEventListener('click', (ev) => {
+      if (ev.detail !== 0) return;
+      const end = endOf(ev.target);
+      if (end) this.pressJack(end);
+    });
+    e.addEventListener(
+      'wheel',
+      (ev) => {
+        // A knob under the pointer turns instead.
+        if (ev.defaultPrevented) return;
+        ev.preventDefault();
+        const speed = (ev.ctrlKey ? 0.01 : 0.0015) * (ev.deltaMode === 1 ? 20 : 1);
+        this.zoomBy(Math.exp(-ev.deltaY * speed), this.local(ev));
+      },
+      { passive: false },
+    );
+    // A node reached with the Tab key is selected.
+    e.addEventListener('focusin', (ev) => {
+      const t = ev.target;
+      if (!(t instanceof HTMLElement) || !t.matches('.rig-node:focus-visible')) return;
+      if (!this.drag && t.dataset.node) this.editor.selectNodes([t.dataset.node]);
+    });
+    // A knob turn ends where the pointer lets go, or the keyboard moves on.
+    window.addEventListener('pointerup', () => {
+      this.editor.seal();
+    });
+    e.addEventListener('focusout', () => {
+      this.editor.seal();
+    });
+    e.addEventListener('animationend', (ev) => {
+      if (ev.target instanceof Element) ev.target.closest('.rig-jack')?.classList.remove('is-new');
+    });
+  }
+
+  private isBackground(p: Point): boolean {
+    const { graph: g, cat } = this.editor;
+    const near = 10 / this.zoom;
+    return !itemAt(g, cat, p) && !jackAt(g, cat, p, 2 * near) && !cableNear(g, cat, p, near);
+  }
+
+  private onDown(e: PointerEvent): void {
+    const at = this.local(e);
+    if (this.drag?.kind === 'cable' && this.drag.loose) {
+      // The second click of click-to-plug.
+      e.preventDefault();
+      this.drag.at = this.toWorld(at);
+      this.aim(this.drag);
+      this.dropCable(this.drag);
+      return;
+    }
+    if (this.drag) return;
+    if (e.button === 1) {
+      e.preventDefault(); // no autoscroll
+      this.begin(e, { kind: 'pan', start: at, pan: this.pan, moved: false });
+      return;
+    }
+    if (e.button !== 0 || !(e.target instanceof Element)) return;
+    const adding = e.shiftKey || e.ctrlKey || e.metaKey;
+
+    const end = endOf(e.target);
+    if (end) {
+      e.preventDefault();
+      this.begin(e, this.pickUp(end, at));
+      return;
+    }
+    const id = e.target.closest<HTMLElement>('.rig-node')?.dataset.node;
+    if (id !== undefined) {
+      const onControl = e.target.closest('.knob, button, select') !== null;
+      if (adding && !onControl) this.editor.toggleNode(id);
+      else if (!this.editor.selection.nodes.has(id)) this.editor.selectNodes([id]);
+      if (onControl || !this.editor.selection.nodes.has(id)) return;
+      this.begin(e, {
+        kind: 'nodes',
+        start: at,
+        from: this.editor.graph,
+        lead: id,
+        key: `drag${++this.dragCount}`,
+        moved: false,
+        adding,
+      });
+      return;
+    }
+    const cable = e.target.closest<SVGElement>('.rig-cable')?.dataset.cable;
+    if (cable !== undefined) {
+      this.editor.selectCable(cable);
+      return;
+    }
+    if (adding) {
+      this.begin(e, { kind: 'box', start: at, end: at, keep: this.editor.selection.nodes });
+    } else {
+      this.begin(e, { kind: 'pan', start: at, pan: this.pan, moved: false });
+    }
+  }
+
+  private begin(e: PointerEvent, drag: Drag): void {
+    this.drag = drag;
+    this.element.setPointerCapture(e.pointerId);
+  }
+
+  private onMove(e: PointerEvent): void {
+    const at = this.local(e);
+    this.pointer = this.toWorld(at);
+    const drag = this.drag;
+    if (!drag) return;
+    if ('moved' in drag && !drag.moved) {
+      if (Math.hypot(at.x - drag.start.x, at.y - drag.start.y) < DRAG_START) return;
+      drag.moved = true;
+      if (drag.kind === 'cable') this.renderCables();
+    }
+    switch (drag.kind) {
+      case 'pan':
+        this.pan = { x: drag.pan.x + at.x - drag.start.x, y: drag.pan.y + at.y - drag.start.y };
+        this.viewTouched = true;
+        this.element.classList.add('is-panning');
+        this.applyView();
+        break;
+      case 'box':
+        drag.end = at;
+        this.drawBox(rectOf(drag.start, drag.end));
+        break;
+      case 'nodes': {
+        const lead = drag.from.nodes[drag.lead];
+        if (!lead) break;
+        this.viewTouched = true;
+        const dx = snap(lead.x + (at.x - drag.start.x) / this.zoom) - lead.x;
+        const dy = snap(lead.y + (at.y - drag.start.y) / this.zoom) - lead.y;
+        this.editor.move(drag.from, this.editor.selection.nodes, dx, dy, drag.key);
+        break;
+      }
+      case 'cable':
+        drag.at = this.pointer;
+        this.aim(drag);
+        this.renderHand();
+        break;
+    }
+  }
+
+  private onUp(e: PointerEvent): void {
+    const drag = this.drag;
+    if (!drag || (drag.kind === 'cable' && drag.loose)) return;
+    this.drag = null;
+    switch (drag.kind) {
+      case 'pan':
+        this.element.classList.remove('is-panning');
+        if (!drag.moved && e.button === 0) this.editor.clearSelection();
+        break;
+      case 'box': {
+        this.box.hidden = true;
+        const r = rectOf(this.toWorld(drag.start), this.toWorld(drag.end));
+        const { nodes } = itemsInRect(this.editor.graph, this.editor.cat, r);
+        this.editor.selectNodes([...drag.keep, ...nodes]);
+        break;
+      }
+      case 'nodes':
+        if (!drag.moved && !drag.adding) this.editor.selectNodes([drag.lead]);
+        break;
+      case 'cable':
+        if (drag.moved) this.dropCable(drag);
+        else if (drag.pulled !== null) this.editor.selectCable(drag.pulled);
+        else this.hold(drag);
+        break;
+    }
+  }
+
+  private drawBox(r: Rect): void {
+    const s = this.box.style;
+    this.box.hidden = false;
+    s.transform = `translate(${r.x}px, ${r.y}px)`;
+    s.width = `${r.w}px`;
+    s.height = `${r.h}px`;
+  }
+
+  // ── Patching ─────────────────────────────────────────────
+
+  /** A cable from a jack: the one that is plugged in there, or a new one. */
+  private pickUp(end: End, at: Point): CableDrag {
+    const cable = cableAt(this.editor.graph, end);
+    const fixed = cable ? (sameEnd(cable.from, end) ? cable.to : cable.from) : end;
+    return {
+      kind: 'cable',
+      start: at,
+      fixed,
+      pulled: cable?.id ?? null,
+      at: this.toWorld(at),
+      target: null,
+      moved: false,
+      loose: false,
+    };
+  }
+
+  /** Leaves a cable hanging from the pointer, until the next click. */
+  private hold(drag: CableDrag): void {
+    this.drag = { ...drag, loose: true, moved: true };
+    this.editor.onMessage('Now click the jack to plug into. Esc to cancel.', false);
+    this.renderCables();
+    this.renderHand();
+  }
+
+  /** A jack was pressed without a pointer: pick a cable up there, or plug it in. */
+  private pressJack(end: End): void {
+    if (this.drag?.kind === 'cable') {
+      this.dropCable({ ...this.drag, target: end });
+      return;
+    }
+    const at = jackPosition(this.editor.graph, this.editor.cat, end);
+    if (at) this.hold({ ...this.pickUp(end, { x: 0, y: 0 }), at });
+  }
+
+  /** Finds the jack the cable would snap to. */
+  private aim(drag: CableDrag): void {
+    const { graph: g, cat } = this.editor;
+    drag.target = jackAt(g, cat, drag.at, MAGNET / this.zoom, (end) =>
+      this.editor.canConnect(drag.fixed, end, drag.pulled),
+    );
+  }
+
+  private dropCable(drag: CableDrag): void {
+    this.drag = null;
+    const { graph: g, cat } = this.editor;
+    // On a jack it cannot go to, the editor says why, and everything stays as it was.
+    const on = drag.target ?? jackAt(g, cat, drag.at, MAGNET / 2 / this.zoom);
+    if (on && !sameEnd(on, drag.fixed)) this.editor.connect(drag.fixed, on, drag.pulled);
+    else if (drag.pulled !== null && !on) this.editor.disconnect(drag.pulled);
+    this.render();
+  }
+
+  private cancelDrag(): void {
+    const drag = this.drag;
+    this.drag = null;
+    this.box.hidden = true;
+    this.element.classList.remove('is-panning');
+    if (drag?.kind === 'nodes' && drag.moved) {
+      this.editor.move(drag.from, this.editor.selection.nodes, 0, 0, drag.key);
+    }
+    this.render();
+  }
+
+  // ── Keyboard and clipboard ───────────────────────────────
+
+  private bindKeys(): void {
+    document.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || elsewhere(e.target)) return;
+      if (this.onKey(e)) e.preventDefault();
+    });
+    const copy = (e: ClipboardEvent) => {
+      if (elsewhere(e.target)) return false;
+      const text = this.editor.copy();
+      if (text === null || !e.clipboardData) return false;
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+      return true;
+    };
+    document.addEventListener('copy', copy);
+    document.addEventListener('cut', (e) => {
+      if (copy(e)) this.editor.removeSelected();
+    });
+    document.addEventListener('paste', (e) => {
+      if (elsewhere(e.target)) return;
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (this.editor.paste(text, this.pointer ?? this.centre())) e.preventDefault();
+    });
+  }
+
+  /** Whether the key meant something here. */
+  private onKey(e: KeyboardEvent): boolean {
+    const editor = this.editor;
+    if (e.ctrlKey || e.metaKey) {
+      switch (e.key.toLowerCase()) {
+        case 'z':
+          if (e.shiftKey) editor.redo();
+          else editor.undo();
+          return true;
+        case 'y':
+          editor.redo();
+          return true;
+        case 'a':
+          editor.selectAll();
+          return true;
+      }
+      return false;
+    }
+    switch (e.key) {
+      case 'Escape':
+        if (this.drag) this.cancelDrag();
+        else editor.clearSelection();
+        return true;
+      case 'Delete':
+      case 'Backspace':
+        editor.removeSelected();
+        return true;
+    }
+    const step = ARROWS[e.key];
+    if (!step || !(e.target instanceof Element) || !e.target.matches('.rig-node')) return false;
+    const by = GRID * (e.shiftKey ? 4 : 1);
+    editor.move(editor.graph, editor.selection.nodes, step.x * by, step.y * by, 'nudge');
+    return true;
+  }
+}
+
+const ARROWS: Readonly<Record<string, Point>> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
+// ── Helpers ────────────────────────────────────────────────
+
+/** Whether keys and clipboard belong to something else: a text field, an open panel. */
+function elsewhere(target: EventTarget | null): boolean {
+  if (target instanceof Element && target.closest('input, textarea, select')) return true;
+  return document.querySelector(':popover-open') !== null;
+}
+
+/** The jack an event is on. */
+function endOf(target: EventTarget | null): End | null {
+  if (!(target instanceof Element)) return null;
+  const port = target.closest<HTMLElement>('.rig-jack')?.dataset.port;
+  const id = target.closest<HTMLElement>('.rig-node')?.dataset.node;
+  return port !== undefined && id !== undefined ? { id, port } : null;
+}
+
+function rectOf(a: Point, b: Point): Rect {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    w: Math.abs(a.x - b.x),
+    h: Math.abs(a.y - b.y),
+  };
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function svg<K extends 'svg' | 'g' | 'path'>(tag: K, className: string): SVGElementTagNameMap[K] {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  e.setAttribute('class', className);
+  return e;
+}
+
+/** A cable's strokes, from the bottom up; the first is wide and unseen, to be clicked. */
+function cablePaths(parent: SVGElement): SVGPathElement[] {
+  const paths = ['hit', 'edge', 'core', 'shine'].map((name) => svg('path', `rig-cable-${name}`));
+  parent.append(...paths);
+  return paths;
+}
+
+function curvePath(a: Point, b: Point, swing: number): string {
+  const [p0, p1, p2, p3] = cableCurve(a, b);
+  const at = (p: Point, dy = 0) => `${p.x.toFixed(1)} ${(p.y + dy).toFixed(1)}`;
+  return `M${at(p0)} C${at(p1, swing)} ${at(p2, swing)} ${at(p3)}`;
+}
+
+/** Follows from the jack the signal comes from, so a cable keeps its colour when re-plugged. */
+function cableColor(from: End): number {
+  let h = 7;
+  for (const ch of `${from.id}/${from.port}`) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return h % CABLE_COLORS;
+}

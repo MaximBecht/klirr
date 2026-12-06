@@ -269,7 +269,7 @@ pub extern "C" fn klirr_ir_buffer(len: u32) -> *mut f32 {
 pub extern "C" fn klirr_ir_load(ir_sample_rate: f32) -> u32 {
     with_state(ERR_NOT_INITIALISED, |s| {
         let ir = std::mem::take(&mut s.ir);
-        match s.rig.load_custom_ir(&ir, ir_sample_rate) {
+        match s.rig.load_custom_ir(&mut s.control, &ir, ir_sample_rate) {
             Ok(()) => 0,
             Err(e) => ir_error_code(e),
         }

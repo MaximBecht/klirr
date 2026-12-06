@@ -1,12 +1,11 @@
 // A rotary knob: drag vertically, scroll, or use the keyboard. Double-click resets.
 
-import type { ParamSpec } from '../params';
-import { fromPosition, toPosition, type Taper } from './taper';
+import { fromPosition, toPosition, type Range, type Taper } from './taper';
 
 export type KnobColor = 'amber' | 'blue' | 'green' | 'red';
 
 export interface KnobOptions {
-  spec: ParamSpec;
+  spec: Range;
   label: string;
   format: (value: number) => string;
   color?: KnobColor;

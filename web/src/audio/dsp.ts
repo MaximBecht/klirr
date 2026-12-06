@@ -21,6 +21,14 @@ interface KlirrExports {
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
   klirr_ir_load(irSampleRate: number): number;
+  klirr_text_buffer(len: number): number;
+  klirr_text_ptr(): number;
+  klirr_text_len(): number;
+  klirr_set_topology(len: number): number;
+  klirr_set_node_param(idLen: number, nameLen: number, value: number): number;
+  klirr_set_node_bypass(idLen: number, on: number): number;
+  klirr_catalogue(): number;
+  klirr_node_type(typeLen: number, configLen: number): number;
 }
 
 export interface Meters {
@@ -36,6 +44,29 @@ export interface Meters {
 
 /** Floats `klirr_take_meters` writes. */
 const METER_COUNT = 6;
+
+/**
+ * UTF-8 text. It is encoded and decoded on the main thread: a worklet has no `TextEncoder`
+ * in every browser.
+ */
+export type Utf8 = Uint8Array;
+
+/** Leaves text for the next call that reads it (see the `klirr-wasm` protocol). */
+export function writeText(x: KlirrExports, ...parts: Utf8[]): void {
+  const ptr = x.klirr_text_buffer(parts.reduce((n, p) => n + p.length, 0));
+  // Reserving the buffer may have grown memory, so take a fresh view.
+  const memory = new Uint8Array(x.memory.buffer);
+  let at = ptr;
+  for (const p of parts) {
+    memory.set(p, at);
+    at += p.length;
+  }
+}
+
+/** A copy of the text the last call left. */
+export function readText(x: KlirrExports): Utf8 {
+  return new Uint8Array(x.memory.buffer, x.klirr_text_ptr(), x.klirr_text_len()).slice();
+}
 
 /** Messages for the error codes of `klirr_ir_load`. */
 export const IR_ERRORS: Record<number, string> = {
@@ -53,7 +84,6 @@ export async function instantiate(bytes: BufferSource): Promise<KlirrExports> {
 
 export class KlirrDsp {
   readonly maxBlock: number;
-  readonly latencySamples: number;
   private readonly x: KlirrExports;
   private buffer: ArrayBuffer | null = null;
   private input = new Float32Array(0);
@@ -68,7 +98,6 @@ export class KlirrDsp {
       throw new Error(`unsupported sample rate ${sampleRate}`);
     }
     this.maxBlock = exports.klirr_max_block();
-    this.latencySamples = exports.klirr_latency_samples();
     this.refreshViews();
   }
 
@@ -98,6 +127,32 @@ export class KlirrDsp {
     this.x.klirr_process(n);
     if (this.outputBlock.length !== n) this.outputBlock = this.output.subarray(0, n);
     return this.outputBlock;
+  }
+
+  /** The rig's latency; it changes with the graph. */
+  get latencySamples(): number {
+    return this.x.klirr_latency_samples();
+  }
+
+  /**
+   * Replaces the rig graph with a JSON description. Returns null, or why it was refused.
+   * Allocates: call from a message handler, not `process`.
+   */
+  setTopology(json: Utf8): Utf8 | null {
+    writeText(this.x, json);
+    return this.x.klirr_set_topology(json.length) === 0 ? null : readText(this.x);
+  }
+
+  /** Sets a node's parameter; false if there is no such node or parameter. */
+  setNodeParam(node: Utf8, name: Utf8, value: number): boolean {
+    writeText(this.x, node, name);
+    return this.x.klirr_set_node_param(node.length, name.length, value) === 1;
+  }
+
+  /** Bypasses or engages a node; false if there is no such node. */
+  setNodeBypass(node: Utf8, bypass: boolean): boolean {
+    writeText(this.x, node);
+    return this.x.klirr_set_node_bypass(node.length, bypass ? 1 : 0) === 1;
   }
 
   setParam(index: number, value: number): void {

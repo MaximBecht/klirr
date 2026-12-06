@@ -2,7 +2,7 @@
 // through a lane jack is one cable), nodes off every Input → Output path are left out, and
 // the rest are sorted so each node comes after everything that feeds it.
 
-import type { Catalogue } from './catalogue';
+import { activeParams, type Catalogue } from './catalogue';
 import { sameEnd } from './model';
 import type { Config, End, Graph, GraphNode } from './types';
 
@@ -154,10 +154,20 @@ export function flatten(g: Graph, cat: Catalogue): FlatGraph {
       type: n.type,
       bypass: n.bypass,
       config: n.config,
-      params: n.params,
+      params: paramsInUse(n, cat),
     })),
     cables: liveCables,
   };
+}
+
+/** The values of the parameters the node has with its config: the engine knows no others. */
+function paramsInUse(n: GraphNode, cat: Catalogue): Record<string, number> {
+  const out: Record<string, number> = {};
+  const def = cat.get(n.type);
+  for (const p of def ? activeParams(def, n.config) : []) {
+    out[p.name] = n.params[p.name] ?? p.default;
+  }
+  return out;
 }
 
 function push(map: Map<string, string[]>, key: string, value: string): void {

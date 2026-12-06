@@ -159,10 +159,14 @@ fn default_rig_sounds_like_the_engine() {
 #[test]
 fn tuner_and_custom_ir_work_like_the_engine() {
     let mut engine = Engine::new(SR);
-    let mut rig = Rig::new(SR);
-    for e in [&mut engine as &mut dyn FnMutTarget, &mut rig] {
-        e.setup();
-    }
+    let (mut rig, mut control) = Rig::with_control(SR);
+    let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 200.0).exp()).collect();
+    engine.set_param(Param::Cabinet, 3.0);
+    rig.set_param(Param::Cabinet, 3.0);
+    engine.set_tuner(true, false);
+    rig.set_tuner(true, false);
+    engine.load_custom_ir(&ir, 44_100.0).unwrap();
+    rig.load_custom_ir(&mut control, &ir, 44_100.0).unwrap();
     let input = sine(196.0, 0.3, secs(0.5));
     let expected = render_engine(&mut engine, &input);
     let got = render_rig(&mut rig, &input, 128);
@@ -176,9 +180,11 @@ fn tuner_and_custom_ir_work_like_the_engine() {
     let mut a = CustomIr::new(&ir, 44_100.0, SR).unwrap();
     let mut b = CustomIr::new(&ir, 44_100.0, SR).unwrap();
     assert!(engine.swap_custom_ir(&mut a));
-    assert!(rig.swap_custom_ir(&mut b));
+    let cab = control.handle("cab").unwrap();
+    assert!(rig.swap_custom_ir(cab, &mut b));
     let mut wrong = CustomIr::new(&ir, 44_100.0, 44_100.0).unwrap();
-    assert!(!rig.swap_custom_ir(&mut wrong));
+    assert!(!rig.swap_custom_ir(cab, &mut wrong));
+    assert!(!rig.swap_custom_ir(control.handle("amp").unwrap(), &mut b));
     engine.set_tuner(false, false);
     rig.set_tuner(false, false);
     engine.reset();
@@ -192,26 +198,57 @@ fn tuner_and_custom_ir_work_like_the_engine() {
     );
 }
 
-trait FnMutTarget {
-    fn setup(&mut self);
+/// `input → cab → output`, the cabinet under the id `cab_id` and on the custom IR.
+fn cab_rig(cab_id: &str) -> Description {
+    Description::from_json(&format!(
+        r#"{{
+        "nodes": [
+            {{ "id": "i", "type": "input" }},
+            {{ "id": "{cab_id}", "type": "cab", "params": {{ "cabinet": 3 }} }},
+            {{ "id": "o", "type": "output" }}
+        ],
+        "cables": [
+            {{ "from": {{ "node": "i", "port": "out" }}, "to": {{ "node": "{cab_id}", "port": "in" }} }},
+            {{ "from": {{ "node": "{cab_id}", "port": "out" }}, "to": {{ "node": "o", "port": "in" }} }}
+        ]
+    }}"#
+    ))
+    .unwrap()
 }
 
-impl FnMutTarget for Engine {
-    fn setup(&mut self) {
-        self.set_param(Param::Cabinet, 3.0);
-        self.set_tuner(true, false);
-        let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 200.0).exp()).collect();
-        self.load_custom_ir(&ir, 44_100.0).unwrap();
-    }
-}
+#[test]
+fn every_cabinet_has_the_custom_ir_whenever_it_is_built() {
+    let ir = |decay: f32| -> Vec<f32> { (0..2000).map(|n| (-(n as f32) / decay).exp()).collect() };
+    let input = plucks(secs(0.3));
+    let expected = {
+        let (mut rig, mut control) = Rig::with_control(SR);
+        rig.install(control.compile(&cab_rig("a")).unwrap());
+        rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+        rig.reset();
+        render_rig(&mut rig, &input, 128)
+    };
+    assert!(rms(&expected) > 0.01);
 
-impl FnMutTarget for Rig {
-    fn setup(&mut self) {
-        self.set_param(Param::Cabinet, 3.0);
-        self.set_tuner(true, false);
-        let ir: Vec<f32> = (0..2000).map(|n| (-(n as f32) / 200.0).exp()).collect();
-        self.load_custom_ir(&ir, 44_100.0).unwrap();
-    }
+    // Loaded first, the cabinet patched in later.
+    let (mut rig, mut control) = Rig::with_control(SR);
+    rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+    rig.install(control.compile(&cab_rig("b")).unwrap());
+    rig.reset();
+    assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
+
+    // Loaded while the patch that adds the cabinet still waits for the dip.
+    let (mut rig, mut control) = Rig::with_control(SR);
+    rig.load_custom_ir(&mut control, &ir(50.0), SR).unwrap();
+    rig.submit(control.compile(&cab_rig("c")).unwrap());
+    rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+    rig.reset();
+    assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
+
+    // A bad IR leaves the good one in place.
+    assert!(rig.load_custom_ir(&mut control, &[], SR).is_err());
+    rig.install(control.compile(&cab_rig("d")).unwrap());
+    rig.reset();
+    assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
 }
 
 /// A rig with parallel paths, stereo nodes and every node type.

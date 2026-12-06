@@ -1,6 +1,6 @@
 // Messages between the main thread and the AudioWorklet (over the node's MessagePort).
 
-import type { Meters } from './dsp';
+import type { Meters, Utf8 } from './dsp';
 import type { ProbeResult } from './probe';
 
 export const PROCESSOR_NAME = 'klirr';
@@ -13,7 +13,12 @@ export type ToWorklet =
       params: number[];
       inputChannel: number;
       tuner: TunerState;
+      /** The rig graph to run (see `FlatGraph`) as JSON; null for the default rig. */
+      rig: Utf8 | null;
     }
+  | { type: 'rig'; rig: Utf8 }
+  | { type: 'node-params'; changes: [node: Utf8, name: Utf8, value: number][] }
+  | { type: 'node-bypass'; node: Utf8; bypass: boolean }
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
   | { type: 'ir'; samples: Float32Array; sampleRate: number }
@@ -32,6 +37,12 @@ export type FromWorklet =
   | { type: 'error'; message: string }
   | ({ type: 'meters' } & Meters)
   | { type: 'ir-result'; code: number }
+  /** Whether the rig graph was taken: null, or why not. */
+  | { type: 'rig-result'; error: Utf8 | null }
+  /** Instead of `ready`: the engine refused the rig graph it was to start with. */
+  | { type: 'rig-refused'; error: Utf8 }
+  /** The engine's latency changed, with the rig graph. */
+  | { type: 'latency'; samples: number }
   | { type: 'latency-result'; result: ProbeResult };
 
 /** How often the worklet reports meters. */

@@ -1,6 +1,8 @@
 //! The factory node types: what each looks like (configuration, ports, parameters) and how
 //! it is built. The table is exported as JSON for the web UI to mirror.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use klirr_dsp::gate::OFF_DB;
 use klirr_dsp::{Param, ParamInfo};
 use klirr_graph::{Config, ConfigValue, Factory, NodeSpec, PortSpec, Processor};
@@ -368,9 +370,30 @@ impl NodeKind {
     }
 }
 
+/// The custom cabinet IR, prepared for the rig's sample rate, shared between the control
+/// half (which loads it) and the factory (which gives it to every cabinet it builds). Both
+/// live off the audio thread.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SharedIr(Arc<Mutex<Option<Arc<[f32]>>>>);
+
+impl SharedIr {
+    pub(crate) fn set(&self, ir: Vec<f32>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(ir.into());
+    }
+
+    fn get(&self) -> Option<Arc<[f32]>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
 /// The [`Factory`] for the rig graph: builds the node types of [`NodeKind`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RigFactory;
+#[derive(Clone, Debug, Default)]
+pub struct RigFactory {
+    pub(crate) custom_ir: SharedIr,
+}
 
 fn kind_of(node_type: &str) -> Result<NodeKind, String> {
     NodeKind::from_key(node_type).ok_or_else(|| format!("unknown node type \"{node_type}\""))
@@ -398,7 +421,8 @@ impl Factory for RigFactory {
     ) -> Result<Box<dyn Processor>, String> {
         let kind = kind_of(node_type)?;
         let shape = kind.shape(config)?;
-        let mut node = nodes::build(kind, &shape, sample_rate);
+        let custom_ir = self.custom_ir.get();
+        let mut node = nodes::build(kind, &shape, sample_rate, custom_ir.as_deref());
         for (i, p) in kind.params(&shape).iter().enumerate() {
             node.set_param(i, p.default);
         }

@@ -110,6 +110,10 @@ describe('geometry', () => {
     const curve = cableCurve({ x: 0, y: 0 }, { x: 400, y: 0 });
     expect(cubicPoint(curve, 0.5).y).toBeGreaterThan(0);
     expect(cubicPoint(curve, 0)).toEqual({ x: 0, y: 0 });
+    // A short one does not kink: it runs forwards all the way.
+    const short = cableCurve({ x: 0, y: 0 }, { x: 64, y: 0 });
+    const xs = Array.from({ length: 25 }, (_, i) => cubicPoint(short, i / 24).x);
+    expect(xs).toEqual(xs.toSorted((p, q) => p - q));
 
     const b = new Builder();
     const [x, y] = [b.node('drive'), b.node('drive')];

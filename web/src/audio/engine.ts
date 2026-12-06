@@ -3,10 +3,12 @@
 
 import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
-import { IR_ERRORS } from './dsp';
+import type { FlatGraph } from '../graph';
+import { IR_ERRORS, type Utf8 } from './dsp';
 import { PROCESSOR_NAME, type FromWorklet, type ToWorklet, type TunerState } from './messages';
 import { DropoutWatch } from './dropouts';
 import { decodeIr, type Ir } from './ir';
+import { NodeChanges, withNodeBypass, withNodeParam } from './node-changes';
 import { summarise } from './probe';
 import type {
   AmpEngine,
@@ -71,7 +73,13 @@ export class AudioEngine implements AmpEngine {
   private stream: MediaStream | null = null;
   private latencySamples = 0;
   private pending = new Map<number, number>();
+  private readonly pendingNodes = new NodeChanges();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The rig to run, kept current with the changes to its nodes; null for the default rig. */
+  private rig: FlatGraph | null = null;
+  /** Counts the graphs set, to tell whether a refused one is still the latest. */
+  private rigVersion = 0;
+  private rigWaiters: ((error: Utf8 | null) => void)[] = [];
   private ir: Ir | null = null;
   private tuner: TunerState = { on: false, mute: false };
   private irWaiters: ((code: number) => void)[] = [];
@@ -151,6 +159,8 @@ export class AudioEngine implements AmpEngine {
             resolve();
           } else if (msg.type === 'error') {
             reject(new Error(msg.message));
+          } else if (msg.type === 'rig-refused') {
+            reject(new Error(`the rig: ${new TextDecoder().decode(msg.error)}`));
           } else {
             this.onWorkletMessage(msg);
           }
@@ -164,6 +174,7 @@ export class AudioEngine implements AmpEngine {
           params: opts.params,
           inputChannel: opts.inputChannel,
           tuner: this.tuner,
+          rig: this.rig && utf8(JSON.stringify(this.rig)),
         },
         [copy],
       );
@@ -192,6 +203,7 @@ export class AudioEngine implements AmpEngine {
     if (this.flushTimer !== null) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     this.pending.clear();
+    this.pendingNodes.clear();
     this.source?.disconnect();
     this.node?.disconnect();
     this.amp?.disconnect();
@@ -206,6 +218,8 @@ export class AudioEngine implements AmpEngine {
     const ctx = this.ctx;
     this.ctx = this.node = this.source = this.stream = null;
     for (const w of this.irWaiters.splice(0)) w(100);
+    // Kept for the next start.
+    for (const w of this.rigWaiters.splice(0)) w(null);
     this.measureWaiter?.({ ok: false, reason: 'stopped' });
     this.measureWaiter = null;
     this.abortStart?.();
@@ -218,11 +232,48 @@ export class AudioEngine implements AmpEngine {
   setParam(index: number, value: number): void {
     if (!this.node) return;
     this.pending.set(index, value);
+    this.flushSoon();
+  }
+
+  async setRig(rig: FlatGraph): Promise<void> {
+    const before = this.rig;
+    const version = ++this.rigVersion;
+    this.rig = rig;
+    this.pendingNodes.clear(); // the graph brings every value along
+    if (!this.node) return;
+    const result = new Promise<Utf8 | null>((resolve) => this.rigWaiters.push(resolve));
+    this.post({ type: 'rig', rig: utf8(JSON.stringify(rig)) });
+    const error = await result;
+    if (error) {
+      if (version === this.rigVersion) this.rig = before;
+      throw new Error(new TextDecoder().decode(error));
+    }
+  }
+
+  setNodeParam(node: string, name: string, value: number): void {
+    if (this.rig) this.rig = withNodeParam(this.rig, node, name, value);
+    if (!this.node) return;
+    this.pendingNodes.set(node, name, value);
+    this.flushSoon();
+  }
+
+  setNodeBypass(node: string, bypass: boolean): void {
+    if (this.rig) this.rig = withNodeBypass(this.rig, node, bypass);
+    if (this.node) this.post({ type: 'node-bypass', node: utf8(node), bypass });
+  }
+
+  private flushSoon(): void {
     this.flushTimer ??= setTimeout(() => {
       this.flushTimer = null;
-      if (this.pending.size === 0) return;
-      this.post({ type: 'params', changes: [...this.pending] });
+      if (this.pending.size > 0) this.post({ type: 'params', changes: [...this.pending] });
       this.pending.clear();
+      const nodes = this.pendingNodes.take();
+      if (nodes.length > 0) {
+        this.post({
+          type: 'node-params',
+          changes: nodes.map(([node, name, value]) => [utf8(node), utf8(name), value]),
+        });
+      }
     }, PARAM_FLUSH_MS);
   }
 
@@ -373,6 +424,8 @@ export class AudioEngine implements AmpEngine {
   private onWorkletMessage(msg: FromWorklet): void {
     if (msg.type === 'meters') this.onMeters(msg);
     else if (msg.type === 'ir-result') this.irWaiters.shift()?.(msg.code);
+    else if (msg.type === 'rig-result') this.rigWaiters.shift()?.(msg.error);
+    else if (msg.type === 'latency') this.latencySamples = msg.samples;
     else if (msg.type === 'latency-result' && this.ctx) {
       this.measureWaiter?.(summarise(msg.result, this.ctx.sampleRate, this.latencySamples));
       this.measureWaiter = null;
@@ -401,6 +454,10 @@ export class AudioEngine implements AmpEngine {
     }
     return err instanceof Error ? err.message : String(err);
   }
+}
+
+function utf8(text: string): Utf8 {
+  return new TextEncoder().encode(text);
 }
 
 /** Opens an input with all voice processing off: a guitar is not a phone call. */
