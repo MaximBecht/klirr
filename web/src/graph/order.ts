@@ -1,0 +1,171 @@
+// Execution order: the graph as the engine runs it. Lanes are flattened away (a signal
+// through a lane jack is one cable), nodes off every Input → Output path are left out, and
+// the rest are sorted so each node comes after everything that feeds it.
+
+import type { Catalogue } from './catalogue';
+import { sameEnd } from './model';
+import type { Config, End, Graph, GraphNode } from './types';
+
+/** A node as the engine gets it. */
+export interface FlatNode {
+  id: string;
+  type: string;
+  bypass: boolean;
+  config: Config;
+  params: Readonly<Record<string, number>>;
+}
+
+/** A cable between two node jacks, with every lane jack on its way resolved. */
+export interface FlatCable {
+  from: { node: string; port: string };
+  to: { node: string; port: string };
+}
+
+/** The contract with the audio engine (`klirr-graph`): plain JSON. */
+export interface FlatGraph {
+  nodes: FlatNode[];
+  cables: FlatCable[];
+}
+
+/**
+ * Every node-to-node connection, following signals through lane jacks. Nodes of unknown
+ * types ("missing") cut their chain, as an unplugged pedal would.
+ */
+export function resolveCables(g: Graph, cat: Catalogue): FlatCable[] {
+  const known = (id: string) => {
+    const n = g.nodes[id];
+    return n !== undefined && cat.get(n.type) !== undefined;
+  };
+  const list = Object.values(g.cables);
+  const out: FlatCable[] = [];
+  for (const c of list) {
+    if (!g.nodes[c.to.id]) continue;
+    // Walk back from the sink through lane jacks to the node that gives the signal.
+    let src: End = c.from;
+    for (let step = 0; g.lanes[src.id] && step <= list.length; step++) {
+      const other: End = src.inner ? { id: src.id, port: src.port } : { ...src, inner: true };
+      const feeding = list.find((x) => sameEnd(x.to, other));
+      if (!feeding) break;
+      src = feeding.from;
+    }
+    if (known(src.id) && known(c.to.id)) {
+      out.push({ from: { node: src.id, port: src.port }, to: { node: c.to.id, port: c.to.port } });
+    }
+  }
+  return out;
+}
+
+/**
+ * Nodes on a path from an Input node to an Output node: the ones that make sound. The
+ * others are "unplugged" (shown dimmed, not processed).
+ */
+export function liveNodes(g: Graph, cat: Catalogue, cables = resolveCables(g, cat)): Set<string> {
+  const isCat = (id: string, category: string) => {
+    const n = g.nodes[id];
+    return n !== undefined && cat.get(n.type)?.category === category;
+  };
+  const walk = (starts: string[], next: Map<string, string[]>) => {
+    const seen = new Set(starts);
+    const stack = [...starts];
+    for (let v = stack.pop(); v !== undefined; v = stack.pop()) {
+      for (const w of next.get(v) ?? []) {
+        if (!seen.has(w)) {
+          seen.add(w);
+          stack.push(w);
+        }
+      }
+    }
+    return seen;
+  };
+  const fwd = new Map<string, string[]>();
+  const back = new Map<string, string[]>();
+  for (const c of cables) {
+    push(fwd, c.from.node, c.to.node);
+    push(back, c.to.node, c.from.node);
+  }
+  const ids = Object.keys(g.nodes);
+  const fromInputs = walk(
+    ids.filter((id) => isCat(id, 'input')),
+    fwd,
+  );
+  const toOutputs = walk(
+    ids.filter((id) => isCat(id, 'output')),
+    back,
+  );
+  return new Set([...fromInputs].filter((id) => toOutputs.has(id)));
+}
+
+/**
+ * Sorts nodes so that each comes after every node that feeds it. Among nodes that are free
+ * to go next, the one further left (then higher up) goes first, so the order is stable and
+ * reads like the drawing.
+ *
+ * A node with an effects loop is fed by the pedals on its loop, which it also feeds, so no
+ * order puts it after all of them. Such nodes (and what hangs off them) come last, by
+ * position; the engine has to run such a node in two halves, before and after its loop.
+ */
+export function topoOrder(nodes: readonly GraphNode[], cables: readonly FlatCable[]): GraphNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const indeg = new Map(nodes.map((n) => [n.id, 0]));
+  const next = new Map<string, string[]>();
+  for (const c of cables) {
+    if (!byId.has(c.from.node) || !byId.has(c.to.node)) continue;
+    push(next, c.from.node, c.to.node);
+    indeg.set(c.to.node, (indeg.get(c.to.node) ?? 0) + 1);
+  }
+  const before = (a: GraphNode, b: GraphNode) => a.x - b.x || a.y - b.y || cmp(a.id, b.id);
+  const ready = nodes.filter((n) => indeg.get(n.id) === 0);
+  const out: GraphNode[] = [];
+  while (ready.length > 0) {
+    ready.sort(before);
+    const n = ready.shift();
+    if (!n) break;
+    out.push(n);
+    for (const w of next.get(n.id) ?? []) {
+      const d = (indeg.get(w) ?? 0) - 1;
+      indeg.set(w, d);
+      const wn = byId.get(w);
+      if (d === 0 && wn) ready.push(wn);
+    }
+  }
+  if (out.length < nodes.length) {
+    const placed = new Set(out.map((n) => n.id));
+    out.push(...nodes.filter((n) => !placed.has(n.id)).sort(before));
+  }
+  return out;
+}
+
+/** The graph as the engine runs it: live nodes in signal order and their cables. */
+export function flatten(g: Graph, cat: Catalogue): FlatGraph {
+  const cables = resolveCables(g, cat);
+  const live = liveNodes(g, cat, cables);
+  const liveCables = cables.filter((c) => live.has(c.from.node) && live.has(c.to.node));
+  const nodes = topoOrder(
+    Object.values(g.nodes).filter((n) => live.has(n.id)),
+    liveCables,
+  );
+  // Cables in the order of the nodes they feed, so equal graphs flatten to equal output.
+  const rank = new Map(nodes.map((n, i) => [n.id, i]));
+  const at = (c: FlatCable) => rank.get(c.to.node) ?? 0;
+  liveCables.sort((a, b) => at(a) - at(b) || cmp(a.to.port, b.to.port));
+  return {
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      bypass: n.bypass,
+      config: n.config,
+      params: n.params,
+    })),
+    cables: liveCables,
+  };
+}
+
+function push(map: Map<string, string[]>, key: string, value: string): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
