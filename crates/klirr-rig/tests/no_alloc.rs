@@ -33,10 +33,40 @@ fn the_audio_thread_never_allocates() {
     // The gate's place goes to a NAM model.
     stereo.node_mut("gate").unwrap().node_type = "nam:boost".into();
     stereo.node_mut("gate").unwrap().params.clear();
+    // And the amp plays beside a lane without one, which has to wait for it.
+    for (id, node_type) in [("split", "split"), ("mix", "mix")] {
+        let mut node = stereo.node_mut("gate").unwrap().clone();
+        node.id = id.into();
+        node.node_type = node_type.into();
+        stereo.nodes.push(node);
+    }
+    for c in &mut stereo.cables {
+        if c.to.node == "amp" {
+            c.to.node = "split".into();
+        }
+        if c.from.node == "amp" {
+            c.from.node = "mix".into();
+        }
+    }
+    for (from, to) in [
+        (("split", "out_a"), ("amp", "in")),
+        (("amp", "out"), ("mix", "in")),
+        (("split", "out_b"), ("mix", "in2")),
+    ] {
+        let end = |(node, port): (&str, &str)| klirr_graph::Endpoint {
+            node: node.into(),
+            port: port.into(),
+        };
+        stereo.cables.push(klirr_graph::Cable {
+            from: end(from),
+            to: end(to),
+        });
+    }
     let patch = control.compile(&stereo).unwrap();
     let nam = control.handle("gate").unwrap();
     let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
     let delay = control.handle("delay").unwrap();
+    let amp = control.handle("amp").unwrap();
     let input: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
     let mut left = vec![0.0; 4096];
     let mut right = vec![0.0; 4096];
@@ -55,6 +85,7 @@ fn the_audio_thread_never_allocates() {
         rig.set_node_param(amp_gain, gain_index, 0.5);
         rig.set_node_bypass(delay, k % 4 == 0);
         rig.set_node_bypass(nam, k % 16 < 8); // long enough to finish its fade, which resets it
+        rig.set_node_bypass(amp, k % 12 < 6); // realigns the lanes
         let _ = rig.take_meters();
     }
     let retired = rig.take_retired();

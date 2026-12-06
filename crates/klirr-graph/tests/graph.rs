@@ -1,5 +1,7 @@
 //! Executor and patcher behaviour, with small test processors.
 
+use std::collections::VecDeque;
+
 use klirr_graph::{
     Bus, BusMut, Cable, Config, ConfigValue, Description, Endpoint, Executor, Factory, GraphError,
     MAX_NODES, NodeDescription, NodeSpec, Patcher, PortSpec, Processor,
@@ -15,12 +17,27 @@ fn stereo(config: &Config) -> usize {
 }
 
 /// Copies its first input to every output, times a gain (and adds a running sum for
-/// `integrator`, so it has state).
+/// `integrator`, so it has state). `lat` does it ten samples late.
 struct Test {
     gain: f32,
     sum: f32,
     integrate: bool,
     latency: usize,
+    /// What is under way, per channel; holds `latency` samples.
+    late: [VecDeque<f32>; 2],
+}
+
+impl Test {
+    fn new(node_type: &str) -> Self {
+        let latency = if node_type == "lat" { 10 } else { 0 };
+        Self {
+            gain: 1.0,
+            sum: 0.0,
+            integrate: node_type == "integrator",
+            latency,
+            late: [0, 1].map(|_| vec![0.0; latency].into()),
+        }
+    }
 }
 
 impl Processor for Test {
@@ -29,7 +46,11 @@ impl Processor for Test {
             for ch in 0..out.channels() {
                 let o = out.channel_mut(ch);
                 for (i, y) in o.iter_mut().enumerate().take(frames) {
-                    let x: f32 = inputs.iter().map(|b| b.channel(ch)[i]).sum();
+                    let mut x: f32 = inputs.iter().map(|b| b.channel(ch)[i]).sum();
+                    if self.latency > 0 {
+                        self.late[ch].push_back(x);
+                        x = self.late[ch].pop_front().unwrap();
+                    }
                     *y = if self.integrate {
                         if ch == 0 {
                             self.sum += x;
@@ -44,6 +65,9 @@ impl Processor for Test {
     }
     fn reset(&mut self) {
         self.sum = 0.0;
+        for x in self.late.iter_mut().flatten() {
+            *x = 0.0;
+        }
     }
     fn latency(&self) -> usize {
         self.latency
@@ -103,12 +127,7 @@ impl Factory for TestFactory {
         _config: &Config,
         _sample_rate: f32,
     ) -> Result<Box<dyn Processor>, String> {
-        Ok(Box::new(Test {
-            gain: 1.0,
-            sum: 0.0,
-            integrate: node_type == "integrator",
-            latency: if node_type == "lat" { 10 } else { 0 },
-        }))
+        Ok(Box::new(Test::new(node_type)))
     }
 }
 
@@ -629,4 +648,216 @@ fn bad_input_samples_are_silenced() {
     );
     let out = run(&mut exec, &[f32::NAN, f32::INFINITY, 0.5], 3);
     assert_eq!(out, vec![0.0, 0.0, 0.5]);
+}
+
+/// The input plays through `lanes` side by side, each a chain of nodes (with at least one),
+/// which are mixed two at a time: the first with the second, the result with the third…
+fn lanes(lanes: &[&[(&str, &str)]]) -> Description {
+    let mut nodes = vec![node("i", "src")];
+    let mut cables = Vec::new();
+    let mut tap = ("i".to_owned(), "out");
+    let mut mixed: Option<String> = None;
+    for (k, lane) in lanes.iter().enumerate() {
+        let mut from = tap.clone();
+        if k + 1 < lanes.len() {
+            let split = format!("s{k}");
+            nodes.push(node(&split, "split"));
+            cables.push(cable(&tap.0, tap.1, &split, "in"));
+            from = (split.clone(), "out_a");
+            tap = (split, "out_b");
+        }
+        for &(id, node_type) in *lane {
+            nodes.push(node(id, node_type));
+            cables.push(cable(&from.0, from.1, id, "in"));
+            from = (id.to_owned(), "out");
+        }
+        mixed = Some(match mixed {
+            None => from.0,
+            Some(before) => {
+                let mix = format!("m{k}");
+                nodes.push(node(&mix, "mix"));
+                cables.push(cable(&before, "out", &mix, "in"));
+                cables.push(cable(&from.0, from.1, &mix, "in2"));
+                mix
+            }
+        });
+    }
+    nodes.push(node("o", "sink"));
+    cables.push(cable(&mixed.unwrap(), "out", "o", "in"));
+    Description { nodes, cables }
+}
+
+/// Integers, so that sums are exact.
+fn numbers(len: usize) -> Vec<f32> {
+    (0..len)
+        .map(|i| ((i * 37 + 11) % 101) as f32 - 50.0)
+        .collect()
+}
+
+/// `input` delayed by `by` samples and made `gain` times louder.
+fn late(input: &[f32], by: usize, gain: f32) -> Vec<f32> {
+    (0..input.len())
+        .map(|i| if i < by { 0.0 } else { input[i - by] * gain })
+        .collect()
+}
+
+/// How sharp the sharpest corner is.
+fn click(x: &[f32]) -> f32 {
+    x.windows(3)
+        .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn parallel_paths_arrive_together() {
+    let input = numbers(1000);
+    for (description, latency, paths) in [
+        (lanes(&[&[("a", "lat")], &[("b", "gain")]]), 10, 2.0),
+        (lanes(&[&[("a", "gain")], &[("b", "lat")]]), 10, 2.0),
+        // Through one mixer, then another.
+        (
+            lanes(&[
+                &[("a", "gain")],
+                &[("b", "lat")],
+                &[("c", "lat"), ("d", "lat"), ("e", "lat")],
+            ]),
+            30,
+            3.0,
+        ),
+        (
+            lanes(&[
+                &[("a", "lat"), ("b", "lat")],
+                &[("c", "lat")],
+                &[("d", "gain")],
+            ]),
+            20,
+            3.0,
+        ),
+    ] {
+        let (mut patcher, mut exec) = executor(1);
+        exec.install(patcher.compile(&description).unwrap());
+        assert_eq!(exec.latency(), latency);
+        assert_eq!(run(&mut exec, &input, 64), late(&input, latency, paths));
+    }
+}
+
+#[test]
+fn outputs_arrive_together() {
+    let (mut patcher, mut exec) = executor(1);
+    let d = Description {
+        nodes: vec![
+            node("i", "src"),
+            node("s", "split"),
+            node("l", "lat"),
+            node("a", "sink"),
+            node("b", "sink"),
+        ],
+        cables: vec![
+            cable("i", "out", "s", "in"),
+            cable("s", "out_a", "l", "in"),
+            cable("l", "out", "a", "in"),
+            cable("s", "out_b", "b", "in"),
+        ],
+    };
+    exec.install(patcher.compile(&d).unwrap());
+    let input = numbers(500);
+    assert_eq!(run(&mut exec, &input, 64), late(&input, 10, 2.0));
+}
+
+#[test]
+fn stereo_paths_arrive_together() {
+    // A mono and a stereo path into a stereo mixer.
+    let (mut patcher, mut exec) = executor(2);
+    let mut d = lanes(&[&[("a", "lat")], &[("b", "gain")]]);
+    for n in &mut d.nodes {
+        if n.id != "a" {
+            n.config.insert("stereo".into(), ConfigValue::Bool(true));
+        }
+    }
+    exec.install(patcher.compile(&d).unwrap());
+    let left = numbers(300);
+    let right: Vec<f32> = left.iter().map(|x| x * -3.0).collect();
+    let (mut l, mut r) = (vec![0.0; 300], vec![0.0; 300]);
+    exec.process(&[&left, &right], &mut [&mut l, &mut r]);
+    // The mono path averages: (1 − 3) / 2.
+    assert_eq!(l, late(&left, 10, 1.0 - 1.0));
+    assert_eq!(r, late(&left, 10, -3.0 - 1.0));
+}
+
+/// A node that stays across an edit counts with the latency it has.
+#[test]
+fn paths_stay_aligned_when_re_patched() {
+    let (mut patcher, mut exec) = executor(1);
+    let d = chain(vec![node("i", "src"), node("a", "lat"), node("o", "sink")]);
+    exec.install(patcher.compile(&d).unwrap());
+    let input = numbers(2000);
+    run(&mut exec, &input, 64);
+    let d = lanes(&[&[("a", "lat")], &[("b", "gain")]]);
+    exec.submit(patcher.compile(&d).unwrap());
+    let out = run(&mut exec, &input, 64);
+    assert_eq!(out[1000..], late(&input, 10, 2.0)[1000..]);
+
+    exec.reset();
+    assert_eq!(run(&mut exec, &input, 64), late(&input, 10, 2.0));
+}
+
+#[test]
+fn paths_stay_aligned_through_a_bypass() {
+    let input = ramp_input(4800);
+    let (mut patcher, mut exec) = executor(1);
+    let d = lanes(&[&[("a", "lat")], &[("b", "gain")]]);
+    exec.install(patcher.compile(&d).unwrap());
+    let handle = patcher.handle("a").unwrap();
+    let (first, rest) = input.split_at(2400);
+    let mut out = run(&mut exec, first, 64);
+    exec.set_bypass(handle, true);
+    out.extend(run(&mut exec, rest, 64));
+    let wet = late(&input, 10, 2.0);
+    let dry = late(&input, 0, 2.0);
+    for (i, &y) in out.iter().enumerate() {
+        // 10 ms, in both paths at once.
+        let g = ((i as f32 - 2399.0) / 480.0).clamp(0.0, 1.0);
+        let expected = wet[i] * (1.0 - g) + dry[i] * g;
+        assert!((y - expected).abs() < 1e-4, "{i}: {y}, not {expected}");
+    }
+    assert_eq!(exec.latency(), 0);
+    assert_eq!(out[3000..], dry[3000..]);
+
+    exec.set_bypass(handle, false);
+    let out = run(&mut exec, &input, 64);
+    assert_eq!(exec.latency(), 10);
+    assert_eq!(out[600..], wet[600..]);
+}
+
+/// Footswitches pressed faster than they fade, of two nodes in one lane.
+#[test]
+fn realigning_does_not_click() {
+    let input = ramp_input(9600);
+    let render = |block: usize| {
+        let (mut patcher, mut exec) = executor(1);
+        let d = lanes(&[&[("a", "lat"), ("b", "lat")], &[("c", "gain")]]);
+        exec.install(patcher.compile(&d).unwrap());
+        let handles = ["a", "b"].map(|id| patcher.handle(id).unwrap());
+        let mut out = Vec::new();
+        for (k, piece) in input.chunks(170).enumerate() {
+            if k < 40 {
+                exec.set_bypass(handles[0], k % 2 == 1);
+                exec.set_bypass(handles[1], k % 5 > 2);
+            } else {
+                exec.set_bypass(handles[0], false);
+                exec.set_bypass(handles[1], true);
+            }
+            out.extend(run(&mut exec, piece, block));
+        }
+        assert_eq!(exec.latency(), 10);
+        out
+    };
+    let out = render(64);
+    // The signal sets in with a corner of its own.
+    let worst = click(&out[100..]);
+    assert!(worst < 0.002, "click of {worst}");
+    assert_eq!(out[8200..], late(&input, 10, 2.0)[8200..]);
+    for block in [1, 37, 170] {
+        assert_eq!(render(block), out, "block {block}");
+    }
 }
