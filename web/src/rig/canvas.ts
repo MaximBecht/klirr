@@ -22,6 +22,7 @@ import {
   laneDepth,
   liveNodes,
   sameEnd,
+  signalChannels,
   snap,
   visibleJacks,
   type Cable,
@@ -304,6 +305,7 @@ export class RigCanvas {
         this.cableLayer.append(group);
         if (this.drawn) this.swing(view);
       }
+      view.group.classList.toggle('is-stereo', signalChannels(g, this.editor.cat, c) === 2);
       view.group.classList.toggle('is-selected', this.editor.selection.cable === c.id);
       // A cable that swings is drawn by its animation.
       if (view.swingFrom === null || view.curve === '') this.drawCable(c, view, 0);

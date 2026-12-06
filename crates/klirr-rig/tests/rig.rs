@@ -263,11 +263,11 @@ fn big_rig() -> Description {
             { "id": "cab", "type": "cab", "params": { "cabinet": 2 } },
             { "id": "eq", "type": "eq", "config": { "stereo": true }, "params": { "mid_db": 4 } },
             { "id": "dly", "type": "delay", "config": { "stereo": true },
-              "params": { "time_ms": 140, "feedback": 0.5, "mix": 0.4 } },
+              "params": { "time_ms": 140, "feedback": 0.5, "mix": 0.4, "ping_pong": 1 } },
             { "id": "mix", "type": "mix", "config": { "inputs": 3, "stereo": true },
-              "params": { "in2_db": -6 } },
+              "params": { "in2_db": -6, "pan": -0.6, "pan3": 0.4 } },
             { "id": "verb", "type": "reverb", "config": { "stereo": true } },
-            { "id": "out", "type": "output", "config": { "stereo": true }, "params": { "level_db": -3 } }
+            { "id": "out", "type": "output", "params": { "level_db": -3 } }
         ],
         "cables": [
             { "from": { "node": "in", "port": "out" }, "to": { "node": "gate", "port": "in" } },

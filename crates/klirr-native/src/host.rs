@@ -13,7 +13,7 @@ use cpal::{
 use klirr_dsp::Param;
 use klirr_rig::{ModelStore, Rig, RigControl};
 
-use crate::duplex::{Command, Event, Processor, Stats};
+use crate::duplex::{Command, Event, Processor, Stats, device_sample};
 use crate::probe::{self, Failure, Measurement, ProbeResult};
 
 /// Calls a stream builder with the Rust sample type for `format`.
@@ -118,7 +118,7 @@ impl Core {
         engine_setup: impl FnOnce(&mut Rig, &mut RigControl),
         stats: &Arc<Stats>,
     ) -> Self {
-        let (mut engine, mut control) = Rig::with_control(sample_rate as f32);
+        let (mut engine, mut control) = Rig::with_channels(sample_rate as f32, 1, 2);
         engine_setup(&mut engine, &mut control);
         engine.reset();
         drop(engine.take_retired());
@@ -671,7 +671,8 @@ where
 {
     let channels = usize::from(config.channels);
     let sample_rate = config.sample_rate as f32;
-    let mut mono = vec![0.0_f32; MAX_FRAMES];
+    let mut left = vec![0.0_f32; MAX_FRAMES];
+    let mut right = vec![0.0_f32; MAX_FRAMES];
     let errors = on_error(stats.clone());
     let stream = device.build_output_stream::<T, _, _>(
         config,
@@ -687,9 +688,12 @@ where
             stats.output_block.store(frames as u32, Ordering::Relaxed);
             for piece in data.chunks_mut(channels * MAX_FRAMES) {
                 let n = piece.len() / channels;
-                processor.process(&mut mono[..n]);
-                for (frame, &y) in piece.chunks_exact_mut(channels).zip(&mono[..n]) {
-                    frame.fill(T::from_sample(y));
+                processor.process(&mut left[..n], &mut right[..n]);
+                let stereo = left.iter().zip(&right);
+                for (frame, (&l, &r)) in piece.chunks_exact_mut(channels).zip(stereo) {
+                    for (c, y) in frame.iter_mut().enumerate() {
+                        *y = T::from_sample(device_sample(c, channels, l, r));
+                    }
                 }
             }
             if frames > 0 {

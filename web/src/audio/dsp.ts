@@ -6,7 +6,7 @@ interface KlirrExports {
   klirr_init(sampleRate: number): number;
   klirr_max_block(): number;
   klirr_input_ptr(): number;
-  klirr_output_ptr(): number;
+  klirr_output_ptr(channel: number): number;
   klirr_process(len: number): void;
   klirr_set_param(index: number, value: number): void;
   klirr_get_param(index: number): number;
@@ -44,6 +44,9 @@ export interface Meters {
   /** How clear that pitch is, 0..1. */
   pitchClarity: number;
 }
+
+/** A block of output. */
+export type Stereo = readonly [left: Float32Array, right: Float32Array];
 
 /** Floats `klirr_take_meters` writes. */
 const METER_COUNT = 6;
@@ -114,9 +117,9 @@ export class KlirrDsp {
   private readonly x: KlirrExports;
   private buffer: ArrayBuffer | null = null;
   private input = new Float32Array(0);
-  private output = new Float32Array(0);
+  private output: Stereo = [this.input, this.input];
   /** The last returned block of output, reused while the block length stays the same. */
-  private outputBlock = new Float32Array(0);
+  private outputBlock = this.output;
   private meters = new Float32Array(0);
 
   constructor(exports: KlirrExports, sampleRate: number) {
@@ -134,25 +137,31 @@ export class KlirrDsp {
     if (buf === this.buffer) return;
     this.buffer = buf;
     this.input = new Float32Array(buf, this.x.klirr_input_ptr(), this.maxBlock);
-    this.output = new Float32Array(buf, this.x.klirr_output_ptr(), this.maxBlock);
+    this.output = [
+      new Float32Array(buf, this.x.klirr_output_ptr(0), this.maxBlock),
+      new Float32Array(buf, this.x.klirr_output_ptr(1), this.maxBlock),
+    ];
     this.outputBlock = this.output;
   }
 
   /**
    * Processes one block. `input` may be undefined (no input connected), which is silence.
-   * Returns a view of the output; it is only valid until the next call.
+   * Returns views of the output; they are only valid until the next call.
    *
    * Runs on the audio thread, so it creates no garbage once the block length is steady:
    * garbage means collector pauses, and a pause can make the browser miss its deadline.
    */
-  process(input: Float32Array | undefined, length: number): Float32Array {
+  process(input: Float32Array | undefined, length: number): Stereo {
     this.refreshViews();
     const n = Math.min(length, this.maxBlock);
     if (!input) this.input.fill(0, 0, n);
     else if (input.length === n) this.input.set(input);
     else this.input.set(input.subarray(0, n));
     this.x.klirr_process(n);
-    if (this.outputBlock.length !== n) this.outputBlock = this.output.subarray(0, n);
+    if (this.outputBlock[0].length !== n) {
+      const [left, right] = this.output;
+      this.outputBlock = [left.subarray(0, n), right.subarray(0, n)];
+    }
     return this.outputBlock;
   }
 

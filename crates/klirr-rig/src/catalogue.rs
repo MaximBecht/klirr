@@ -159,6 +159,8 @@ fn plain(name: &'static str, min: f32, max: f32, default: f32, unit: &'static st
 
 /// Mixer input level names, by input.
 pub const MIX_LEVELS: [&str; 4] = ["in_db", "in2_db", "in3_db", "in4_db"];
+/// Mixer pan names, by input (in stereo).
+pub const MIX_PANS: [&str; 4] = ["pan", "pan2", "pan3", "pan4"];
 /// Mixer input port names, by input.
 pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
@@ -231,7 +233,8 @@ impl NodeKind {
     /// Configuration keys.
     pub fn config(self) -> &'static [ConfigDef] {
         match self {
-            Self::Input | Self::Output => &[STEREO, CHANNEL],
+            Self::Input => &[STEREO, CHANNEL],
+            Self::Output => &[CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq | Self::Split => &[STEREO],
             Self::Amp | Self::Cab | Self::Nam => &[],
@@ -305,8 +308,8 @@ impl NodeKind {
                 PortSpec::output("out", ch),
             ],
             Self::Output => vec![
-                PortSpec::input("in", ch),
-                PortSpec::device_output("device", ch, shape.channel),
+                PortSpec::input("in", 2),
+                PortSpec::device_output("device", 2, shape.channel),
             ],
             Self::Amp | Self::Cab | Self::Nam => {
                 vec![PortSpec::input("in", 1), PortSpec::output("out", 1)]
@@ -341,11 +344,17 @@ impl NodeKind {
                 renamed("master_db", Param::MasterDb),
             ],
             Self::Cab => vec![renamed("cabinet", Param::Cabinet)],
-            Self::Delay => vec![
+            Self::Delay => [
                 renamed("time_ms", Param::DelayTimeMs),
                 renamed("feedback", Param::DelayFeedback),
                 plain("mix", 0.0, 1.0, 0.35, ""),
-            ],
+            ]
+            .into_iter()
+            .chain(shape.stereo.then(|| ParamInfo {
+                stepped: true,
+                ..plain("ping_pong", 0.0, 1.0, 0.0, "")
+            }))
+            .collect(),
             Self::Reverb => vec![
                 renamed("size", Param::ReverbSize),
                 renamed("damping", Param::ReverbDamping),
@@ -367,6 +376,11 @@ impl NodeKind {
             Self::Mix => MIX_LEVELS[..shape.inputs]
                 .iter()
                 .map(|name| level(name, 0.0))
+                .chain(
+                    MIX_PANS[..if shape.stereo { shape.inputs } else { 0 }]
+                        .iter()
+                        .map(|name| plain(name, -1.0, 1.0, 0.0, "")),
+                )
                 .collect(),
             Self::Output => vec![level("level_db", 0.0)],
             Self::Nam => vec![
@@ -618,7 +632,13 @@ mod tests {
             .collect();
         assert_eq!(ids, ["in", "in2", "in3", "out"]);
         assert_eq!(v["ports"][0]["channels"], 2);
-        assert_eq!(v["params"].as_array().unwrap().len(), 3);
+        let params: Vec<&str> = v["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(params, ["in_db", "in2_db", "in3_db", "pan", "pan2", "pan3"]);
     }
 
     #[test]

@@ -49,6 +49,7 @@ import {
   setLaneRect,
   setParam,
   settleLanes,
+  signalChannels,
   snap,
   snippetFromRaw,
   snippetFromText,
@@ -69,6 +70,7 @@ import {
   type Result,
   type Snippet,
 } from '../graph';
+import { canBeStereo, STEREO } from './catalogue';
 
 /** Nodes and lanes, or one cable. */
 export interface Selection {
@@ -197,11 +199,22 @@ export class RigEditor {
 
   /**
    * Adds a node with its corner at `at`, in the lane that is there, and selects it. With a
-   * cable selected, the node goes into that cable instead, if it has an input and an output.
+   * cable selected, the node goes into that cable instead, if it has an input and an output. In
+   * a stereo cable it is stereo too, if it can be.
    */
   addNode(type: string, at: Point): string | null {
+    const def = this.cat.get(type);
+    const cable = this.graph.cables[this.selected.cable ?? ''];
+    const stereo =
+      def && canBeStereo(def) && cable && signalChannels(this.graph, this.cat, cable) === 2;
+    const config = stereo ? { [STEREO]: true } : {};
     const added = this.insert(at, 1, (lane) => {
-      const r = addNode(this.graph, this.cat, this.newId, { type, at: snapped(at), lane });
+      const r = addNode(this.graph, this.cat, this.newId, {
+        type,
+        at: snapped(at),
+        lane,
+        config,
+      });
       return r.ok ? { ...r, nodes: [r.node], lanes: [] } : r;
     });
     return added?.nodes[0] ?? null;

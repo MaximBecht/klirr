@@ -5,6 +5,8 @@ import {
   endInfo,
   MAX_JACK_LABEL,
   MAX_LANE_NAME,
+  signalChannels,
+  type Cable,
   type End,
   type Graph,
   type GraphNode,
@@ -13,7 +15,15 @@ import {
 import { el } from '../ui/knob';
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
-import { canBypass, lookOf, missingNote, MIX_INPUTS, nameOf } from './catalogue';
+import {
+  canBeStereo,
+  canBypass,
+  lookOf,
+  missingNote,
+  MIX_INPUTS,
+  nameOf,
+  STEREO,
+} from './catalogue';
 import type { RigEditor } from './editor';
 
 /** Node categories, in menu order. */
@@ -231,6 +241,19 @@ export class Inspector {
       );
       out.push(field('Inputs', menu));
     }
+    if (canBeStereo(def)) {
+      const menu = select(
+        [
+          ['mono', 'Mono'],
+          ['stereo', 'Stereo'],
+        ],
+        n.config[STEREO] === true ? 'stereo' : 'mono',
+        (v) => {
+          this.editor.setConfig(n.id, STEREO, v === 'stereo');
+        },
+      );
+      out.push(field('Channels', menu));
+    }
     for (const p of activeParams(def, n.config)) {
       const look = lookOf(def.key, p);
       if (look.kind !== 'knob') continue;
@@ -329,9 +352,16 @@ export class Inspector {
     );
     return [
       title('Cable', `${name(c.from)} → ${name(c.to)}`),
-      hint('ADD puts a node into this cable.'),
+      hint(`${this.signalIn(g, c)} ADD puts a node into this cable.`),
       actions,
     ];
+  }
+
+  private signalIn(g: Graph, c: Cable): string {
+    const { cat } = this.editor;
+    if (signalChannels(g, cat, c) === 1) return 'Mono.';
+    const toMono = g.nodes[c.to.id] && endInfo(g, cat, c.to)?.channels === 1;
+    return toMono ? 'Stereo, but goes into a mono jack: both sides become one.' : 'Stereo.';
   }
 
   /** What can be done with whatever nodes and lanes are selected. */

@@ -43,6 +43,11 @@ export interface NodeTypeDef {
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
   /**
+   * Config that a node starts with when it is added, where that is not the default. The default
+   * is what a stored node gets that lacks a key, so it must not change how old rigs sound.
+   */
+  newConfig?: Config;
+  /**
    * Config that every node of the type has, whatever it had as another type, and that the
    * engine is not told. It stays on a node whose type is missing: a name to show it by.
    */

@@ -3,8 +3,8 @@
 // the rest are sorted so each node comes after everything that feeds it.
 
 import { activeParams, type Catalogue } from './catalogue';
-import { sameEnd } from './model';
-import type { Config, End, Graph, GraphNode } from './types';
+import { endInfo, sameEnd } from './model';
+import type { Cable, Channels, Config, End, Graph, GraphNode } from './types';
 
 /** A node as the engine gets it. */
 export interface FlatNode {
@@ -27,6 +27,24 @@ export interface FlatGraph {
   cables: FlatCable[];
 }
 
+/** The jack a signal comes from: walks back from `end` through lane jacks, to a node if it can. */
+function sourceOf(g: Graph, end: End, cables: readonly Cable[]): End {
+  let src = end;
+  for (let step = 0; g.lanes[src.id] && step <= cables.length; step++) {
+    const other: End = src.inner ? { id: src.id, port: src.port } : { ...src, inner: true };
+    const feeding = cables.find((x) => sameEnd(x.to, other));
+    if (!feeding) break;
+    src = feeding.from;
+  }
+  return src;
+}
+
+/** Whether a cable carries a mono or a stereo signal: what the node gives that it comes from. */
+export function signalChannels(g: Graph, cat: Catalogue, cable: Cable): Channels {
+  const source = sourceOf(g, cable.from, Object.values(g.cables));
+  return g.nodes[source.id] ? (endInfo(g, cat, source)?.channels ?? 1) : 1;
+}
+
 /**
  * Every node-to-node connection, following signals through lane jacks. Nodes of unknown
  * types ("missing") cut their chain, as an unplugged pedal would.
@@ -40,14 +58,7 @@ export function resolveCables(g: Graph, cat: Catalogue): FlatCable[] {
   const out: FlatCable[] = [];
   for (const c of list) {
     if (!g.nodes[c.to.id]) continue;
-    // Walk back from the sink through lane jacks to the node that gives the signal.
-    let src: End = c.from;
-    for (let step = 0; g.lanes[src.id] && step <= list.length; step++) {
-      const other: End = src.inner ? { id: src.id, port: src.port } : { ...src, inner: true };
-      const feeding = list.find((x) => sameEnd(x.to, other));
-      if (!feeding) break;
-      src = feeding.from;
-    }
+    const src = sourceOf(g, c.from, list);
     if (known(src.id) && known(c.to.id)) {
       out.push({ from: { node: src.id, port: src.port }, to: { node: c.to.id, port: c.to.port } });
     }

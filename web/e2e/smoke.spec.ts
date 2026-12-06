@@ -15,7 +15,13 @@ interface Levels {
 
 declare global {
   interface Window {
-    __probes?: { input?: AnalyserNode; output?: AnalyserNode; contexts: AudioContext[] };
+    __probes?: {
+      input?: AnalyserNode;
+      output?: AnalyserNode;
+      /** The output's left and right. */
+      sides?: AnalyserNode[];
+      contexts: AudioContext[];
+    };
   }
 }
 
@@ -40,6 +46,13 @@ function installProbes(): void {
   AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
     if (args[0] instanceof AudioDestinationNode) {
       probes.output = tap(this);
+      const sides = new ChannelSplitterNode(this.context, { numberOfOutputs: 2 });
+      connect.call(this, sides);
+      probes.sides = [0, 1].map((side) => {
+        const a = new AnalyserNode(this.context, { fftSize: 2048 });
+        connect.call(sides, a, side);
+        return a;
+      });
       probes.contexts.push(this.context as AudioContext);
     }
     if (this instanceof MediaStreamAudioSourceNode) probes.input = tap(this);
@@ -352,6 +365,53 @@ test("a node's settings reach the sound", async ({ app: page }) => {
   const after = await measure(page, LOOP_MS);
   const drop = dbfs(before.output.maxRms) - dbfs(after.output.maxRms);
   expect(drop).toBeGreaterThan(15);
+});
+
+/** The highest peak on the left and on the right over a loop of the test signal. */
+async function sidePeaks(page: Page): Promise<number[]> {
+  return page.evaluate(async (duration) => {
+    const sides = window.__probes?.sides ?? [];
+    const peaks = sides.map(() => 0);
+    const buf = new Float32Array(2048);
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      sides.forEach((a, i) => {
+        a.getFloatTimeDomainData(buf);
+        for (const v of buf) peaks[i] = Math.max(peaks[i] ?? 0, Math.abs(v));
+      });
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return peaks;
+  }, LOOP_MS);
+}
+
+test('the rig plays in stereo', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  // A mono rig is heard on both sides.
+  for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
+
+  // A mixer right before the output, turned all the way to the left.
+  await page.locator('.rig-cable').nth(4).locator('.rig-cable-hit').click({ force: true });
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await expect(inspector).toContainText('Reverb Out → Output In');
+  await expect(inspector).toContainText('Mono.');
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText('Mixer').click();
+  await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
+  await expect(page.locator('.rig-cable.is-stereo')).toHaveCount(1);
+  await inspector.getByLabel('Pan 1').fill('-100');
+  await inspector.getByLabel('Pan 1').press('Enter');
+  await page.waitForTimeout(300);
+  const [left, right] = await sidePeaks(page);
+  expect(dbfs(left ?? 0)).toBeGreaterThan(-30);
+  expect(dbfs(right ?? 1)).toBeLessThan(-100);
+
+  // In mono there is nothing to pan.
+  await inspector.getByLabel('Channels').selectOption('mono');
+  await expect(inspector.getByLabel('Pan 1')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
 });
 
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {

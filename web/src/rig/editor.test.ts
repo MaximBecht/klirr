@@ -5,6 +5,7 @@ import {
   graphToDocument,
   isMissing,
   nodeSize,
+  signalChannels,
   type FlatGraph,
 } from '../graph';
 import type { ModelInfo } from '../models/types';
@@ -280,7 +281,7 @@ describe('link to the engine', () => {
     expect(engine.setNodeParam.mock.calls).toEqual([['amp', 'gain', expect.closeTo(0.9)]]);
   });
 
-  it('sends a mixer only the levels it has', () => {
+  it('sends a mixer only the levels and pans it has', () => {
     const engine = fake();
     const link = linkTo(engine);
     const mix = editor.addNode('mix', { x: 0, y: 0 }) ?? '';
@@ -288,7 +289,7 @@ describe('link to the engine', () => {
     editor.connect({ id: mix, port: 'out' }, { id: 'delay', port: 'in' });
     link.update(editor.graph);
     const sent = engine.setRig.mock.calls[0]?.[0].nodes.find((n) => n.id === mix);
-    expect(Object.keys(sent?.params ?? {})).toEqual(['in_db', 'in2_db']);
+    expect(Object.keys(sent?.params ?? {})).toEqual(['in_db', 'in2_db', 'pan', 'pan2']);
   });
 
   describe('with a NAM model', () => {
@@ -426,5 +427,47 @@ describe('storage', () => {
     expect(rigEnabled('?rig', undefined)).toBe(true);
     expect(rigEnabled('', on)).toBe(true);
     expect(rigEnabled('?rig=off', on)).toBe(false);
+  });
+});
+
+describe('stereo', () => {
+  const stereoOf = (id: string | null) => editor.graph.nodes[id ?? '']?.config.stereo;
+
+  it('goes on in a node that is put into a stereo cable', () => {
+    editor.selectCable(cableBetween('delay', 'reverb'));
+    expect(stereoOf(editor.addNode('eq', { x: 0, y: 0 }))).toBe(false);
+    editor.undo();
+    editor.setConfig('delay', 'stereo', true);
+    editor.selectCable(cableBetween('delay', 'reverb'));
+    expect(stereoOf(editor.addNode('eq', { x: 0, y: 0 }))).toBe(true);
+  });
+
+  it('is in a cable whose signal is, through lanes too', () => {
+    const carries = (id: string) => {
+      const c = editor.graph.cables[id];
+      return c && signalChannels(editor.graph, cat, c);
+    };
+    editor.selectItems(['delay', 'reverb']);
+    const lane = editor.group() ?? '';
+    const inside = cableBetween('delay', 'reverb');
+    const after = cableBetween(lane, 'output');
+    expect([inside, after].map(carries)).toEqual([1, 1]);
+    editor.setConfig('delay', 'stereo', true);
+    expect([inside, after].map(carries)).toEqual([2, 1]); // the reverb is mono
+    editor.setConfig('reverb', 'stereo', true);
+    expect([inside, after].map(carries)).toEqual([2, 2]);
+    expect(carries(cableBetween('cab', lane))).toBe(1);
+  });
+
+  it('keeps the cables when a node switches, and tells the engine what it has then', () => {
+    const delay = () => flatten(editor.graph, cat).nodes.find((n) => n.id === 'delay');
+    expect(Object.keys(delay()?.params ?? {})).not.toContain('ping_pong');
+    editor.setConfig('delay', 'stereo', true);
+    editor.setParam('delay', 'ping_pong', 1);
+    expect(chain()).toHaveLength(7);
+    expect(delay()).toMatchObject({ config: { stereo: true }, params: { ping_pong: 1 } });
+    editor.setConfig('delay', 'stereo', false);
+    expect(chain()).toHaveLength(7);
+    expect(Object.keys(delay()?.params ?? {})).not.toContain('ping_pong');
   });
 });

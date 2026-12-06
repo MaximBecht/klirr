@@ -43,7 +43,19 @@ impl Limiter {
     /// Limits one sample.
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        let level = x.abs();
+        x * self.gain_for(x.abs())
+    }
+
+    /// Limits one sample of both channels by the same gain, so that a peak on one side does
+    /// not shift the stereo image.
+    #[inline]
+    pub fn process_stereo(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let gain = self.gain_for(left.abs().max(right.abs()));
+        (left * gain, right * gain)
+    }
+
+    #[inline]
+    fn gain_for(&mut self, level: f32) -> f32 {
         let needed = if level > self.ceiling {
             self.ceiling / level
         } else {
@@ -51,6 +63,6 @@ impl Limiter {
         };
         self.gain = (self.gain + (1.0 - self.gain) * self.release).min(needed);
         self.min_gain = self.min_gain.min(self.gain);
-        x * self.gain
+        self.gain
     }
 }

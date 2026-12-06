@@ -53,8 +53,8 @@ mod nodes;
 use catalogue::SharedIr;
 
 pub use catalogue::{
-    Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, NodeKind, RigFactory, Shape,
-    catalogue_json, node_type_json,
+    Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, MIX_PANS, NodeKind,
+    RigFactory, Shape, catalogue_json, node_type_json,
 };
 pub use klirr_dsp::{Meters, Param};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
@@ -319,10 +319,10 @@ impl Rig {
         let patch = control
             .compile(&default_description())
             .unwrap_or_else(|e| unreachable!("the default rig is valid: {e}"));
-        let guards = (0..outputs)
+        let guards = (0..outputs.div_ceil(2))
             .map(|_| Box::new(SafetyLimiter(Limiter::new(sr))) as Box<dyn Processor>)
             .collect();
-        let mut executor = Executor::new(sr, inputs, guards);
+        let mut executor = Executor::new(sr, inputs, outputs, guards);
         executor.install(patch);
         drop(executor.take_retired());
         let globals = Param::ALL.map(|p| {

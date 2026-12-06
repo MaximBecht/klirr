@@ -161,10 +161,12 @@ fn chain(nodes: Vec<NodeDescription>) -> Description {
 }
 
 fn executor(outputs: usize) -> (Patcher, Executor) {
-    let guards: Vec<Box<dyn Processor>> = (0..outputs).map(|_| Box::new(Wire) as _).collect();
+    let guards: Vec<Box<dyn Processor>> = (0..outputs.div_ceil(2))
+        .map(|_| Box::new(Wire) as _)
+        .collect();
     (
         Patcher::new(Box::new(TestFactory), SR),
-        Executor::new(SR, 2, guards),
+        Executor::new(SR, 2, outputs, guards),
     )
 }
 
