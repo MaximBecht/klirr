@@ -587,7 +587,11 @@ test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }
   await lane(page, 'Front').locator('.rig-title').click();
   await page.keyboard.press('Control+c');
 
-  // Into another rig, in another tab.
+  // Into another rig, in another tab. The tabs share their storage: the first one, which saves
+  // its rig a little later, must be done before the second one starts by clearing it.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('klirr.rig.v1')))
+    .toContain('"Front"');
   const other = await context.newPage();
   await other.addInitScript(() => {
     localStorage.removeItem('klirr.rig.v1');
