@@ -93,8 +93,27 @@ impl Activation {
         }
     }
 
+    /// Applies the activation to channels stored back to back, `n` values each (channel `c`
+    /// is `xs[c * n..][..n]`).
     #[inline]
-    pub(crate) fn apply(&self, xs: &mut [f32]) {
+    pub(crate) fn apply_rows(&self, xs: &mut [f32], n: usize) {
+        match self {
+            Self::Prelu(slopes) => {
+                for (row, &slope) in xs.chunks_exact_mut(n).zip(slopes.iter().cycle()) {
+                    for x in row {
+                        if *x <= 0.0 {
+                            *x *= slope;
+                        }
+                    }
+                }
+            }
+            _ => self.apply(xs),
+        }
+    }
+
+    /// Applies the activation to every value; PReLU uses its first slope.
+    #[inline]
+    fn apply(&self, xs: &mut [f32]) {
         match self {
             Self::Tanh => xs.iter_mut().for_each(|x| *x = tanh(*x)),
             Self::FastTanh => xs.iter_mut().for_each(|x| *x = fast_tanh(*x)),
@@ -118,11 +137,12 @@ impl Activation {
                 .iter_mut()
                 .for_each(|x| *x = if *x > 0.0 { *x } else { slope * *x }),
             Self::Prelu(slopes) => {
-                for (x, &slope) in xs.iter_mut().zip(slopes.iter().cycle()) {
+                let slope = slopes[0];
+                xs.iter_mut().for_each(|x| {
                     if *x <= 0.0 {
                         *x *= slope;
                     }
-                }
+                });
             }
             Self::Sigmoid => xs.iter_mut().for_each(|x| *x = sigmoid(*x)),
             Self::Silu => xs.iter_mut().for_each(|x| *x *= sigmoid(*x)),
@@ -219,8 +239,9 @@ mod tests {
 
     #[test]
     fn prelu_per_channel() {
-        let mut xs = [-1.0, -1.0, -1.0, 2.0];
-        Activation::Prelu(vec![0.1, 0.2]).apply(&mut xs);
-        assert_eq!(xs, [-0.1, -0.2, -0.1, 2.0]);
+        // Three channels of two values each; the two slopes repeat.
+        let mut xs = [-1.0, 2.0, -1.0, -1.0, -1.0, 3.0];
+        Activation::Prelu(vec![0.1, 0.2]).apply_rows(&mut xs, 2);
+        assert_eq!(xs, [-0.1, 2.0, -0.2, -0.2, -0.1, 3.0]);
     }
 }

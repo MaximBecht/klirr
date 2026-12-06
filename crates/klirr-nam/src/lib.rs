@@ -26,8 +26,8 @@
 //!
 //! - [`Model::from_json`] parses, allocates and prewarms: call it outside the audio callback.
 //! - [`Model::process`] and [`Model::reset`] never allocate, lock or block.
-//! - Output does not depend on how the host splits audio into blocks: the model runs per
-//!   sample and keeps its state from one call to the next.
+//! - Output does not depend on how the host splits audio into blocks: the model keeps its
+//!   state from one call to the next and gives the same samples for any block size.
 //!
 //! A model is trained at one sample rate ([`Model::sample_rate`], usually 48 kHz) and only
 //! sounds right at that rate; this crate does not resample.
@@ -207,9 +207,7 @@ impl Net {
 
     fn prewarm(&mut self, samples: usize) {
         match self {
-            Net::WaveNet(net) => (0..samples).for_each(|_| {
-                net.tick(0.0);
-            }),
+            Net::WaveNet(net) => net.prewarm(samples),
             Net::Lstm(net) => (0..samples).for_each(|_| {
                 net.tick(0.0);
             }),
@@ -395,24 +393,18 @@ impl Model {
     /// Processes `input` into `output` (same length). Real-time safe.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
         debug_assert_eq!(input.len(), output.len());
-        match &mut self.variants[self.active].net {
-            Net::WaveNet(net) => {
-                for (o, &x) in output.iter_mut().zip(input) {
-                    *o = net.tick(sanitize(x));
-                }
-            }
-            Net::Lstm(net) => {
-                for (o, &x) in output.iter_mut().zip(input) {
-                    *o = net.tick(sanitize(x));
-                }
-            }
-        }
+        let n = input.len().min(output.len());
+        output[..n].copy_from_slice(&input[..n]);
+        self.process_in_place(&mut output[..n]);
     }
 
     /// Processes `buffer` in place. Real-time safe.
     pub fn process_in_place(&mut self, buffer: &mut [f32]) {
         match &mut self.variants[self.active].net {
-            Net::WaveNet(net) => buffer.iter_mut().for_each(|s| *s = net.tick(sanitize(*s))),
+            Net::WaveNet(net) => {
+                buffer.iter_mut().for_each(|s| *s = sanitize(*s));
+                net.process(buffer);
+            }
             Net::Lstm(net) => buffer.iter_mut().for_each(|s| *s = net.tick(sanitize(*s))),
         }
     }

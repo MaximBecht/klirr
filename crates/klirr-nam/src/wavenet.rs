@@ -1,8 +1,11 @@
 //! The WaveNet architecture: layer arrays of dilated convolutions with a shared "head".
 //!
 //! Follows the NAM trainer's PyTorch model and the reference C++ core (NeuralAmpModelerCore
-//! 0.6), computed one sample at a time. Every convolution keeps a ring buffer of its past
-//! inputs, long enough for its dilated kernel; the buffers start silent.
+//! 0.6). Audio runs through in blocks of up to `BLOCK` samples, with every signal stored
+//! channel by channel, so that each convolution tap is one long loop over the block that
+//! vectorises. Every convolution's input keeps the history its dilated kernel reads; the
+//! histories start silent. Each output sample is computed in the same order whatever the
+//! block size, so the output does not depend on how the host splits the audio.
 //!
 //! Per sample, for each layer array `a` (array 0 gets the input sample, array `a` the residual
 //! output of array `a - 1`):
@@ -28,7 +31,7 @@ use serde_json::{Map, Value};
 
 use crate::NamError;
 use crate::activation::Activation;
-use crate::weights::{Dense, Weights, accumulate, transpose};
+use crate::weights::{Block, BlockMut, Dense, Weights, add, axpy};
 
 type Json = Map<String, Value>;
 
@@ -379,15 +382,14 @@ fn validate(arrays: &[ArrayParams]) -> Result<(), NamError> {
     Ok(())
 }
 
+/// Most samples one pass through the network handles; longer buffers are split.
+const BLOCK: usize = 64;
+
 pub(crate) struct WaveNet {
     arrays: Vec<LayerArray>,
     head_scale: f32,
-    /// `heads[a]` is the head accumulator of array `a`; the last entry holds the network's
-    /// output before `head_scale`.
-    heads: Vec<Vec<f32>>,
-    /// Samples processed so far; indexes the ring buffers (wrapping is fine, as every ring
-    /// length is a power of two).
-    pos: usize,
+    /// The current block's input samples, which every layer mixes in.
+    condition: Vec<f32>,
     receptive_field: usize,
 }
 
@@ -436,13 +438,10 @@ impl WaveNet {
         let head_scale = w.take_one();
         debug_assert!(w.is_empty());
 
-        let mut heads: Vec<Vec<f32>> = params.iter().map(|a| vec![0.0; a.head_inputs()]).collect();
-        heads.push(vec![0.0; 1]);
         Ok(Self {
             arrays,
             head_scale,
-            heads,
-            pos: 0,
+            condition: vec![0.0; BLOCK],
             receptive_field: 1 + params
                 .iter()
                 .map(ArrayParams::receptive_field)
@@ -459,46 +458,123 @@ impl WaveNet {
         for array in &mut self.arrays {
             array.clear();
         }
-        self.pos = 0;
     }
 
-    #[inline]
-    pub(crate) fn tick(&mut self, x: f32) -> f32 {
-        let condition = [x];
-        self.heads[0].fill(0.0);
+    /// Runs `samples` samples of silence through the network.
+    pub(crate) fn prewarm(&mut self, samples: usize) {
+        let mut left = samples;
+        while left > 0 {
+            let n = left.min(BLOCK);
+            self.condition[..n].fill(0.0);
+            self.process_block(n);
+            left -= n;
+        }
+    }
+
+    /// Processes `buffer` in place; its samples must be finite.
+    pub(crate) fn process(&mut self, buffer: &mut [f32]) {
+        for chunk in buffer.chunks_mut(BLOCK) {
+            let n = chunk.len();
+            self.condition[..n].copy_from_slice(chunk);
+            let scale = self.head_scale;
+            let out = self.process_block(n);
+            for (y, &h) in chunk.iter_mut().zip(out) {
+                *y = scale * h;
+            }
+        }
+    }
+
+    /// Runs the first `n` samples of `condition` through the network and returns the last
+    /// head's output, before `head_scale`.
+    fn process_block(&mut self, n: usize) -> &[f32] {
+        let condition = &self.condition[..n];
         for a in 0..self.arrays.len() {
             let (done, rest) = self.arrays.split_at_mut(a);
-            let input: &[f32] = match done.last() {
-                Some(prev) => &prev.residual,
-                None => &condition,
+            let (input, head) = match done.last() {
+                Some(prev) => (
+                    Block::new(&prev.output, n),
+                    Some(Block::new(&prev.head_out, n)),
+                ),
+                None => (Block::new(condition, n), None),
             };
-            let (head_in, head_out) = self.heads.split_at_mut(a + 1);
-            rest[0].tick(
-                self.pos,
-                input,
-                &condition,
-                &mut head_in[a],
-                &mut head_out[0],
-            );
+            rest[0].process(n, condition, input, head);
         }
-        self.pos = self.pos.wrapping_add(1);
-        self.head_scale * self.heads[self.arrays.len()][0]
+        let last = self.arrays.last().expect("validated: at least one array");
+        &last.head_out[..n]
     }
 }
 
-/// A causal, dilated 1-D convolution that keeps its own input history.
+/// The current block of a multi-channel signal and the samples before it that dilated
+/// convolutions read. Channel-major, so that one tap over a whole block reads one slice: each
+/// channel is a run of `len` samples in time order, the current block starting at `pos`.
+/// When the run is nearly full, its last `span` samples move back to the start.
+struct History {
+    /// Past samples kept before the current block.
+    span: usize,
+    /// Samples per channel.
+    len: usize,
+    data: Vec<f32>,
+    pos: usize,
+}
+
+impl History {
+    fn new(channels: usize, span: usize) -> Self {
+        // Room for several blocks after the span, so that moving it back is rare.
+        let len = span + 4 * span.max(BLOCK);
+        Self {
+            span,
+            len,
+            data: vec![0.0; channels * len],
+            pos: span,
+        }
+    }
+
+    fn channels(&self) -> usize {
+        self.data.len() / self.len
+    }
+
+    /// The current block of `n` samples, delayed by `delay` (at most `span`) samples.
+    #[inline]
+    fn block(&self, delay: usize, n: usize) -> Block<'_> {
+        Block::strided(&self.data[self.pos - delay..], self.len, n)
+    }
+
+    /// The current block of `n` samples, to write.
+    #[inline]
+    fn block_mut(&mut self, n: usize) -> BlockMut<'_> {
+        BlockMut::strided(&mut self.data[self.pos..], self.len, n)
+    }
+
+    /// Makes the `n` samples after the current block current.
+    fn advance(&mut self, n: usize) {
+        self.pos += n;
+        if self.pos + BLOCK > self.len {
+            for c in 0..self.channels() {
+                let start = c * self.len;
+                self.data
+                    .copy_within(start + self.pos - self.span..start + self.pos, start);
+            }
+            self.pos = self.span;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.data.fill(0.0);
+        self.pos = self.span;
+    }
+}
+
+/// A causal, dilated 1-D convolution.
 struct DilatedConv {
     inputs: usize,
     outputs: usize,
     kernel_size: usize,
     dilation: usize,
-    /// Weights as `[tap][in][out]`; tap `kernel_size - 1` is the newest input.
+    /// `[out][in][tap]`, as the file stores it (PyTorch's layout); tap `kernel_size - 1` is
+    /// the newest input.
     weight: Vec<f32>,
     /// Empty when the convolution has no bias.
     bias: Vec<f32>,
-    /// Ring buffer of past inputs, one frame of `inputs` per slot.
-    history: Vec<f32>,
-    mask: usize,
 }
 
 impl DilatedConv {
@@ -510,71 +586,65 @@ impl DilatedConv {
         dilation: usize,
         bias: bool,
     ) -> Self {
-        // The file stores the weights as PyTorch does: [out][in][tap].
-        let raw = w.take(outputs * inputs * kernel_size);
-        let mut weight = vec![0.0; raw.len()];
-        for o in 0..outputs {
-            for i in 0..inputs {
-                for t in 0..kernel_size {
-                    weight[(t * inputs + i) * outputs + o] =
-                        raw[(o * inputs + i) * kernel_size + t];
-                }
-            }
-        }
-        let slots = ((kernel_size - 1) * dilation + 1).next_power_of_two();
         Self {
             inputs,
             outputs,
             kernel_size,
             dilation,
-            weight,
+            weight: w.take(outputs * inputs * kernel_size).to_vec(),
             bias: if bias {
                 w.take(outputs).to_vec()
             } else {
                 Vec::new()
             },
-            history: vec![0.0; slots * inputs],
-            mask: slots - 1,
         }
     }
 
-    /// Stores `x` as the input at `pos` and writes the output at `pos` to `y`.
+    /// Past samples of input the convolution reads.
+    fn span(&self) -> usize {
+        self.dilation * (self.kernel_size - 1)
+    }
+
+    /// Writes the output for the current block of `x` (`n` samples) to `y`, channels back to
+    /// back.
     #[inline]
-    fn tick(&mut self, pos: usize, x: &[f32], y: &mut [f32]) {
-        let (n, out) = (self.inputs, self.outputs);
-        let slot = (pos & self.mask) * n;
-        self.history[slot..slot + n].copy_from_slice(x);
-        if self.bias.is_empty() {
-            y.fill(0.0);
-        } else {
-            y.copy_from_slice(&self.bias);
+    fn apply(&self, x: &History, n: usize, y: &mut [f32]) {
+        let k = self.kernel_size;
+        let rows = y[..self.outputs * n].chunks_exact_mut(n);
+        for ((o, y_o), w_o) in rows
+            .enumerate()
+            .zip(self.weight.chunks_exact(self.inputs * k))
+        {
+            y_o.fill(self.bias.get(o).copied().unwrap_or(0.0));
+            for (t, w_t) in (0..k).rev().zip(0..k) {
+                // Tap `w_t` reads the input `t` dilations back.
+                let past = x.block(t * self.dilation, n);
+                for (i, w_oi) in w_o.chunks_exact(k).enumerate() {
+                    axpy(w_oi[w_t], past.row(i), y_o);
+                }
+            }
         }
-        for (t, taps) in self.weight.chunks_exact(n * out).enumerate() {
-            let delay = self.dilation * (self.kernel_size - 1 - t);
-            let slot = (pos.wrapping_sub(delay) & self.mask) * n;
-            accumulate(taps, out, &self.history[slot..slot + n], y);
-        }
-    }
-
-    fn clear(&mut self) {
-        self.history.fill(0.0);
     }
 }
 
 struct LayerArray {
     rechannel: Dense,
     layers: Vec<Layer>,
-    head: DilatedConv,
-    /// The current layer's input, then the array's output.
-    residual: Vec<f32>,
-    scratch: Vec<f32>,
+    /// The head accumulator, which every layer adds to, with the history the head
+    /// convolution reads.
+    head: History,
+    head_conv: DilatedConv,
+    /// This block's residual output (the next array's input), channels back to back.
+    output: Vec<f32>,
+    /// This block's head output, channels back to back.
+    head_out: Vec<f32>,
 }
 
 impl LayerArray {
     fn read(p: &ArrayParams, w: &mut Weights) -> Self {
         let rechannel = Dense::read(w, p.input_size, p.channels, false);
         let layers = p.layers.iter().map(|l| Layer::read(p, l, w)).collect();
-        let head = DilatedConv::read(
+        let head_conv = DilatedConv::read(
             w,
             p.head_inputs(),
             p.head_size,
@@ -585,47 +655,67 @@ impl LayerArray {
         Self {
             rechannel,
             layers,
-            head,
-            residual: vec![0.0; p.channels],
-            scratch: vec![0.0; p.channels],
+            head: History::new(p.head_inputs(), head_conv.span()),
+            head_conv,
+            output: vec![0.0; p.channels * BLOCK],
+            head_out: vec![0.0; p.head_size * BLOCK],
         }
     }
 
     fn clear(&mut self) {
         for layer in &mut self.layers {
-            layer.conv.clear();
+            layer.input.clear();
         }
         self.head.clear();
     }
 
+    /// Processes `n` samples. `head_in` is the previous array's head output, which this
+    /// array's head accumulator starts from (zero for the first array).
     #[inline]
-    fn tick(
-        &mut self,
-        pos: usize,
-        input: &[f32],
-        condition: &[f32],
-        head: &mut [f32],
-        head_out: &mut [f32],
-    ) {
-        self.rechannel.apply(input, &mut self.residual);
-        for layer in &mut self.layers {
-            layer.tick(pos, &self.residual, condition, head, &mut self.scratch);
-            std::mem::swap(&mut self.residual, &mut self.scratch);
+    fn process(&mut self, n: usize, condition: &[f32], input: Block, head_in: Option<Block>) {
+        self.rechannel
+            .apply(input, &mut self.layers[0].input.block_mut(n));
+        let mut head = self.head.block_mut(n);
+        for c in 0..self.head_conv.inputs {
+            match head_in {
+                Some(h) => head.row(c).copy_from_slice(h.row(c)),
+                None => head.row(c).fill(0.0),
+            }
         }
-        self.head.tick(pos, head, head_out);
+
+        for l in 0..self.layers.len() {
+            let (done, rest) = self.layers.split_at_mut(l + 1);
+            let mut output = match rest.first_mut() {
+                Some(next) => next.input.block_mut(n),
+                None => BlockMut::new(&mut self.output, n),
+            };
+            done[l].process(n, condition, &mut self.head, &mut output);
+        }
+
+        let head_size = self.head_conv.outputs;
+        self.head_conv
+            .apply(&self.head, n, &mut self.head_out[..head_size * n]);
+
+        for layer in &mut self.layers {
+            layer.input.advance(n);
+        }
+        self.head.advance(n);
     }
 }
 
 struct Layer {
     bottleneck: usize,
+    /// This layer's input, with the history its dilated convolution reads.
+    input: History,
     conv: DilatedConv,
-    /// Input mixin weights, one per `z` row (the condition is one sample; no bias).
+    /// Input mixin weights, one per `z` row (the condition is one channel; no bias).
     mixin: Vec<f32>,
     activation: Activation,
     gating: Gating,
     layer1x1: Option<Dense>,
     head1x1: Option<Dense>,
-    /// Pre-activation, then activation; `2 · bottleneck` long when gated or blended.
+    /// Pre-activation, then activation, channels back to back; `2 · bottleneck` rows when
+    /// gated or blended.
     z: Vec<f32>,
     /// The pre-activation top half (blended mode) or the head 1×1's output.
     scratch: Vec<f32>,
@@ -635,72 +725,79 @@ impl Layer {
     fn read(a: &ArrayParams, l: &LayerParams, w: &mut Weights) -> Self {
         let z = a.z_rows(&l.gating);
         let conv = DilatedConv::read(w, a.channels, z, l.kernel_size, l.dilation, true);
-        let mixin = transpose(w.take(z), z, 1);
+        let mixin = w.take(z).to_vec();
         let layer1x1 = a
             .layer1x1
             .then(|| Dense::read(w, a.bottleneck, a.channels, true));
         let head1x1 = a.head1x1.map(|h| Dense::read(w, a.bottleneck, h, true));
         Self {
             bottleneck: a.bottleneck,
+            input: History::new(a.channels, conv.span()),
             conv,
             mixin,
             activation: l.activation.clone(),
             gating: l.gating.clone(),
             layer1x1,
             head1x1,
-            z: vec![0.0; z],
-            scratch: vec![0.0; a.bottleneck.max(a.head1x1.unwrap_or(0))],
+            z: vec![0.0; z * BLOCK],
+            scratch: vec![0.0; a.bottleneck.max(a.head1x1.unwrap_or(0)) * BLOCK],
         }
     }
 
+    /// Processes the current block of `input` (`n` samples): adds to the current block of
+    /// `head` and writes the residual to `output`.
     #[inline]
-    fn tick(
-        &mut self,
-        pos: usize,
-        input: &[f32],
-        condition: &[f32],
-        head: &mut [f32],
-        output: &mut [f32],
-    ) {
+    fn process(&mut self, n: usize, condition: &[f32], head: &mut History, output: &mut BlockMut) {
         let b = self.bottleneck;
-        self.conv.tick(pos, input, &mut self.z);
-        accumulate(&self.mixin, self.z.len(), condition, &mut self.z);
+        let z = &mut self.z[..self.mixin.len() * n];
+        self.conv.apply(&self.input, n, z);
+        for (z_o, &m) in z.chunks_exact_mut(n).zip(&self.mixin) {
+            axpy(m, condition, z_o);
+        }
 
-        let (top, bottom) = self.z.split_at_mut(b);
+        let (top, bottom) = z.split_at_mut(b * n);
         match &self.gating {
-            Gating::None => self.activation.apply(top),
+            Gating::None => self.activation.apply_rows(top, n),
             Gating::Gated(secondary) => {
-                self.activation.apply(top);
-                secondary.apply(bottom);
+                self.activation.apply_rows(top, n);
+                secondary.apply_rows(bottom, n);
                 for (t, g) in top.iter_mut().zip(bottom.iter()) {
                     *t *= g;
                 }
             }
             Gating::Blended(secondary) => {
-                let pre = &mut self.scratch[..b];
+                let pre = &mut self.scratch[..b * n];
                 pre.copy_from_slice(top);
-                self.activation.apply(top);
-                secondary.apply(bottom);
+                self.activation.apply_rows(top, n);
+                secondary.apply_rows(bottom, n);
                 for ((t, alpha), p) in top.iter_mut().zip(bottom.iter()).zip(pre.iter()) {
                     *t = alpha * *t + (1.0 - alpha) * p;
                 }
             }
         }
-        let activated: &[f32] = top;
+        let activated = Block::new(top, n);
 
-        let head_term: &[f32] = match &self.head1x1 {
+        let mut head = head.block_mut(n);
+        match &self.head1x1 {
             Some(h) => {
-                let out = &mut self.scratch[..head.len()];
-                h.apply(activated, out);
-                out
+                let rows = h.outputs();
+                let out = &mut self.scratch[..rows * n];
+                h.apply(activated, &mut BlockMut::new(out, n));
+                for (c, term) in out.chunks_exact(n).enumerate() {
+                    add(term, head.row(c));
+                }
             }
-            None => activated,
-        };
-        for (h, z) in head.iter_mut().zip(head_term) {
-            *h += z;
+            None => {
+                for c in 0..b {
+                    add(activated.row(c), head.row(c));
+                }
+            }
         }
 
-        output.copy_from_slice(input);
+        let residual = self.input.block(0, n);
+        for c in 0..self.conv.inputs {
+            output.row(c).copy_from_slice(residual.row(c));
+        }
         if let Some(l) = &self.layer1x1 {
             l.apply_add(activated, output);
         }

@@ -1,4 +1,5 @@
-//! Reading the flat weight list of a `.nam` file, and the 1×1 convolution (a dense layer).
+//! Reading the flat weight list of a `.nam` file, blocks of multi-channel audio, and the 1×1
+//! convolution (a dense layer) over a block.
 
 /// Hands out the file's weights in order. The caller checks the total count first, so
 /// [`Weights::take`] never runs out.
@@ -26,12 +27,75 @@ impl<'a> Weights<'a> {
     }
 }
 
-/// `y = W·x + b`: a 1×1 convolution, i.e. a dense layer applied to one frame.
-///
-/// The file stores `W` as `[out][in]` (PyTorch's layout); it is kept here as `[in][out]` so
-/// the inner loop runs over contiguous outputs and vectorises.
+/// `n` frames of a multi-channel signal, channel-major: channel `c` is the `n` samples at
+/// `c · stride`, in time order.
+#[derive(Clone, Copy)]
+pub(crate) struct Block<'a> {
+    data: &'a [f32],
+    stride: usize,
+    n: usize,
+}
+
+impl<'a> Block<'a> {
+    /// Channels stored back to back.
+    pub(crate) fn new(data: &'a [f32], n: usize) -> Self {
+        Self::strided(data, n, n)
+    }
+
+    pub(crate) fn strided(data: &'a [f32], stride: usize, n: usize) -> Self {
+        Self { data, stride, n }
+    }
+
+    #[inline]
+    pub(crate) fn row(&self, c: usize) -> &'a [f32] {
+        &self.data[c * self.stride..][..self.n]
+    }
+}
+
+/// A [`Block`] to write to.
+pub(crate) struct BlockMut<'a> {
+    data: &'a mut [f32],
+    stride: usize,
+    n: usize,
+}
+
+impl<'a> BlockMut<'a> {
+    /// Channels stored back to back.
+    pub(crate) fn new(data: &'a mut [f32], n: usize) -> Self {
+        Self::strided(data, n, n)
+    }
+
+    pub(crate) fn strided(data: &'a mut [f32], stride: usize, n: usize) -> Self {
+        Self { data, stride, n }
+    }
+
+    #[inline]
+    pub(crate) fn row(&mut self, c: usize) -> &mut [f32] {
+        &mut self.data[c * self.stride..][..self.n]
+    }
+}
+
+/// `y += a·x`.
+#[inline]
+pub(crate) fn axpy(a: f32, x: &[f32], y: &mut [f32]) {
+    for (y, &x) in y.iter_mut().zip(x) {
+        *y += a * x;
+    }
+}
+
+/// `y += x`.
+#[inline]
+pub(crate) fn add(x: &[f32], y: &mut [f32]) {
+    for (y, &x) in y.iter_mut().zip(x) {
+        *y += x;
+    }
+}
+
+/// `y = W·x + b`: a 1×1 convolution, i.e. a dense layer applied to each frame of a block.
 pub(crate) struct Dense {
+    inputs: usize,
     outputs: usize,
+    /// `[out][in]`, as the file stores it (PyTorch's layout).
     weight: Vec<f32>,
     /// Empty when the layer has no bias.
     bias: Vec<f32>,
@@ -44,8 +108,9 @@ impl Dense {
 
     pub(crate) fn read(w: &mut Weights, inputs: usize, outputs: usize, bias: bool) -> Self {
         Self {
+            inputs,
             outputs,
-            weight: transpose(w.take(inputs * outputs), outputs, inputs),
+            weight: w.take(inputs * outputs).to_vec(),
             bias: if bias {
                 w.take(outputs).to_vec()
             } else {
@@ -54,45 +119,38 @@ impl Dense {
         }
     }
 
+    pub(crate) fn outputs(&self) -> usize {
+        self.outputs
+    }
+
     /// `y = W·x + b`.
     #[inline]
-    pub(crate) fn apply(&self, x: &[f32], y: &mut [f32]) {
-        if self.bias.is_empty() {
-            y.fill(0.0);
-        } else {
-            y.copy_from_slice(&self.bias);
+    pub(crate) fn apply(&self, x: Block, y: &mut BlockMut) {
+        for o in 0..self.outputs {
+            let y_o = y.row(o);
+            y_o.fill(self.bias.get(o).copied().unwrap_or(0.0));
+            self.accumulate_row(o, x, y_o);
         }
-        accumulate(&self.weight, self.outputs, x, y);
     }
 
     /// `y += W·x + b`.
     #[inline]
-    pub(crate) fn apply_add(&self, x: &[f32], y: &mut [f32]) {
-        for (y, b) in y.iter_mut().zip(&self.bias) {
-            *y += b;
+    pub(crate) fn apply_add(&self, x: Block, y: &mut BlockMut) {
+        for o in 0..self.outputs {
+            let y_o = y.row(o);
+            if let Some(&b) = self.bias.get(o) {
+                y_o.iter_mut().for_each(|y| *y += b);
+            }
+            self.accumulate_row(o, x, y_o);
         }
-        accumulate(&self.weight, self.outputs, x, y);
     }
-}
 
-/// `y += W·x` with `W` stored as `[in][out]`.
-#[inline]
-pub(crate) fn accumulate(weight: &[f32], outputs: usize, x: &[f32], y: &mut [f32]) {
-    let y = &mut y[..outputs];
-    for (&xi, row) in x.iter().zip(weight.chunks_exact(outputs)) {
-        for (y, &w) in y.iter_mut().zip(row) {
-            *y += xi * w;
+    /// Output row `o` of `y += W·x`.
+    #[inline]
+    fn accumulate_row(&self, o: usize, x: Block, y_o: &mut [f32]) {
+        let row = &self.weight[o * self.inputs..][..self.inputs];
+        for (i, &w) in row.iter().enumerate() {
+            axpy(w, x.row(i), y_o);
         }
     }
-}
-
-/// Turns a row-major `rows × cols` matrix into a row-major `cols × rows` one.
-pub(crate) fn transpose(m: &[f32], rows: usize, cols: usize) -> Vec<f32> {
-    let mut t = vec![0.0; rows * cols];
-    for r in 0..rows {
-        for c in 0..cols {
-            t[c * rows + r] = m[r * cols + c];
-        }
-    }
-    t
 }
