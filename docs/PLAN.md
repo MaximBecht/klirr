@@ -250,6 +250,14 @@ rig whose model is not here opens with that node kept, unplugged and named, and 
 the file is added. The inspector has the model's levels and, for files that state theirs in
 dBu, a Calibrate button that works them out from the audio interface's own level.
 
+Stereo: the guitar, amps, cabinets and NAM models are mono; what comes after them can be
+stereo. A delay, reverb, mixer, EQ, gate or A/B-Y is mono or stereo as its *Channels* setting
+says. New delays, reverbs and mixers start in stereo, and so does a node that is put into a
+stereo cable; stored ones stay as they are, so old rigs sound the same. The Output is always
+stereo, and plays a mono cable on both sides. A stereo cable is drawn with two strands, and the
+inspector says when one goes into a mono jack, which makes both sides one. The amp view plays
+the default rig, which is mono.
+
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
 The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
@@ -272,7 +280,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   dip are chained and applied at once. Mono ↔ stereo converts at inputs (duplicate /
   average). Per-node bypass crossfades the first input to the first output over 10 ms, then
   parks (resets, stops running) the node. Device outputs are summed per channel, then one
-  safety limiter per channel. Chunks end exactly at the bottom of the dip and all ramps tick
+  safety limiter per pair of channels, which turns both down together so that the stereo image
+  stays put. Chunks end exactly at the bottom of the dip and all ramps tick
   per sample, so output stays independent of the host's block size.
 - **`klirr-rig`**: node types `input`, `gate`, `amp`, `cab`, `delay`, `reverb`, `eq`,
   `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `output`.
@@ -292,8 +301,14 @@ master glide starts one cabinet latency, 32 samples, earlier).
   and settled state in a compact form) and the worklet loads that in about 1 ms. The wasm is
   built with SIMD: it runs an A2 model in about 6 % of real time instead of 20 to 40 %.
 - There is one custom IR, and every cabinet has it, also one that a later patch adds.
-- Known gaps: reverb in stereo runs two identical tanks (no width yet); the hosts run in mono,
-  so the canvas does not offer stereo nodes or device channels yet.
+- **Stereo**: the hosts run the rig with one input and two output channels. On a device with
+  more outputs every pair plays left and right; a mono one plays both sides. The reverb's two
+  tanks hear the sum of both sides and have delays of different lengths, so one side answers on
+  both. The delay runs its lines side by side or, with `ping_pong`, to and fro. The mixer's
+  pans are balances: the middle is at full level, so panning never makes an input louder.
+- Known gaps: parallel paths are not aligned in time, so an amp (23 samples) next to a NAM model
+  (none at its own rate) partly cancel when mixed; the input is one device channel, so the canvas
+  does not offer device channels or a stereo input yet.
 
 ## 5. Hosting and cost (Cloudflare)
 
@@ -490,6 +505,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
 - [x] NAM models as amp and pedal nodes: a model library,
   resampling when the device rate differs, levels from the file's metadata
+- [x] Stereo: two output channels on the web and the desktop, stereo nodes on the canvas, pan,
+  a wide reverb, a ping-pong delay
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until
   then only `?rig` opens it
 

@@ -31,6 +31,12 @@ export function dial(v: number, max = 1): string {
   return ((v / max) * 10).toFixed(1);
 }
 
+/** A position between left (−1) and right (1), e.g. "L 30"; "C" in the middle. */
+export function pan(v: number): string {
+  const p = Math.round(Math.abs(v) * 100);
+  return p === 0 ? 'C' : `${v < 0 ? 'L' : 'R'} ${p}`;
+}
+
 /** Milliseconds below one second, seconds above. */
 export function time(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;

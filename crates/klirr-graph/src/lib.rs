@@ -24,7 +24,7 @@
 //!   always allowed: mono is duplicated into both channels, stereo is averaged into one.
 //! - Ports bound to a device channel ([`PortSpec::device`]) are not patched with cables: an
 //!   input-device port is fed from the host's input, and output-device ports are summed into
-//!   the host's output channels, each followed by one safety guard (a limiter).
+//!   the host's output channels, each pair of which passes one safety guard (a limiter).
 //! - A bypassed node crossfades its first input straight to its first output over
 //!   [`BYPASS_FADE_MS`] (the pedal's footswitch); its other outputs fade to silence.
 //!

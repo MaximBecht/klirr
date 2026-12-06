@@ -68,7 +68,7 @@ export function addNode(
     x: spec.at.x,
     y: spec.at.y,
     params: paramsFor(def, spec.params),
-    config: configFor(def, spec.config),
+    config: configFor(def, { ...def.newConfig, ...spec.config }),
     bypass: false,
   };
   return { ok: true, graph: { ...g, nodes: { ...g.nodes, [node.id]: node } }, node: node.id };

@@ -18,7 +18,7 @@ fn the_audio_thread_never_allocates() {
     let model = load_model(include_bytes!("boost.nam")).unwrap();
     control.models().insert("boost", model);
     let mut stereo = default_description();
-    for id in ["delay", "reverb", "output"] {
+    for id in ["delay", "reverb"] {
         stereo
             .node_mut(id)
             .unwrap()

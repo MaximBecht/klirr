@@ -30,7 +30,7 @@ use wasapi::{
 };
 
 use crate::devices::{DeviceInfo, DeviceList};
-use crate::duplex::{Processor, Stats};
+use crate::duplex::{Processor, Stats, device_sample};
 use crate::host::Options;
 
 /// The name `--host` takes.
@@ -547,7 +547,8 @@ impl Io {
         let budget = period as f32 / s.sample_rate as f32;
         // Capture packets are one period; room for two in case a wake-up came late.
         let mut captured = vec![0_u8; 2 * period * in_frame];
-        let mut mono = vec![0.0_f32; out_buffer];
+        let mut left = vec![0.0_f32; out_buffer];
+        let mut right = vec![0.0_f32; out_buffer];
         let mut out = vec![0_u8; out_buffer * out_frame];
 
         // The drivers' own figures, for the "reported" line: stream latency per endpoint,
@@ -623,10 +624,12 @@ impl Io {
             if step.write == 0 {
                 continue;
             }
-            processor.process(&mut mono[..step.write]);
+            processor.process(&mut left[..step.write], &mut right[..step.write]);
             let bytes = &mut out[..step.write * out_frame];
-            for (frame, &y) in bytes.chunks_exact_mut(out_frame).zip(&mono) {
-                for sample in frame.chunks_exact_mut(out_sample) {
+            let stereo = left.iter().zip(&right);
+            for (frame, (&l, &r)) in bytes.chunks_exact_mut(out_frame).zip(stereo) {
+                for (c, sample) in frame.chunks_exact_mut(out_sample).enumerate() {
+                    let y = device_sample(c, usize::from(s.output_channels), l, r);
                     self.output_encoding.encode(y, sample);
                 }
             }

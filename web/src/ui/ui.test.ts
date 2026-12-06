@@ -43,6 +43,7 @@ describe('formatting', () => {
     expect(fmt.gate(-96)).toBe('OFF');
     expect(fmt.gate(-70)).toBe(`${MINUS}70 dB`);
     expect(fmt.dial(0.65)).toBe('6.5');
+    expect([-1, -0.004, 0.3].map(fmt.pan)).toEqual(['L 100', 'C', 'R 30']);
     expect(fmt.time(300)).toBe('300 ms');
     expect(fmt.time(1250)).toBe('1.25 s');
     expect(fmt.peakDb(0)).toBe(-Infinity);

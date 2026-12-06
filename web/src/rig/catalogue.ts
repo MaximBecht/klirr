@@ -60,6 +60,10 @@ const tone = [
   own('treble_db', 'Treble', P.TrebleDb, 'dB'),
 ];
 
+/** The setting of a node that can be mono or stereo. */
+export const STEREO = 'stereo';
+const isStereo = (c: Config) => channels(c) === 2;
+
 /** Smallest and largest number of inputs of a mixer. */
 export const MIX_INPUTS = { min: 2, max: 4 } as const;
 
@@ -114,9 +118,11 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
       own('time_ms', 'Time', P.DelayTimeMs, 'ms'),
       own('feedback', 'Feedback', P.DelayFeedback),
       plain('mix', 'Mix', 0, 1, 0.35),
+      { ...plain('ping_pong', 'Echoes', 0, 1, 0), stepped: true, when: isStereo },
     ],
     defaultConfig: { stereo: false },
-    size: { w: 224, h: 176 },
+    newConfig: { stereo: true },
+    size: (c) => ({ w: 224, h: isStereo(c) ? 208 : 176 }),
   },
   {
     key: 'reverb',
@@ -129,6 +135,7 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
       plain('mix', 'Mix', 0, 1, 0.3),
     ],
     defaultConfig: { stereo: false },
+    newConfig: { stereo: true },
     size: { w: 224, h: 176 },
   },
   {
@@ -163,27 +170,39 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
       ),
       port('out', 'out', 'Out', channels(c)),
     ],
-    params: Array.from({ length: MIX_INPUTS.max }, (_, i) => ({
-      ...plain(
-        i === 0 ? 'in_db' : `in${String(i + 1)}_db`,
-        `In ${String(i + 1)}`,
-        -60,
-        12,
-        0,
-        'dB',
-      ),
-      when: (c: Config) => i < mixInputs(c),
-    })),
+    params: [
+      ...Array.from({ length: MIX_INPUTS.max }, (_, i) => ({
+        ...plain(
+          i === 0 ? 'in_db' : `in${String(i + 1)}_db`,
+          `In ${String(i + 1)}`,
+          -60,
+          12,
+          0,
+          'dB',
+        ),
+        when: (c: Config) => i < mixInputs(c),
+      })),
+      ...Array.from({ length: MIX_INPUTS.max }, (_, i) => ({
+        ...plain(i === 0 ? 'pan' : `pan${String(i + 1)}`, `Pan ${String(i + 1)}`, -1, 1, 0),
+        when: (c: Config) => isStereo(c) && i < mixInputs(c),
+      })),
+    ],
     defaultConfig: { stereo: false, inputs: 2 },
-    size: (c) => ({ w: 176, h: mixInputs(c) > 2 ? 240 : 144 }),
+    newConfig: { stereo: true },
+    size: (c) =>
+      isStereo(c)
+        ? // A row of levels, and one of pans.
+          { w: 48 + 64 * mixInputs(c), h: 240 }
+        : { w: 176, h: mixInputs(c) > 2 ? 240 : 144 },
   },
   {
     key: 'output',
     label: 'Output',
     category: 'output',
-    ports: (c) => [port('in', 'in', 'In', channels(c))],
+    // Always stereo: a mono cable plays on both sides.
+    ports: () => [port('in', 'in', 'In', 2)],
     params: [plain('level_db', 'Level', -60, 12, 0, 'dB')],
-    defaultConfig: { stereo: false, channel: 0 },
+    defaultConfig: { channel: 0 },
     size: { w: 112, h: 144 },
   },
 ];
@@ -239,6 +258,7 @@ export type Look =
 
 /** Shown from 0 to 10, as on an amp. */
 const dial = { kind: 'knob', format: fmt.dial, scale: 10 } as const;
+const pan: Look = { kind: 'knob', format: fmt.pan, scale: 100, bipolar: true };
 const bipolarDb: Look = { kind: 'knob', format: fmt.db, bipolar: true };
 
 const LOOKS: Readonly<Record<string, Look>> = {
@@ -262,6 +282,11 @@ const LOOKS: Readonly<Record<string, Look>> = {
   'eq.treble_db': bipolarDb,
   'nam.input_db': bipolarDb,
   'nam.output_db': bipolarDb,
+  'delay.ping_pong': { kind: 'buttons', names: ['Side by side', 'Ping-pong'] },
+  'mix.pan': pan,
+  'mix.pan2': pan,
+  'mix.pan3': pan,
+  'mix.pan4': pan,
   'split.mode': { kind: 'buttons', names: ['A', 'B', 'A+B'] },
 };
 
@@ -273,6 +298,11 @@ export function lookOf(type: string, param: ParamDef): Look {
 /** Whether the footswitch makes sense: a device, a splitter or a mixer has none. */
 export function canBypass(def: NodeTypeDef): boolean {
   return ['amp', 'cab', 'pedal'].includes(def.category);
+}
+
+/** Whether the user chooses between mono and stereo. Not for an input: the guitar is mono. */
+export function canBeStereo(def: NodeTypeDef): boolean {
+  return STEREO in def.defaultConfig && def.category !== 'input';
 }
 
 // ── The default rig ────────────────────────────────────────

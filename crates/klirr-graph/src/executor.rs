@@ -41,11 +41,16 @@ impl fmt::Debug for Executor {
 }
 
 impl Executor {
-    /// An executor with an empty graph (silence) for `device_inputs` input channels and one
-    /// output channel per entry of `guards`: the safety processor (one mono input, one mono
-    /// output) each output channel passes last. Allocates.
-    pub fn new(sample_rate: f32, device_inputs: usize, guards: Vec<Box<dyn Processor>>) -> Self {
-        let outputs = guards.len();
+    /// An executor with an empty graph (silence) for `device_inputs` input and
+    /// `device_outputs` output channels. `guards` are the safety processors the output passes
+    /// last, one for each pair of output channels (one stereo input, one stereo output; mono
+    /// for a last channel without a partner). Allocates.
+    pub fn new(
+        sample_rate: f32,
+        device_inputs: usize,
+        device_outputs: usize,
+        guards: Vec<Box<dyn Processor>>,
+    ) -> Self {
         Self {
             topology: Topology::empty(),
             pending: None,
@@ -53,8 +58,8 @@ impl Executor {
             dip: Ramp::new(1.0, REPATCH_FADE_MS, sample_rate),
             guards,
             device_in: vec![vec![0.0; BLOCK]; device_inputs],
-            device_out: vec![vec![0.0; BLOCK]; outputs],
-            guard_out: vec![0.0; BLOCK],
+            device_out: vec![vec![0.0; BLOCK]; device_outputs],
+            guard_out: vec![0.0; 2 * BLOCK],
             zeros: vec![0.0; BLOCK],
             gains: vec![0.0; BLOCK],
             dip_gains: vec![1.0; BLOCK],
@@ -226,7 +231,7 @@ impl Executor {
         })
     }
 
-    /// The safety processors, one per device output channel.
+    /// The safety processors, one per pair of device output channels.
     pub fn guards_mut(&mut self) -> impl Iterator<Item = &mut dyn Processor> {
         self.guards
             .iter_mut()
@@ -394,22 +399,34 @@ impl Executor {
                 *g = self.dip.tick();
             }
         }
-        for (c, out) in outputs.iter_mut().enumerate() {
-            let out = &mut out[offset..offset + n];
-            let Some(summed) = self.device_out.get(c) else {
-                out.fill(0.0);
-                continue;
-            };
-            let source: &[f32] = match self.guards.get_mut(c) {
-                Some(guard) => {
+        for (guard, summed) in self.guards.iter_mut().zip(self.device_out.chunks_mut(2)) {
+            let (l, r) = self.guard_out.split_at_mut(BLOCK);
+            match summed {
+                [left, right] => {
                     guard.process(
-                        &[Bus::mono(&summed[..n])],
-                        &mut [BusMut::mono(&mut self.guard_out[..n])],
+                        &[Bus::stereo(&left[..n], &right[..n])],
+                        &mut [BusMut::stereo(&mut l[..n], &mut r[..n])],
                         n,
                     );
-                    &self.guard_out[..n]
+                    right[..n].copy_from_slice(&r[..n]);
+                    left[..n].copy_from_slice(&l[..n]);
                 }
-                None => &summed[..n],
+                [mono] => {
+                    guard.process(
+                        &[Bus::mono(&mono[..n])],
+                        &mut [BusMut::mono(&mut l[..n])],
+                        n,
+                    );
+                    mono[..n].copy_from_slice(&l[..n]);
+                }
+                _ => {}
+            }
+        }
+        for (c, out) in outputs.iter_mut().enumerate() {
+            let out = &mut out[offset..offset + n];
+            let Some(source) = self.device_out.get(c).map(|s| &s[..n]) else {
+                out.fill(0.0);
+                continue;
             };
             if dip_moving {
                 for ((o, &x), &g) in out.iter_mut().zip(source).zip(&self.dip_gains[..n]) {

@@ -115,7 +115,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
 
     const input = inputs[0];
     const source = input?.[this.inputChannel] ?? input?.[0];
-    const result = this.dsp.process(source, first.length);
+    const [left, right] = this.dsp.process(source, first.length);
     if (this.probe) {
       const running = this.probe.process(source, first);
       for (let c = 1; c < out.length; c++) out[c]?.set(first);
@@ -127,7 +127,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
         if (done) this.post({ type: 'latency-result', result: done });
       }
     } else {
-      for (let c = 0; c < out.length; c++) out[c]?.set(result);
+      first.set(left);
+      out[1]?.set(right);
     }
 
     this.framesSinceMeters += first.length;

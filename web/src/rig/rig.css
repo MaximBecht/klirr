@@ -429,6 +429,17 @@
   box-shadow: 0 1px 4px #000c;
   cursor: crosshair;
 }
+/* Two rings, as a stereo plug has. */
+.rig-jack--stereo {
+  background: radial-gradient(
+    circle,
+    #050506 0 24%,
+    #8b8b9a 28% 36%,
+    #050506 40% 46%,
+    #8b8b9a 50% 58%,
+    #3a3a46 62%
+  );
+}
 /* Easier to hit than it looks. */
 .rig-jack::before {
   content: '';
@@ -525,6 +536,21 @@
 }
 .rig-cable:hover .rig-cable-shine {
   stroke-opacity: 0.6;
+}
+/* Two strands, side by side. */
+.rig-cable.is-stereo .rig-cable-edge {
+  stroke-width: 11;
+}
+.rig-cable.is-stereo .rig-cable-core {
+  stroke-width: 8;
+}
+.rig-cable.is-stereo .rig-cable-shine {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 2;
+}
+.rig-cable.is-stereo:hover .rig-cable-shine {
+  stroke-opacity: 1;
 }
 .rig-cable.is-selected .rig-cable-edge {
   stroke: var(--text-hi);

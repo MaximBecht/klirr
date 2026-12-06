@@ -12,8 +12,8 @@
 //! ## Protocol
 //!
 //! 1. `klirr_init(sample_rate)` creates the rig (allocates).
-//! 2. `klirr_input_ptr()` / `klirr_output_ptr()` give the addresses of two `f32` buffers of
-//!    `klirr_max_block()` samples. They never move, but the memory's `ArrayBuffer` is replaced
+//! 2. `klirr_input_ptr()` and `klirr_output_ptr(channel)` (0 = left, 1 = right) give the
+//!    addresses of `f32` buffers of `klirr_max_block()` samples. They never move, but the memory's `ArrayBuffer` is replaced
 //!    whenever memory grows, so JavaScript must refresh its typed-array views when
 //!    `memory.buffer` changes.
 //! 3. Per audio block: write the input samples, call `klirr_process(len)`, read the output.
@@ -81,6 +81,9 @@ use klirr_rig::{Rig, RigControl};
 /// the headroom covers configurable render sizes.
 pub const MAX_BLOCK: usize = 2048;
 
+/// Output channels: left and right.
+pub const OUTPUTS: usize = 2;
+
 /// Number of values written by [`klirr_take_meters`].
 pub const METER_COUNT: usize = 6;
 
@@ -88,7 +91,7 @@ struct State {
     rig: Rig,
     control: RigControl,
     input: Vec<f32>,
-    output: Vec<f32>,
+    output: [Vec<f32>; OUTPUTS],
     meters: [f32; METER_COUNT],
     ir: Vec<f32>,
 }
@@ -121,12 +124,12 @@ pub extern "C" fn klirr_init(sample_rate: f32) -> u32 {
     if !(sample_rate.is_finite() && sample_rate >= 8000.0) {
         return 0;
     }
-    let (rig, control) = Rig::with_control(sample_rate);
+    let (rig, control) = Rig::with_channels(sample_rate, 1, OUTPUTS);
     let state = State {
         rig,
         control,
         input: vec![0.0; MAX_BLOCK],
-        output: vec![0.0; MAX_BLOCK],
+        output: std::array::from_fn(|_| vec![0.0; MAX_BLOCK]),
         meters: [0.0; METER_COUNT],
         ir: Vec::new(),
     };
@@ -148,21 +151,28 @@ pub extern "C" fn klirr_input_ptr() -> *mut f32 {
     with_state(std::ptr::null_mut(), |s| s.input.as_mut_ptr())
 }
 
-/// Address of the output buffer ([`MAX_BLOCK`] samples), or null before init.
+/// Address of the output buffer of `channel` (0 = left, 1 = right; [`MAX_BLOCK`] samples), or
+/// null before init or for another channel.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn klirr_output_ptr() -> *mut f32 {
-    with_state(std::ptr::null_mut(), |s| s.output.as_mut_ptr())
+pub extern "C" fn klirr_output_ptr(channel: u32) -> *mut f32 {
+    with_state(std::ptr::null_mut(), |s| {
+        s.output
+            .get_mut(channel as usize)
+            .map_or(std::ptr::null_mut(), |o| o.as_mut_ptr())
+    })
 }
 
-/// Processes the first `len` samples of the input buffer into the output buffer.
+/// Processes the first `len` samples of the input buffer into the output buffers.
 /// `len` is capped at [`MAX_BLOCK`]. Real-time safe.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn klirr_process(len: u32) {
     with_state((), |s| {
         let n = (len as usize).min(MAX_BLOCK);
-        s.rig.process(&s.input[..n], &mut s.output[..n]);
+        let [left, right] = &mut s.output;
+        s.rig
+            .process_channels(&[&s.input[..n]], &mut [&mut left[..n], &mut right[..n]]);
     });
 }
 
@@ -588,9 +598,15 @@ mod tests {
         for block in input.chunks(128) {
             write(klirr_input_ptr(), block);
             klirr_process(block.len() as u32);
-            got.extend(read(klirr_output_ptr(), block.len()));
+            got.extend(read(klirr_output_ptr(0), block.len()));
+            // The default rig is mono: it plays the same on both sides.
+            assert_eq!(
+                read(klirr_output_ptr(1), block.len()),
+                got[got.len() - 128..]
+            );
         }
         assert_eq!(got, expected);
+        assert!(klirr_output_ptr(2).is_null());
 
         let meters = read(klirr_take_meters(), METER_COUNT);
         assert!(
@@ -633,7 +649,7 @@ mod tests {
                 .collect();
             write(klirr_input_ptr(), &g);
             klirr_process(128);
-            out = read(klirr_output_ptr(), 128);
+            out = read(klirr_output_ptr(0), 128);
         }
         let meters = read(klirr_take_meters(), METER_COUNT);
         assert!((meters[4] - 196.0).abs() < 0.1, "pitch {}", meters[4]);
@@ -685,7 +701,7 @@ mod tests {
     fn run_block(value: f32) -> Vec<f32> {
         write(klirr_input_ptr(), &[value; 128]);
         klirr_process(128);
-        read(klirr_output_ptr(), 128)
+        read(klirr_output_ptr(0), 128)
     }
 
     #[test]

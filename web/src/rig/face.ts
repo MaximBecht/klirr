@@ -156,10 +156,13 @@ export class NodeFace {
     for (const dir of ['in', 'out'] as const) {
       const side = ports.filter((p) => p.dir === dir);
       side.forEach((p, i) => {
+        const stereo = p.channels === 2;
         const jack = el('button', `rig-jack rig-jack--${dir}`);
+        jack.classList.toggle('rig-jack--stereo', stereo);
         jack.type = 'button';
         jack.dataset.port = p.id;
-        jack.setAttribute('aria-label', `${name}, ${dir === 'in' ? 'input' : 'output'} ${p.label}`);
+        const what = `${name}, ${dir === 'in' ? 'input' : 'output'} ${p.label}`;
+        jack.setAttribute('aria-label', stereo ? `${what}, stereo` : what);
         // As `jackPosition` in the graph's geometry has it.
         const y = NODE_HEADER + JACK_SPACING * (i + 0.5);
         jack.style.left = `${dir === 'in' ? 0 : width}px`;
