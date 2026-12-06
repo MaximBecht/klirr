@@ -18,6 +18,7 @@ tauri-build = { version = "2.5", features = [] }
 
 [dependencies]
 klirr-dsp = { path = "../../crates/klirr-dsp" }
+klirr-rig = { path = "../../crates/klirr-rig" }
 klirr-native = { path = "../../crates/klirr-native" }
 os_info = { version = "3.15", default-features = false }
 serde = { version = "1", features = ["derive"] }

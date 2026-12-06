@@ -151,12 +151,19 @@ impl Param {
     /// Clamps (and for stepped parameters rounds) `value` into range.
     /// Returns `None` for NaN, which callers ignore.
     pub fn sanitise(self, value: f32) -> Option<f32> {
+        self.info().sanitise(value)
+    }
+}
+
+impl ParamInfo {
+    /// Clamps (and for stepped parameters rounds) `value` into range.
+    /// Returns `None` for NaN, which callers ignore.
+    pub fn sanitise(&self, value: f32) -> Option<f32> {
         if value.is_nan() {
             return None;
         }
-        let info = self.info();
-        let v = value.clamp(info.min, info.max);
-        Some(if info.stepped { v.round() } else { v })
+        let v = value.clamp(self.min, self.max);
+        Some(if self.stepped { v.round() } else { v })
     }
 }
 

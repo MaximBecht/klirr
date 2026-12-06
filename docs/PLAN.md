@@ -80,7 +80,9 @@ Every row has a regression test in `crates/klirr-dsp/tests/regressions.rs`.
 klirr/
 ├── crates/
 │   ├── klirr-dsp/        # Pure Rust DSP core: no I/O, no allocation while processing
-│   ├── klirr-wasm/       # C-ABI exports of the core for the AudioWorklet
+│   ├── klirr-graph/      # Generic real-time graph executor (nodes, cables, re-patching)
+│   ├── klirr-rig/        # Node catalogue: the DSP stages as rig nodes; the default rig
+│   ├── klirr-wasm/       # C-ABI exports of the rig for the AudioWorklet
 │   ├── klirr-native/     # Native audio host (cpal); the desktop app's audio side
 │   └── klirr-asio/       # Opens an ASIO driver's own control panel (cpal has none)
 ├── web/                  # Vite + TypeScript UI, AudioWorklet host; also the desktop UI
@@ -209,8 +211,8 @@ Layers, each tested on its own:
 web/src/graph/      editor core (pure TypeScript, no DOM, no audio): model, connection rules,
                     model switching, lanes, undo, signal order, clipboard, auto-align, geometry
 web/src/rig/        the canvas: node faces, jacks, cables, lanes (to come)
-crates/klirr-graph  real-time executor: runs a flat graph without allocating (to come)
-crates/klirr-rig    the factory nodes, built from klirr-dsp stages (to come)
+crates/klirr-graph  real-time executor: runs a flat graph without allocating (section 4.7)
+crates/klirr-rig    the factory nodes, built from klirr-dsp stages (section 4.7)
 ```
 
 The editor hands the engine a flat graph (`flatten` in `web/src/graph/order.ts`): the nodes on
@@ -218,6 +220,45 @@ a path from an Input to an Output, in signal order, with every cable resolved to
 Nodes off every such path are "unplugged": drawn dimmed, not processed. Stored graphs, presets
 and clipboard snippets are read defensively: broken entries are dropped or repaired, and a
 node whose type this machine lacks (a model file that is not here) is kept with its cables.
+
+### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
+
+The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
+reverb → output` that hosts (wasm, desktop) run instead of `klirr_dsp::Engine`. The global
+parameters still drive it, by node id, so the current UI works unchanged. `Engine` stays as
+it was; a test checks that the default rig sounds the same (within float rounding: the amp
+node owns the master volume, which now comes before the cabinet instead of after it, so a
+master glide starts one cabinet latency, 32 samples, earlier).
+
+- **`klirr-graph`** knows nothing about amps. A `Factory` declares node types (ports with
+  1 or 2 channels; parameters by name) and builds `Processor`s. The `Patcher` (off the audio
+  thread) parses the flat JSON description the editor sends, re-validates everything (ids,
+  types, ports and directions, one cable per jack, no loops, ≤ 64 nodes, finite parameter
+  values), sorts it (Kahn, ties by list order), drops nodes that are not on a path from a
+  device input to a device output, builds the processors of new nodes and preallocates all
+  buffers. The `Executor` (audio thread) swaps the topology after a 5 ms dip to silence and
+  fades back in over 5 ms; nodes keeping id, type and configuration keep their processor
+  (state survives a cable edit), and the old topology with removed processors comes back
+  through `take_retired` to be freed off the audio thread. Patches that arrive during the
+  dip are chained and applied at once. Mono ↔ stereo converts at inputs (duplicate /
+  average). Per-node bypass crossfades the first input to the first output over 10 ms, then
+  parks (resets, stops running) the node. Device outputs are summed per channel, then one
+  safety limiter per channel. Chunks end exactly at the bottom of the dip and all ramps tick
+  per sample, so output stays independent of the host's block size.
+- **`klirr-rig`**: node types `input`, `gate`, `amp`, `cab`, `delay`, `reverb`, `eq`,
+  `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `output`.
+  Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it;
+  parameters only change its sound. `catalogue_json()` exports the table for the web UI to
+  mirror (PR 3 adds the Vitest check against the real wasm). Amp and cabinet are mono.
+- Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,
+  `klirr_set_node_bypass`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
+  `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
+  `set_node_param` and `set_node_bypass` commands; the controller remembers the graph (with
+  node changes) for the next start.
+- Known gaps, for the next PRs: the custom IR goes to the node with id `cab` (else the first
+  cabinet) and is not carried to a cabinet that a re-patch creates; the desktop's reported
+  engine latency is taken at start, not after a re-patch; reverb in stereo runs two
+  identical tanks (no width yet).
 
 ## 5. Hosting and cost (Cloudflare)
 
@@ -405,7 +446,7 @@ node whose type this machine lacks (a model file that is not here) is kept with 
 ### Phase 5 — Rig graph (section 4.6)
 - [x] Editor core (`web/src/graph/`): model, connection rules, model switching, lanes,
   undo, signal order, clipboard, auto-align, geometry; Vitest coverage
-- [ ] Engine: `klirr-graph` executor and `klirr-rig` factory nodes; the default rig sounds
+- [x] Engine: `klirr-graph` executor and `klirr-rig` factory nodes; the default rig sounds
   exactly like today's chain; wasm and desktop bridges take a graph
 - [ ] Canvas: node faces, knob-styled cables with plug-in animation, inspector, Tidy up,
   copy and paste, undo; presets store graphs (old presets become the default rig); the

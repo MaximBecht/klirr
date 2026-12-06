@@ -2107,6 +2107,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "klirr-dsp",
  "klirr-native",
+ "klirr-rig",
  "os_info",
  "serde",
  "serde_json",
@@ -2121,6 +2122,14 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "hound",
  "realfft",
+]
+
+[[package]]
+name = "klirr-graph"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2140,8 +2149,21 @@ dependencies = [
  "hound",
  "klirr-asio",
  "klirr-dsp",
+ "klirr-graph",
+ "klirr-rig",
  "rtrb",
  "wasapi",
+]
+
+[[package]]
+name = "klirr-rig"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "klirr-dsp",
+ "klirr-graph",
+ "serde",
+ "serde_json",
+ "stats_alloc",
 ]
 
 [[package]]
@@ -2149,6 +2171,7 @@ name = "klirr-wasm"
 version = "0.1.0-alpha.1"
 dependencies = [
  "klirr-dsp",
+ "klirr-rig",
 ]
 
 [[package]]
@@ -3742,6 +3765,12 @@ name = "static_vcruntime"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+
+[[package]]
+name = "stats_alloc"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c0e04424e733e69714ca1bbb9204c1a57f09f5493439520f9f68c132ad25eec"
 
 [[package]]
 name = "strength_reduce"

@@ -1,0 +1,577 @@
+//! The processors behind the node types, each built from a `klirr-dsp` stage.
+//!
+//! Every smoother ticks once per sample, whatever the channel count, and every stage runs
+//! per sample, so a node's output does not depend on the block size.
+
+use klirr_dsp::amp::AmpStage;
+use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr, IrError, prepare_custom_ir};
+use klirr_dsp::delay::Delay;
+use klirr_dsp::gate::{Gate, OFF_DB};
+use klirr_dsp::limiter::Limiter;
+use klirr_dsp::reverb::Reverb;
+use klirr_dsp::smooth::Smoothed;
+use klirr_dsp::tone::ToneStack;
+use klirr_dsp::tuner::{Pitch, Tuner};
+use klirr_dsp::util::db_to_gain;
+use klirr_dsp::{Channel, ParamInfo};
+use klirr_graph::{Bus, BusMut, Processor};
+
+use crate::catalogue::{NodeKind, Shape};
+
+const GAIN_SMOOTH_MS: f32 = 20.0;
+const SWITCH_FADE_MS: f32 = 10.0;
+
+/// Builds the processor for `kind` (parameters not yet set).
+pub(crate) fn build(kind: NodeKind, shape: &Shape, sample_rate: f32) -> Box<dyn Processor> {
+    let sr = sample_rate;
+    let ch = shape.channels();
+    match kind {
+        NodeKind::Input => Box::new(InputNode::new(kind.params(shape), sr)),
+        NodeKind::Gate => Box::new(GateNode {
+            gate: Gate::new(OFF_DB, sr),
+        }),
+        NodeKind::Amp => Box::new(AmpNode::new(kind.params(shape), sr)),
+        NodeKind::Cab => Box::new(CabNode {
+            cabinet: CabinetStage::new(Cabinet::Combo1x12, sr),
+            sample_rate: sr,
+        }),
+        NodeKind::Delay => Box::new(DelayNode {
+            delays: (0..ch).map(|_| Delay::new(sr)).collect(),
+            values: [300.0, 0.35, 0.35],
+            info: kind.params(shape),
+        }),
+        NodeKind::Reverb => Box::new(ReverbNode {
+            reverbs: (0..ch).map(|_| Reverb::new(sr)).collect(),
+            values: [0.5, 0.5, 0.3],
+            info: kind.params(shape),
+        }),
+        NodeKind::Eq => Box::new(EqNode {
+            tones: (0..ch).map(|_| ToneStack::new(sr)).collect(),
+            values: [0.0; 3],
+            info: kind.params(shape),
+        }),
+        NodeKind::Split => Box::new(SplitNode {
+            gains: [
+                Smoothed::new(1.0, SWITCH_FADE_MS, sr),
+                Smoothed::new(1.0, SWITCH_FADE_MS, sr),
+            ],
+        }),
+        NodeKind::Mix => Box::new(MixNode {
+            levels: (0..shape.inputs)
+                .map(|_| Smoothed::new(1.0, GAIN_SMOOTH_MS, sr))
+                .collect(),
+            info: kind.params(shape),
+        }),
+        NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
+    }
+}
+
+/// Clamps a value with the parameter's range; None for NaN or an unknown index.
+fn sanitise(info: &[ParamInfo], index: usize, value: f32) -> Option<f32> {
+    info.get(index)?.sanitise(value)
+}
+
+/// Runs a mono stage over every channel of a node with one stage per channel.
+fn per_channel<S>(
+    stages: &mut [S],
+    inputs: &[Bus<'_>],
+    outputs: &mut [BusMut<'_>],
+    frames: usize,
+    mut f: impl FnMut(&mut S, f32) -> f32,
+) {
+    let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+        return;
+    };
+    for (ch, stage) in stages.iter_mut().enumerate() {
+        let x = input.channel(ch);
+        let y = output.channel_mut(ch);
+        for i in 0..frames {
+            y[i] = f(stage, x[i]);
+        }
+    }
+}
+
+/// The device input: trim, peak meter and the tuner.
+pub struct InputNode {
+    info: Vec<ParamInfo>,
+    trim: Smoothed,
+    peak: f32,
+    tuner: Tuner,
+}
+
+impl InputNode {
+    fn new(info: Vec<ParamInfo>, sample_rate: f32) -> Self {
+        Self {
+            info,
+            trim: Smoothed::new(1.0, GAIN_SMOOTH_MS, sample_rate),
+            peak: 0.0,
+            tuner: Tuner::new(sample_rate),
+        }
+    }
+
+    /// Peak level after the trim since the last call, linear.
+    pub fn take_peak(&mut self) -> f32 {
+        std::mem::take(&mut self.peak)
+    }
+
+    /// The tuner, which listens to the trimmed input (both channels averaged in stereo).
+    pub fn tuner(&mut self) -> &mut Tuner {
+        &mut self.tuner
+    }
+
+    /// The tuner's reading.
+    pub fn pitch(&self) -> Option<Pitch> {
+        self.tuner.pitch()
+    }
+}
+
+impl Processor for InputNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let (l_in, r_in) = (input.channel(0), input.channel(1));
+        let (l_out, mut r_out) = output.split();
+        for i in 0..frames {
+            let g = self.trim.tick();
+            let l = l_in[i] * g;
+            l_out[i] = l;
+            let (level, mono) = match r_out.as_deref_mut() {
+                Some(r_out) => {
+                    let r = r_in[i] * g;
+                    r_out[i] = r;
+                    (l.abs().max(r.abs()), (l + r) * 0.5)
+                }
+                None => (l.abs(), l),
+            };
+            self.peak = self.peak.max(level);
+            self.tuner.process(mono);
+        }
+    }
+
+    fn reset(&mut self) {
+        let t = self.trim.target();
+        self.trim.set_immediate(t);
+        self.peak = 0.0;
+        self.tuner.reset();
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(v) = sanitise(&self.info, index, value) {
+            self.trim.set_target(db_to_gain(v));
+        }
+    }
+}
+
+/// The noise gate. In stereo both channels share one detector, so the image stays put.
+pub struct GateNode {
+    gate: Gate,
+}
+
+impl GateNode {
+    /// Whether the gate is open.
+    pub fn is_open(&self) -> bool {
+        self.gate.is_open()
+    }
+}
+
+impl Processor for GateNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let (l_in, r_in) = (input.channel(0), input.channel(1));
+        match output.split() {
+            (l_out, None) => {
+                for i in 0..frames {
+                    l_out[i] = self.gate.process(l_in[i]);
+                }
+            }
+            (l_out, Some(r_out)) => {
+                for i in 0..frames {
+                    self.gate.process(l_in[i].abs().max(r_in[i].abs()));
+                    let g = self.gate.gain();
+                    l_out[i] = l_in[i] * g;
+                    r_out[i] = r_in[i] * g;
+                }
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.gate.reset();
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if index == 0 && !value.is_nan() {
+            self.gate.set_threshold_db(value.clamp(OFF_DB, -20.0));
+        }
+    }
+}
+
+/// The amp head: 70 Hz high-pass, the three channels (crossfaded), tone stack and master.
+pub struct AmpNode {
+    info: Vec<ParamInfo>,
+    amp: AmpStage,
+    tone: ToneStack,
+    master: Smoothed,
+    /// Bass, mid, treble in dB.
+    eq: [f32; 3],
+}
+
+impl AmpNode {
+    fn new(info: Vec<ParamInfo>, sample_rate: f32) -> Self {
+        Self {
+            info,
+            amp: AmpStage::new(sample_rate),
+            tone: ToneStack::new(sample_rate),
+            master: Smoothed::new(1.0, GAIN_SMOOTH_MS, sample_rate),
+            eq: [0.0; 3],
+        }
+    }
+}
+
+impl Processor for AmpNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let x = input.channel(0);
+        let y = output.channel_mut(0);
+        for i in 0..frames {
+            let toned = self.tone.process(self.amp.process(x[i]));
+            y[i] = toned * self.master.tick();
+        }
+    }
+
+    fn reset(&mut self) {
+        self.amp.reset();
+        self.tone.reset();
+        let t = self.master.target();
+        self.master.set_immediate(t);
+    }
+
+    fn latency(&self) -> usize {
+        AmpStage::LATENCY
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        match index {
+            0 => self.amp.select(Channel::from_value(v)),
+            1 => self.amp.set_gain(v),
+            2..=4 => {
+                self.eq[index - 2] = v;
+                self.tone.set_gains_db(self.eq[0], self.eq[1], self.eq[2]);
+            }
+            _ => self.master.set_target(db_to_gain(v)),
+        }
+    }
+}
+
+/// The speaker cabinet.
+pub struct CabNode {
+    cabinet: CabinetStage,
+    sample_rate: f32,
+}
+
+impl CabNode {
+    /// Loads a custom impulse response (mono samples at `ir_sample_rate`). **Allocates.**
+    ///
+    /// # Errors
+    ///
+    /// If the impulse response is unusable.
+    pub fn load_custom_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), IrError> {
+        let ir = prepare_custom_ir(samples, ir_sample_rate, self.sample_rate)?;
+        self.cabinet.set_custom_ir(&ir);
+        Ok(())
+    }
+
+    /// Exchanges the custom IR with `ir` (prepared for this sample rate); afterwards `ir`
+    /// holds the previous one. Real-time safe. False, and nothing changes, for an IR prepared
+    /// for another rate.
+    pub fn swap_custom_ir(&mut self, ir: &mut CustomIr) -> bool {
+        if ir.sample_rate() != self.sample_rate {
+            return false;
+        }
+        self.cabinet.swap_custom_ir(ir);
+        true
+    }
+}
+
+impl Processor for CabNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        per_channel(
+            std::slice::from_mut(&mut self.cabinet),
+            inputs,
+            outputs,
+            frames,
+            CabinetStage::process,
+        );
+    }
+
+    fn reset(&mut self) {
+        self.cabinet.reset();
+    }
+
+    fn latency(&self) -> usize {
+        CabinetStage::LATENCY
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if index == 0 && !value.is_nan() {
+            self.cabinet
+                .select(Cabinet::from_value(value.clamp(0.0, 3.0)));
+        }
+    }
+}
+
+/// The delay pedal (one delay line per channel).
+pub struct DelayNode {
+    delays: Vec<Delay>,
+    /// Time (ms), feedback, mix.
+    values: [f32; 3],
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for DelayNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        per_channel(&mut self.delays, inputs, outputs, frames, Delay::process);
+    }
+
+    fn reset(&mut self) {
+        for d in &mut self.delays {
+            d.reset();
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        self.values[index] = v;
+        let [t, f, m] = self.values;
+        for d in &mut self.delays {
+            d.set(t, f, m);
+        }
+    }
+}
+
+/// The reverb pedal (one reverb per channel).
+pub struct ReverbNode {
+    reverbs: Vec<Reverb>,
+    /// Size, damping, mix.
+    values: [f32; 3],
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for ReverbNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        per_channel(&mut self.reverbs, inputs, outputs, frames, Reverb::process);
+    }
+
+    fn reset(&mut self) {
+        for r in &mut self.reverbs {
+            r.reset();
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        self.values[index] = v;
+        let [s, d, m] = self.values;
+        for r in &mut self.reverbs {
+            r.set(s, d, m);
+        }
+    }
+}
+
+/// The three-band EQ pedal.
+pub struct EqNode {
+    tones: Vec<ToneStack>,
+    values: [f32; 3],
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for EqNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        per_channel(&mut self.tones, inputs, outputs, frames, ToneStack::process);
+    }
+
+    fn reset(&mut self) {
+        for t in &mut self.tones {
+            t.reset();
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        self.values[index] = v;
+        let [b, m, t] = self.values;
+        for tone in &mut self.tones {
+            tone.set_gains_db(b, m, t);
+        }
+    }
+}
+
+/// The A/B-Y box: `mode` 0 sends to A, 1 to B, 2 to both; switching fades.
+pub struct SplitNode {
+    gains: [Smoothed; 2],
+}
+
+impl Processor for SplitNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(input) = inputs.first() else { return };
+        for i in 0..frames {
+            let g = [self.gains[0].tick(), self.gains[1].tick()];
+            for (out, g) in outputs.iter_mut().zip(g) {
+                for ch in 0..out.channels() {
+                    out.channel_mut(ch)[i] = input.channel(ch)[i] * g;
+                }
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        for g in &mut self.gains {
+            let t = g.target();
+            g.set_immediate(t);
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if index != 0 || value.is_nan() {
+            return;
+        }
+        let (a, b) = match value.round().clamp(0.0, 2.0) as u32 {
+            0 => (1.0, 0.0),
+            1 => (0.0, 1.0),
+            _ => (1.0, 1.0),
+        };
+        self.gains[0].set_target(a);
+        self.gains[1].set_target(b);
+    }
+}
+
+/// The mixer: the sum of its inputs, each with a level.
+pub struct MixNode {
+    levels: Vec<Smoothed>,
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for MixNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(output) = outputs.first_mut() else {
+            return;
+        };
+        let channels = output.channels();
+        for i in 0..frames {
+            let mut sum = [0.0_f32; 2];
+            for (input, level) in inputs.iter().zip(self.levels.iter_mut()) {
+                let g = level.tick();
+                for (ch, s) in sum.iter_mut().enumerate().take(channels) {
+                    *s += input.channel(ch)[i] * g;
+                }
+            }
+            for (ch, s) in sum.iter().enumerate().take(channels) {
+                output.channel_mut(ch)[i] = *s;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        for l in &mut self.levels {
+            let t = l.target();
+            l.set_immediate(t);
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let (Some(v), Some(level)) = (
+            sanitise(&self.info, index, value),
+            self.levels.get_mut(index),
+        ) {
+            level.set_target(db_to_gain(v));
+        }
+    }
+}
+
+/// The device output: level and peak meter.
+pub struct OutputNode {
+    info: Vec<ParamInfo>,
+    level: Smoothed,
+    peak: f32,
+}
+
+impl OutputNode {
+    fn new(info: Vec<ParamInfo>, sample_rate: f32) -> Self {
+        Self {
+            info,
+            level: Smoothed::new(1.0, GAIN_SMOOTH_MS, sample_rate),
+            peak: 0.0,
+        }
+    }
+
+    /// Peak level since the last call, linear.
+    pub fn take_peak(&mut self) -> f32 {
+        std::mem::take(&mut self.peak)
+    }
+}
+
+impl Processor for OutputNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let (l_in, r_in) = (input.channel(0), input.channel(1));
+        let (l_out, mut r_out) = output.split();
+        for i in 0..frames {
+            let g = self.level.tick();
+            l_out[i] = l_in[i] * g;
+            let mut level = l_out[i].abs();
+            if let Some(r_out) = r_out.as_deref_mut() {
+                r_out[i] = r_in[i] * g;
+                level = level.max(r_out[i].abs());
+            }
+            self.peak = self.peak.max(level);
+        }
+    }
+
+    fn reset(&mut self) {
+        let t = self.level.target();
+        self.level.set_immediate(t);
+        self.peak = 0.0;
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(v) = sanitise(&self.info, index, value) {
+            self.level.set_target(db_to_gain(v));
+        }
+    }
+}
+
+/// The safety limiter after each device output channel (not a node).
+pub struct SafetyLimiter(pub Limiter);
+
+impl Processor for SafetyLimiter {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+            return;
+        };
+        let x = input.channel(0);
+        let y = output.channel_mut(0);
+        for i in 0..frames {
+            y[i] = self.0.process(x[i]);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}

@@ -161,7 +161,7 @@ fn describe_failure(e: MeasureError) -> &'static str {
 
 fn measure(args: &Args) -> Result<(), Box<dyn Error>> {
     println!("Klirr native latency measurement");
-    let mut duplex = Duplex::open(&args.options, |_| {})?;
+    let mut duplex = Duplex::open(&args.options, |_, _| {})?;
     print_info(&duplex, args.options.channel);
     std::thread::sleep(WARMUP);
 
@@ -267,7 +267,7 @@ fn play(args: &Args) -> Result<(), Box<dyn Error>> {
 
     println!("Klirr native: playing");
     let mut ir_error = None;
-    let duplex = Duplex::open(&args.options, |engine| {
+    let duplex = Duplex::open(&args.options, |engine, _| {
         if let Some((samples, rate)) = &ir {
             ir_error = engine.load_custom_ir(samples, *rate as f32).err();
         }

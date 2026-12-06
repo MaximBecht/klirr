@@ -8,6 +8,7 @@
 use crate::biquad::{Biquad, Coeffs};
 use crate::oversample::{FACTOR, Oversampler4x};
 use crate::shaper::{AdaaTanh, curve_value};
+use crate::smooth::Smoothed;
 use crate::util::db_to_gain;
 
 /// The amp channel.
@@ -209,5 +210,120 @@ impl AmpChannel {
         }
         let y = self.oversampler.downsample(block);
         self.dc.process(y) * makeup
+    }
+}
+
+const GAIN_SMOOTH_MS: f32 = 20.0;
+const CHANNEL_CROSSFADE_MS: f32 = 10.0;
+/// A newly selected channel first runs silently for this long, so its filters have settled
+/// before it becomes audible (otherwise the switch would click).
+const CHANNEL_WARMUP_MS: f32 = 10.0;
+/// High-pass before the amp; individual channels add tighter filters of their own.
+pub const INPUT_HIGHPASS_HZ: f32 = 70.0;
+
+/// The amp section on its own: a 70 Hz high-pass, the three channels with a crossfade (and a
+/// silent warm-up of the channel that is coming in) and the gain knob.
+///
+/// Used by [`crate::Engine`] and by the amp node of the rig graph.
+#[derive(Clone, Debug)]
+pub struct AmpStage {
+    highpass: Biquad,
+    channels: [AmpChannel; 3],
+    weights: [Smoothed; 3],
+    active: usize,
+    /// Channel being warmed up before the crossfade, with the samples left.
+    pending: Option<(usize, u32)>,
+    warmup_samples: u32,
+    gain: Smoothed,
+}
+
+impl AmpStage {
+    /// Creates the stage on the clean channel at gain 0.5. Allocates.
+    pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate;
+        let mut stage = Self {
+            highpass: Biquad::new(Coeffs::highpass(INPUT_HIGHPASS_HZ, 0.6, sr)),
+            channels: Channel::ALL.map(|c| AmpChannel::new(c, sr)),
+            weights: std::array::from_fn(|_| Smoothed::new(0.0, CHANNEL_CROSSFADE_MS, sr)),
+            active: 0,
+            pending: None,
+            warmup_samples: (CHANNEL_WARMUP_MS / 1000.0 * sr) as u32,
+            gain: Smoothed::new(0.5, GAIN_SMOOTH_MS, sr),
+        };
+        stage.activate(0);
+        stage
+    }
+
+    /// Latency in samples (the oversampling filters).
+    pub const LATENCY: usize = crate::oversample::LATENCY;
+
+    /// Selects a channel. The new channel warms up silently, then crossfades in.
+    pub fn select(&mut self, channel: Channel) {
+        let channel = channel as usize;
+        if channel == self.active {
+            self.pending = None;
+        } else if self.weights[channel].value() > 0.0 {
+            // Still audible from a recent switch: its state is warm, crossfade right away.
+            self.pending = None;
+            self.activate(channel);
+        } else {
+            self.channels[channel].reset();
+            self.pending = Some((channel, self.warmup_samples));
+        }
+    }
+
+    fn activate(&mut self, channel: usize) {
+        self.active = channel;
+        for (i, w) in self.weights.iter_mut().enumerate() {
+            w.set_target(if i == channel { 1.0 } else { 0.0 });
+        }
+    }
+
+    /// Sets the gain (drive) knob, 0 – 1. The change glides.
+    pub fn set_gain(&mut self, gain: f32) {
+        self.gain.set_target(gain);
+    }
+
+    /// Clears the state, finishes a pending channel switch and jumps to the targets.
+    pub fn reset(&mut self) {
+        if let Some((channel, _)) = self.pending.take() {
+            self.activate(channel);
+        }
+        for s in self.weights.iter_mut().chain([&mut self.gain]) {
+            let t = s.target();
+            s.set_immediate(t);
+        }
+        self.highpass.reset();
+        for c in &mut self.channels {
+            c.reset();
+        }
+    }
+
+    /// Processes one sample.
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let filtered = self.highpass.process(x);
+        let gain = self.gain.tick();
+        let mut amp = 0.0;
+        for (channel, weight) in self.channels.iter_mut().zip(self.weights.iter_mut()) {
+            if weight.value() == 0.0 && weight.target() == 0.0 {
+                continue;
+            }
+            let w = weight.tick();
+            let (drive, makeup) = channel.drive_and_makeup(gain);
+            amp += w * channel.process(filtered, drive, makeup);
+        }
+        if let Some((index, left)) = self.pending {
+            let channel = &mut self.channels[index];
+            let (drive, makeup) = channel.drive_and_makeup(gain);
+            channel.process(filtered, drive, makeup); // silent warm-up
+            if left <= 1 {
+                self.pending = None;
+                self.activate(index);
+            } else {
+                self.pending = Some((index, left - 1));
+            }
+        }
+        amp
     }
 }
