@@ -709,7 +709,19 @@ export class RigCanvas {
 
   private bindKeys(): void {
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || elsewhere(e.target)) return;
+      if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        // Never the browser's, which would open its search: not from a field either, where the
+        // key means nothing else.
+        e.preventDefault();
+        if (isPanelOpen()) return;
+        // What was typed into the field counts, before the field goes.
+        if (isField(e.target)) e.target.blur();
+        if (e.shiftKey) this.editor.ungroup();
+        else this.editor.group();
+        return;
+      }
+      if (elsewhere(e.target)) return;
       if (this.onKey(e)) e.preventDefault();
     });
     const copy = (e: ClipboardEvent) => {
@@ -746,10 +758,6 @@ export class RigCanvas {
         case 'a':
           editor.selectAll();
           return true;
-        case 'g':
-          if (e.shiftKey) editor.ungroup();
-          else editor.group();
-          return true;
       }
       return false;
     }
@@ -782,7 +790,14 @@ const ARROWS: Readonly<Record<string, Point>> = {
 
 /** Whether keys and clipboard belong to something else: a text field, an open panel. */
 function elsewhere(target: EventTarget | null): boolean {
-  if (target instanceof Element && target.closest('input, textarea, select')) return true;
+  return isField(target) || isPanelOpen();
+}
+
+function isField(target: EventTarget | null): target is HTMLElement {
+  return target instanceof HTMLElement && target.matches('input, textarea, select');
+}
+
+function isPanelOpen(): boolean {
   return document.querySelector(':popover-open') !== null;
 }
 

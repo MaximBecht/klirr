@@ -619,3 +619,40 @@ test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }
   await expect(menu.getByText('Front')).toHaveCount(0);
   await expect(lane(other, 'Front')).toHaveCount(1);
 });
+
+test('the browser never gets Ctrl+G, which would open its search', async ({ app: page }) => {
+  await openRig(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { leaked: number };
+    w.leaked = 0;
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'g' && !e.defaultPrevented) w.leaked++;
+    });
+  });
+  const leaked = () => page.evaluate(() => (window as unknown as { leaked: number }).leaked);
+  const lanes = page.locator('.rig-lane-front');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+
+  // From a menu on a node.
+  await node(page, 'Cabinet').locator('.rig-title').click();
+  await node(page, 'Cabinet').locator('select').focus();
+  await page.keyboard.press('Control+g');
+  await expect(lanes).toHaveCount(1);
+
+  // From a field, whose text is kept; and back.
+  await inspector.getByLabel('Name').fill('Speaker');
+  await page.keyboard.press('Control+g');
+  await expect(lane(page, 'Speaker')).toHaveCount(1);
+  await expect(lanes).toHaveCount(2);
+  await inspector.getByLabel('Name').focus();
+  await page.keyboard.press('Control+Shift+g');
+  await expect(lanes).toHaveCount(1);
+
+  // With nothing selected, and behind an open panel, it does nothing.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+g');
+  await page.getByRole('button', { name: 'HELP' }).click();
+  await page.keyboard.press('Control+g');
+  await expect(lanes).toHaveCount(1);
+  expect(await leaked()).toBe(0);
+});
