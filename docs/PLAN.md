@@ -189,7 +189,39 @@ high-gain stage measures around −22 dB.
   a short fade-out, normalise. The result is neutral (measurement mic) and can be shipped with
   the project.
 
-### 4.6 Rig graph executor (`klirr-graph`, `klirr-rig`)
+### 4.6 Rig graph
+
+The fixed chain of section 4.2 becomes the default of a **rig**: a graph of nodes patched with
+cables, the way guitarists build a pedalboard. Input, pedal, amp, cab, utility and Output
+nodes have jacks; a cable runs from an output jack to an input jack.
+
+| Topic | Decision |
+|---|---|
+| Jacks | **One cable per jack**, like real gear. Parallel paths use a Split (A/B-Y) node and a Mix node. Mono and stereo jacks connect freely; the engine up- or down-mixes |
+| Loops | None: a cable that would feed a signal back into itself is refused. A node type lists which inputs feed which outputs, so an amp's effects loop (send → pedals → return) is not taken for one |
+| Models | A node switches models within its category (another amp, another pedal). A cable stays only on a jack the new model also has (same id, direction and kind); others come out. Switching never plugs a cable in |
+| Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine |
+| Copy and paste | Ctrl+C / Ctrl+V on nodes and lanes, also between graphs and tabs (versioned JSON on the system clipboard). Only cables wholly inside the copy come along |
+| Auto-align | "Tidy up" lays every chain out left to right in signal order (longest-path columns, rows ordered to keep cables from crossing), lane by lane from the inside out, on a 16 px grid |
+| Limits | 64 nodes per graph, so the engine can size everything up front |
+
+Layers, each tested on its own:
+
+```
+web/src/graph/      editor core (pure TypeScript, no DOM, no audio): model, connection rules,
+                    model switching, lanes, undo, signal order, clipboard, auto-align, geometry
+web/src/rig/        the canvas: node faces, jacks, cables, lanes (to come)
+crates/klirr-graph  real-time executor: runs a flat graph without allocating (section 4.7)
+crates/klirr-rig    the factory nodes, built from klirr-dsp stages (section 4.7)
+```
+
+The editor hands the engine a flat graph (`flatten` in `web/src/graph/order.ts`): the nodes on
+a path from an Input to an Output, in signal order, with every cable resolved to node jacks.
+Nodes off every such path are "unplugged": drawn dimmed, not processed. Stored graphs, presets
+and clipboard snippets are read defensively: broken entries are dropped or repaired, and a
+node whose type this machine lacks (a model file that is not here) is kept with its cables.
+
+### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
 The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
 reverb → output` that hosts (wasm, desktop) run instead of `klirr_dsp::Engine`. The global
@@ -411,6 +443,18 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [ ] Download button on the site (with the product page, Phase 3)
 - [ ] Code signing (SignPath for Windows; Apple notarisation)
 
+### Phase 5 — Rig graph (section 4.6)
+- [x] Editor core (`web/src/graph/`): model, connection rules, model switching, lanes,
+  undo, signal order, clipboard, auto-align, geometry; Vitest coverage
+- [x] Engine: `klirr-graph` executor and `klirr-rig` factory nodes; the default rig sounds
+  exactly like today's chain; wasm and desktop bridges take a graph
+- [ ] Canvas: node faces, knob-styled cables with plug-in animation, inspector, Tidy up,
+  copy and paste, undo; presets store graphs (old presets become the default rig); the
+  desktop window becomes resizable
+- [ ] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
+- [ ] NAM models as amp and pedal nodes (after the NAM loader is merged): a model library,
+  resampling when the device rate differs, levels from the file's metadata
+
 ### Later ideas
 - Presets: local presets are in (saved by name; browser storage on the web, the settings
   file on the desktop). Next: preset files to export and import, optionally sharing via a
@@ -418,6 +462,16 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - Tuner: first version is in (pitch detection in `klirr-dsp`, reported with the meters;
   tuner panel with tunings, reference pitch and mute). Next: test with a real guitar on
   both platforms, then decide on extras (strobe view, reference tones, flats)
+- NAM models: prototype in `crates/klirr-nam` (pure Rust, no dependency on `klirr-dsp`):
+  loads `.nam` files of format 0.5 to 0.7 (WaveNet A1 and A2, LSTM, `SlimmableContainer` with
+  A2's Full and Lite sizes) and runs them per sample without allocating. Checked against
+  NeuralAmpModelerCore 0.6 on its example models (A1, A2 Full and Lite, LSTM, containers):
+  within float rounding (−87 dB or better); synthetic models are tested against an
+  independent reference in CI. Not supported yet: grouped convolutions, FiLM, conditioning
+  models, slimmable layer arrays (none used by A1 or A2). Speed: A1 standard about 9 % of one
+  core, A2 Full about 12 % (the core runs A2 about twice as fast; block processing would
+  help). Next: speed up A2, measure in WebAssembly, then load a model in place of the amp
+  channel (sample-rate handling, input/output levels, size control, UI)
 - IR reverb, more amp voicings, your own recorded cabinet IRs
 - TypeScript 7 once typescript-eslint supports it (planned for 7.1). 7.0 passes typecheck,
   tests, build and smoke test, but has no API for typescript-eslint; Dependabot skips 7.0.x.

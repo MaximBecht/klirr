@@ -1,0 +1,102 @@
+// The node types a graph can hold. The app registers them; the graph core knows none itself.
+
+import type { Config, ConfigValue, PortSpec, Size } from './types';
+
+/**
+ * What a node is, for the editor: Input and Output nodes start and end chains, the others
+ * sit in between. A node switches models only within its category.
+ */
+export type Category = 'input' | 'output' | 'amp' | 'pedal' | 'cab' | 'utility';
+
+export interface ParamDef {
+  /** Stable machine name, as stored in graphs and sent to the engine. */
+  name: string;
+  label: string;
+  min: number;
+  max: number;
+  default: number;
+  unit: string;
+  /** Takes only whole numbers (selectors, switches). */
+  stepped: boolean;
+}
+
+export interface NodeTypeDef {
+  /** Stable key, as stored in graphs. */
+  key: string;
+  /** Name shown on the node and in menus. */
+  label: string;
+  category: Category;
+  /** The jacks, which may depend on the node's config (mono/stereo, number of inputs). */
+  ports: (config: Config) => readonly PortSpec[];
+  params: readonly ParamDef[];
+  /**
+   * Which inputs feed which outputs, as `[input id, output id]` pairs. Leave out when every
+   * input feeds every output (most nodes). An amp with an effects loop lists `in` → `send`,
+   * `in` → `out` and `return` → `out`.
+   */
+  routes?: readonly (readonly [string, string])[];
+  /** Every config key the type uses, with its default. */
+  defaultConfig: Config;
+  /** Size of the node's face; when absent, `geometry.nodeSize` picks one. */
+  size?: Size;
+}
+
+export class Catalogue {
+  private readonly types = new Map<string, NodeTypeDef>();
+
+  constructor(defs: readonly NodeTypeDef[] = []) {
+    for (const d of defs) this.register(d);
+  }
+
+  /** Adds a type, or replaces the one with the same key (a model list that changed). */
+  register(def: NodeTypeDef): void {
+    this.types.set(def.key, def);
+  }
+
+  unregister(key: string): void {
+    this.types.delete(key);
+  }
+
+  get(key: string): NodeTypeDef | undefined {
+    return this.types.get(key);
+  }
+
+  /** Types of a category, in registration order: the menu a node switches models from. */
+  inCategory(category: Category): NodeTypeDef[] {
+    return [...this.types.values()].filter((d) => d.category === category);
+  }
+
+  all(): NodeTypeDef[] {
+    return [...this.types.values()];
+  }
+}
+
+/** A value clamped to the parameter's range (and rounded if stepped); NaN gives the default. */
+export function sanitiseParam(def: ParamDef, value: number): number {
+  if (Number.isNaN(value)) return def.default;
+  const v = Math.min(def.max, Math.max(def.min, value));
+  return def.stepped ? Math.round(v) : v;
+}
+
+/** Every parameter of `def`, taken from `from` where it has a usable value, else the default. */
+export function paramsFor(
+  def: NodeTypeDef,
+  from: Readonly<Record<string, number>> = {},
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of def.params) {
+    const v = from[p.name];
+    out[p.name] = typeof v === 'number' ? sanitiseParam(p, v) : p.default;
+  }
+  return out;
+}
+
+/** Every config key of `def`, taken from `from` where the type matches the default's. */
+export function configFor(def: NodeTypeDef, from: Config = {}): Record<string, ConfigValue> {
+  const out: Record<string, ConfigValue> = {};
+  for (const [key, dflt] of Object.entries(def.defaultConfig)) {
+    const v = from[key];
+    out[key] = v !== undefined && typeof v === typeof dflt ? v : dflt;
+  }
+  return out;
+}
