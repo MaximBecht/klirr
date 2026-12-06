@@ -306,9 +306,14 @@ master glide starts one cabinet latency, 32 samples, earlier).
   tanks hear the sum of both sides and have delays of different lengths, so one side answers on
   both. The delay runs its lines side by side or, with `ping_pong`, to and fro. The mixer's
   pans are balances: the middle is at full level, so panning never makes an input louder.
-- Known gaps: parallel paths are not aligned in time, so an amp (23 samples) next to a NAM model
-  (none at its own rate) partly cancel when mixed; the input is one device channel, so the canvas
-  does not offer device channels or a stereo input yet.
+- **Parallel paths** play in time with each other: where they meet (a mixer, several outputs) the
+  executor delays the faster ones until the slowest arrives, so that an amp (23 samples) next to
+  a NAM model (none at its own rate) does not partly cancel. The patcher sizes the delays for
+  the case that no node is bypassed; a bypass changes them with a 10 ms crossfade, in step with
+  its own. The rig's latency stays that of its slowest path, also while an A/B-Y box plays only
+  the faster one. A delay or a flipped polarity that is in a NAM capture itself stays.
+- Known gaps: the input is one device channel, so the canvas does not offer device channels or a
+  stereo input yet.
 
 ## 5. Hosting and cost (Cloudflare)
 

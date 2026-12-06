@@ -250,6 +250,9 @@ impl Executor {
                 p.reset();
             }
         }
+        for a in &mut self.topology.aligns {
+            a.reset();
+        }
         for g in &mut self.guards {
             g.reset();
         }
@@ -312,6 +315,7 @@ impl Executor {
             outputs,
             buffers,
             downmix,
+            aligns,
         } = topology;
         let device = |c: usize| -> &[f32] { device_in.get(c).map_or(&zeros[..n], |b| &b[..n]) };
         for node in nodes.iter_mut() {
@@ -367,6 +371,12 @@ impl Executor {
                 };
             }
             run_node(node, &ins[..n_in], &mut outs[..n_out], n, gains);
+            for k in node.outputs.clone() {
+                // Every output has one cable at most, so nobody else hears the delay.
+                if let Some(a) = outputs[k].align {
+                    aligns[a].process(&mut buffers[k], n);
+                }
+            }
         }
 
         for d in device_out.iter_mut() {
@@ -472,26 +482,37 @@ impl Executor {
         }
         if swapped {
             self.update_latency();
+            for a in &mut self.topology.aligns {
+                a.settle();
+            }
             self.generation += 1;
         }
     }
 
+    /// Works out when the signal gets where, and delays the faster of the paths that meet.
     fn update_latency(&mut self) {
         let Topology {
             nodes,
             inputs,
             outputs,
+            aligns,
             ..
         } = &mut self.topology;
         let mut total = 0;
         for i in 0..nodes.len() {
-            let mut at_input = 0;
-            for port in &inputs[nodes[i].inputs.clone()] {
-                if let Source::Port { index, .. } = port.source {
-                    let owner = nodes[..i].partition_point(|n| n.outputs.end <= index);
-                    if let Some(n) = nodes.get(owner) {
-                        at_input = at_input.max(n.latency);
-                    }
+            // The ports that feed the node, with their latencies.
+            let before = &nodes[..i];
+            let sources = inputs[nodes[i].inputs.clone()].iter().filter_map(|port| {
+                let Source::Port { index, .. } = port.source else {
+                    return None;
+                };
+                let owner = before.partition_point(|n| n.outputs.end <= index);
+                Some((index, before.get(owner)?.latency))
+            });
+            let at_input = sources.clone().map(|s| s.1).max().unwrap_or(0);
+            for (port, latency) in sources {
+                if let Some(a) = outputs[port].align {
+                    aligns[a].set(at_input - latency);
                 }
             }
             let node = &mut nodes[i];
@@ -506,6 +527,13 @@ impl Executor {
                 .any(|p| p.device.is_some())
             {
                 total = total.max(node.latency);
+            }
+        }
+        for node in nodes.iter() {
+            for port in &outputs[node.outputs.clone()] {
+                if let (Some(_), Some(a)) = (port.device, port.align) {
+                    aligns[a].set(total - node.latency);
+                }
             }
         }
         self.latency = total;
