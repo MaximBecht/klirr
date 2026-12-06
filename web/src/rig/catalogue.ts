@@ -18,6 +18,7 @@ import {
   randomId,
 } from '../graph';
 import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, spec } from '../params';
+import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import * as fmt from '../ui/format';
 import type { KnobOptions } from '../ui/knob';
 
@@ -191,6 +192,40 @@ export function rigCatalogue(): Catalogue {
   return new Catalogue(RIG_TYPES);
 }
 
+/** The node type of a NAM model: a pedal if the file says it is one, else an amp. */
+export function namType(model: ModelInfo): NodeTypeDef {
+  return {
+    key: NAM_PREFIX + model.id,
+    label: model.name,
+    category: model.gearType === 'pedal' ? 'pedal' : 'amp',
+    ports: () => inOut({}),
+    params: [
+      plain('input_db', 'Input', -24, 24, 0, 'dB'),
+      plain('output_db', 'Output', -24, 24, 0, 'dB'),
+    ],
+    defaultConfig: {},
+    fixedConfig: { name: model.name },
+    size: { w: 192, h: 176 },
+  };
+}
+
+/** Whether a node plays a NAM model. */
+export function isNam(type: string): boolean {
+  return type.startsWith(NAM_PREFIX);
+}
+
+/** What a node is called, also if its type is missing. */
+export function nameOf(cat: Catalogue, node: GraphNode): string {
+  const { name } = node.config;
+  const own = isNam(node.type) && typeof name === 'string' && name !== '' ? name : node.type;
+  return cat.get(node.type)?.label ?? own;
+}
+
+/** Why a node whose type is missing cannot play. */
+export function missingNote(type: string): string {
+  return isNam(type) ? 'This NAM model is not here' : 'Not available here';
+}
+
 // ── Looks ──────────────────────────────────────────────────
 
 /** How a parameter is shown: as a knob, or as a choice between named positions. */
@@ -225,11 +260,14 @@ const LOOKS: Readonly<Record<string, Look>> = {
   'eq.bass_db': bipolarDb,
   'eq.mid_db': bipolarDb,
   'eq.treble_db': bipolarDb,
+  'nam.input_db': bipolarDb,
+  'nam.output_db': bipolarDb,
   'split.mode': { kind: 'buttons', names: ['A', 'B', 'A+B'] },
 };
 
 export function lookOf(type: string, param: ParamDef): Look {
-  return LOOKS[`${type}.${param.name}`] ?? { kind: 'knob', format: fmt.level };
+  const key = isNam(type) ? 'nam' : type;
+  return LOOKS[`${key}.${param.name}`] ?? { kind: 'knob', format: fmt.level };
 }
 
 /** Whether the footswitch makes sense: a device, a splitter or a mixer has none. */

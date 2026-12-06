@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 klirr-dsp = { path = "../klirr-dsp" }
 klirr-graph = { path = "../klirr-graph" }
+klirr-nam = { path = "../klirr-nam" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

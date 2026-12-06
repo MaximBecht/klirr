@@ -1,9 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { KlirrDsp, instantiate, readText, writeText, type KlirrExports } from '../audio/dsp';
-import { activeParams, configFor, flatten, liveNodes, type Config } from '../graph';
+import {
+  activeParams,
+  configFor,
+  flatten,
+  liveNodes,
+  type Config,
+  type NodeTypeDef,
+} from '../graph';
+import { modelInfo } from '../models/types';
 import { P, defaults } from '../params';
-import { MIX_INPUTS, RIG_TYPES, defaultRig, rigCatalogue, withoutCustomIr } from './catalogue';
+import {
+  MIX_INPUTS,
+  RIG_TYPES,
+  defaultRig,
+  namType,
+  rigCatalogue,
+  withoutCustomIr,
+} from './catalogue';
 
 const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -39,6 +54,10 @@ function expectSame(x: KlirrExports, key: string, config: Config): void {
   const theirs = engineType(x, key, config);
   expect(def.label).toBe(theirs.label);
   expect(def.category).toBe(theirs.category);
+  expectSameShape(def, theirs, config);
+}
+
+function expectSameShape(def: NodeTypeDef, theirs: EngineType, config: Config): void {
   expect(def.defaultConfig).toEqual(
     Object.fromEntries(theirs.config.map((c) => [c.key, c.default])),
   );
@@ -49,7 +68,7 @@ function expectSame(x: KlirrExports, key: string, config: Config): void {
   expect(ours.map((p) => p.name)).toEqual(theirs.params.map((p) => p.name));
   ours.forEach((p, i) => {
     const q = theirs.params[i];
-    const name = `${key}.${p.name}`;
+    const name = `${def.key}.${p.name}`;
     expect(p.min, name).toBeCloseTo(q?.min ?? NaN, 5);
     expect(p.max, name).toBeCloseTo(q?.max ?? NaN, 5);
     expect(p.default, name).toBeCloseTo(q?.default ?? NaN, 5);
@@ -64,6 +83,16 @@ describe('rig catalogue', () => {
     const { types } = JSON.parse(text(x)) as { types: EngineType[] };
     expect(RIG_TYPES.map((d) => d.key)).toEqual(types.map((t) => t.type));
     for (const def of RIG_TYPES) expectSame(x, def.key, def.defaultConfig);
+  });
+
+  it('matches the engine for NAM models', async () => {
+    const x = await instantiate(wasm);
+    const model = modelInfo({ id: 'a'.repeat(32), name: 'Plexi', gearType: 'amp_cab' });
+    if (!model) throw new Error('no model');
+    const def = namType(model);
+    expectSameShape(def, engineType(x, def.key, {}), {});
+    expect(def.category).toBe('amp');
+    expect(namType({ ...model, gearType: 'pedal' }).category).toBe('pedal');
   });
 
   it('matches the engine in stereo and with every number of inputs', async () => {

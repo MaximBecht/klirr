@@ -82,6 +82,7 @@ klirr/
 │   ├── klirr-dsp/        # Pure Rust DSP core: no I/O, no allocation while processing
 │   ├── klirr-graph/      # Generic real-time graph executor (nodes, cables, re-patching)
 │   ├── klirr-rig/        # Node catalogue: the DSP stages as rig nodes; the default rig
+│   ├── klirr-nam/        # Neural Amp Modeler (.nam) models: loading and playback
 │   ├── klirr-wasm/       # C-ABI exports of the rig for the AudioWorklet
 │   ├── klirr-native/     # Native audio host (cpal); the desktop app's audio side
 │   └── klirr-asio/       # Opens an ASIO driver's own control panel (cpal has none)
@@ -241,6 +242,14 @@ input jack stays where it was, and the rig closes up around it, to move apart ag
 opens. Saved lanes form a library, kept next to the presets, and are in the Add menu of every
 rig.
 
+NAM models are nodes too. A `.nam` file comes in by dropping it on the canvas or through the
+Add menu, and is an amp or a pedal as its `gear_type` says. The models form a **library**: on the
+web in IndexedDB, on the desktop a folder the user can choose, whose files Klirr never changes
+or deletes. A model goes by the hash of its file, so a rig finds it again under any file name. A
+rig whose model is not here opens with that node kept, unplugged and named, and plays once
+the file is added. The inspector has the model's levels and, for files that state theirs in
+dBu, a Calibrate button that works them out from the audio interface's own level.
+
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
 The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
@@ -275,6 +284,13 @@ master glide starts one cabinet latency, 32 samples, earlier).
   `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
   `set_node_param` and `set_node_bypass` commands; the controller remembers the graph (with
   node changes) for the next start.
+- **NAM nodes** (`nam:<model id>`) are not in the catalogue: the types depend on the models the
+  host has put into the rig's `ModelStore`. A model runs at its own sample rate, through a
+  resampler (`klirr_dsp::resample`) if the device's differs. Amps are brought to a common
+  loudness (−18 dB) from the file's metadata; pedals play as captured. Parsing a file takes too
+  long for the audio thread, where the browser's wasm runs, so the page **prepares** it (weights
+  and settled state in a compact form) and the worklet loads that in about 1 ms. The wasm is
+  built with SIMD: it runs an A2 model in about 6 % of real time instead of 20 to 40 %.
 - There is one custom IR, and every cabinet has it, also one that a later patch adds.
 - Known gaps: reverb in stereo runs two identical tanks (no width yet); the hosts run in mono,
   so the canvas does not offer stereo nodes or device channels yet.
@@ -472,7 +488,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] Presets on the canvas store rigs (amp presets open as the default rig)
 - [ ] The desktop window becomes resizable
 - [x] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
-- [ ] NAM models as amp and pedal nodes (after the NAM loader is merged): a model library,
+- [x] NAM models as amp and pedal nodes: a model library,
   resampling when the device rate differs, levels from the file's metadata
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until
   then only `?rig` opens it
@@ -484,16 +500,15 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - Tuner: first version is in (pitch detection in `klirr-dsp`, reported with the meters;
   tuner panel with tunings, reference pitch and mute). Next: test with a real guitar on
   both platforms, then decide on extras (strobe view, reference tones, flats)
-- NAM models: prototype in `crates/klirr-nam` (pure Rust, no dependency on `klirr-dsp`):
-  loads `.nam` files of format 0.5 to 0.7 (WaveNet A1 and A2, LSTM, `SlimmableContainer` with
+- NAM models (nodes on the rig canvas, section 4.6): `crates/klirr-nam` (pure Rust, no
+  dependency on `klirr-dsp`) loads `.nam` files of format 0.5 to 0.7 (WaveNet A1 and A2, LSTM, `SlimmableContainer` with
   A2's Full and Lite sizes) and runs them per sample without allocating. Checked against
   NeuralAmpModelerCore 0.6 on its example models (A1, A2 Full and Lite, LSTM, containers):
   within float rounding (−87 dB or better); synthetic models are tested against an
   independent reference in CI. Not supported yet: grouped convolutions, FiLM, conditioning
   models, slimmable layer arrays (none used by A1 or A2). Speed: A1 standard about 9 % of one
   core, A2 Full about 12 % (the core runs A2 about twice as fast; block processing would
-  help). Next: speed up A2, measure in WebAssembly, then load a model in place of the amp
-  channel (sample-rate handling, input/output levels, size control, UI)
+  help). Next: speed up A2, a choice of A2's size
 - IR reverb, more amp voicings, your own recorded cabinet IRs
 - TypeScript 7 once typescript-eslint supports it (planned for 7.1). 7.0 passes typecheck,
   tests, build and smoke test, but has no API for typescript-eslint; Dependabot skips 7.0.x.

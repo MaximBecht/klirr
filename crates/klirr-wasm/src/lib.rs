@@ -56,6 +56,20 @@
 //! 13. `klirr_collect()` frees the graphs a re-patch replaced. Call it from the message
 //!     handler now and then; `klirr_set_topology` does it too.
 //!
+//! ### NAM models
+//!
+//! Loading a `.nam` file takes too long for the audio thread. So the main thread does it, in an
+//! instance of its own (no `klirr_init` needed), and the worklet gets the result.
+//!
+//! 14. On the main thread, with a file's bytes in the text buffer: `klirr_model_info(len)` loads
+//!     it as a test and leaves what it is (`klirr_rig::ModelInfo`) as JSON text;
+//!     `klirr_model_prepare(len)` leaves the bytes for the worklet in place of text. Both
+//!     return the length, or 0 with the reason as text if the file cannot be played.
+//! 15. In the worklet, `klirr_model_load(id_len, len)`: the text buffer holds the model's id,
+//!     then the prepared bytes. Node type `nam:` + id plays it from then on. Returns 0 on
+//!     success, otherwise an error code ([`ERR_TEXT`], [`ERR_MODEL`],
+//!     [`ERR_NOT_INITIALISED`]) with the reason as text. Allocates.
+//!
 //! Every function is a no-op (or returns 0 / null / NaN) before `klirr_init`.
 
 use std::cell::RefCell;
@@ -276,12 +290,15 @@ pub extern "C" fn klirr_ir_load(ir_sample_rate: f32) -> u32 {
     })
 }
 
-/// Returned by [`klirr_ir_load`] and [`klirr_set_topology`] before [`klirr_init`].
+/// Returned by [`klirr_ir_load`], [`klirr_set_topology`] and [`klirr_model_load`] before
+/// [`klirr_init`].
 pub const ERR_NOT_INITIALISED: u32 = 100;
-/// Returned by [`klirr_set_topology`] for text that is not UTF-8.
+/// Returned by [`klirr_set_topology`] and [`klirr_model_load`] for text that is not UTF-8.
 pub const ERR_TEXT: u32 = 101;
 /// Returned by [`klirr_set_topology`] for an invalid graph description.
 pub const ERR_GRAPH: u32 = 102;
+/// Returned by [`klirr_model_load`] for a model that cannot be played.
+pub const ERR_MODEL: u32 = 103;
 
 /// Makes room for `len` bytes of text and returns the address to write them to (null for
 /// `len` = 0). **Allocates.** Works before init.
@@ -315,24 +332,53 @@ pub extern "C" fn klirr_text_len() -> u32 {
 
 /// The first `a` bytes of the text buffer and the `b` after them, as strings.
 fn read_text<R>(a: u32, b: u32, f: impl FnOnce(Option<(&str, &str)>) -> R) -> R {
-    TEXT.with(|t| {
-        let t = t.borrow();
-        let (a, b) = (a as usize, b as usize);
-        let parts = t.input.get(..a).zip(t.input.get(a..a.saturating_add(b)));
+    read_bytes(a, b, |parts| {
         let text = parts
             .and_then(|(x, y)| Some((std::str::from_utf8(x).ok()?, std::str::from_utf8(y).ok()?)));
         f(text)
     })
 }
 
-/// Leaves `text` for [`klirr_text_ptr`] and returns its length.
-fn write_text(text: &str) -> u32 {
+/// The first `a` bytes of the text buffer and the `b` after them.
+fn read_bytes<R>(a: u32, b: u32, f: impl FnOnce(Option<(&[u8], &[u8])>) -> R) -> R {
+    TEXT.with(|t| {
+        let t = t.borrow();
+        let (a, b) = (a as usize, b as usize);
+        f(t.input.get(..a).zip(t.input.get(a..a.saturating_add(b))))
+    })
+}
+
+/// Leaves `bytes` for [`klirr_text_ptr`] and returns their length.
+fn write_bytes(bytes: &[u8]) -> u32 {
     TEXT.with(|t| {
         let mut t = t.borrow_mut();
         t.output.clear();
-        t.output.extend_from_slice(text.as_bytes());
+        t.output.extend_from_slice(bytes);
         t.output.len() as u32
     })
+}
+
+/// Leaves `text` for [`klirr_text_ptr`] and returns its length.
+fn write_text(text: &str) -> u32 {
+    write_bytes(text.as_bytes())
+}
+
+/// Leaves what worked and returns its length, or leaves the reason why not and returns 0.
+fn write_result(result: Result<impl AsRef<[u8]>, String>) -> u32 {
+    match result {
+        Ok(bytes) => write_bytes(bytes.as_ref()),
+        Err(reason) => {
+            write_text(&reason);
+            0
+        }
+    }
+}
+
+/// Leaves the reason for an error as text, or none, and returns its code or 0.
+fn write_status(result: Result<(), (u32, String)>) -> u32 {
+    let (code, reason) = result.err().unwrap_or_default();
+    write_text(&reason);
+    code
 }
 
 /// Replaces the graph with the JSON description in the first `len` bytes of the text
@@ -358,16 +404,7 @@ pub extern "C" fn klirr_set_topology(len: u32) -> u32 {
             },
         )
     });
-    match result {
-        Ok(()) => {
-            write_text("");
-            0
-        }
-        Err((code, reason)) => {
-            write_text(&reason);
-            code
-        }
-    }
+    write_status(result)
 }
 
 /// Sets parameter `name` of node `id` (the text buffer holds `id`, then `name`). Returns 1
@@ -426,13 +463,52 @@ pub extern "C" fn klirr_node_type(type_len: u32, config_len: u32) -> u32 {
         Some((node_type, config)) => klirr_rig::node_type_json(node_type, config),
         None => Err("the text is not UTF-8".to_owned()),
     });
-    match result {
-        Ok(json) => write_text(&json),
-        Err(reason) => {
-            write_text(&reason);
-            0
-        }
-    }
+    write_result(result)
+}
+
+/// Loads the `.nam` file in the first `len` bytes of the text buffer as a test. Leaves its
+/// [`klirr_rig::ModelInfo`] as JSON text and returns its length, or 0 with the reason as text.
+/// **Allocates**, and takes long. Works before init.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_model_info(len: u32) -> u32 {
+    write_result(read_bytes(len, 0, |bytes| {
+        let file = bytes.map_or(&[][..], |(file, _)| file);
+        klirr_rig::load_model(file)?;
+        Ok(klirr_rig::ModelInfo::read(file)?.to_json())
+    }))
+}
+
+/// Loads the `.nam` file in the first `len` bytes of the text buffer for [`klirr_model_load`] in
+/// another instance: leaves the bytes to give it in place of text and returns their length, or
+/// 0 with the reason as text. **Allocates**, and takes long. Works before init.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_model_prepare(len: u32) -> u32 {
+    write_result(read_bytes(len, 0, |bytes| {
+        klirr_rig::prepare_model(bytes.map_or(&[], |(file, _)| file))
+    }))
+}
+
+/// Loads a model for node type `nam:` + id: the text buffer holds the id, then the `len` bytes
+/// from [`klirr_model_prepare`]. Returns 0 on success, otherwise an error code with the reason
+/// left as text. **Allocates.**
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_model_load(id_len: u32, len: u32) -> u32 {
+    write_status(read_bytes(id_len, len, |parts| {
+        let (id, prepared) = parts
+            .and_then(|(id, prepared)| Some((std::str::from_utf8(id).ok()?, prepared)))
+            .ok_or_else(|| (ERR_TEXT, "the model's id is not UTF-8 text".to_owned()))?;
+        with_state(
+            Err((ERR_NOT_INITIALISED, "not initialised".to_owned())),
+            |s| {
+                let model = klirr_rig::load_prepared_model(prepared).map_err(|e| (ERR_MODEL, e))?;
+                s.control.models().insert(id, model);
+                Ok(())
+            },
+        )
+    }))
 }
 
 /// Frees the graphs a re-patch replaced. **Frees memory**: call it from the message handler.
@@ -667,7 +743,7 @@ mod tests {
         assert_eq!(klirr_set_topology(bad.len() as u32), ERR_GRAPH);
         assert!(take_text().contains("in9"));
         let ptr = klirr_text_buffer(2);
-        write_bytes(ptr, &[0xff, 0xfe]);
+        put_bytes(ptr, &[0xff, 0xfe]);
         assert_eq!(klirr_set_topology(2), ERR_TEXT);
         // Too long a length reads nothing.
         assert_eq!(klirr_set_topology(1000), ERR_TEXT);
@@ -677,9 +753,55 @@ mod tests {
     }
 
     #[allow(unsafe_code)]
-    fn write_bytes(ptr: *mut u8, data: &[u8]) {
+    fn put_bytes(ptr: *mut u8, data: &[u8]) {
         // SAFETY: as in `write`, for bytes.
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len()) }
+    }
+
+    #[test]
+    fn models_go_from_the_main_thread_to_the_worklet() {
+        let file = include_str!("../../klirr-rig/tests/boost.nam");
+        put_text(&[file]);
+        assert!(klirr_model_info(file.len() as u32) > 0);
+        let info = take_text();
+        assert!(info.contains(r#""gearType":"pedal""#), "{info}");
+        let len = klirr_model_prepare(file.len() as u32) as usize;
+        assert!(len > 0);
+        #[allow(unsafe_code)]
+        // SAFETY: as in `read`, for bytes.
+        let prepared = unsafe { std::slice::from_raw_parts(klirr_text_ptr(), len).to_vec() };
+        let load = || {
+            let bytes = [b"boost".as_slice(), &prepared].concat();
+            put_bytes(klirr_text_buffer(bytes.len() as u32), &bytes);
+            klirr_model_load(5, len as u32)
+        };
+        assert_eq!(load(), ERR_NOT_INITIALISED);
+        assert_eq!(klirr_init(48_000.0), 1);
+
+        let rig = DELAY_ONLY.replace("\"delay\"", "\"nam:boost\"");
+        let rig = rig.replace(r#""time_ms": 10, "mix": 1, "feedback": 0"#, "");
+        put_text(&[&rig]);
+        assert_eq!(klirr_set_topology(rig.len() as u32), ERR_GRAPH);
+        assert!(take_text().contains("not loaded"));
+        assert_eq!(load(), 0);
+        put_text(&[&rig]);
+        assert_eq!(klirr_set_topology(rig.len() as u32), 0);
+        for _ in 0..10 {
+            run_block(0.0); // through the dip
+        }
+        let out = run_block(0.1);
+        assert!((out[0] - 0.2).abs() < 1e-3, "{}", out[0]);
+    }
+
+    #[test]
+    fn refuses_bad_models() {
+        assert_eq!(klirr_init(48_000.0), 1);
+        put_text(&["RIFF"]);
+        assert_eq!(klirr_model_info(4), 0);
+        assert!(take_text().contains(".nam"));
+        assert_eq!(klirr_model_prepare(4), 0);
+        assert_eq!(klirr_model_load(1, 3), ERR_MODEL);
+        assert_eq!(klirr_model_load(1, 1000), ERR_TEXT);
     }
 
     #[test]

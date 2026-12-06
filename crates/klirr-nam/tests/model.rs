@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use klirr_nam::{Architecture, Model, NamError};
+use klirr_nam::{Architecture, Metadata, Model, NamError};
 use serde_json::json;
 
 /// Runs `model` over `input` after its prewarm, and the reference over the same silence plus
@@ -187,6 +187,46 @@ fn reset_restores_the_loaded_state() {
     model.reset();
     model.process(&input, &mut out);
     assert_eq!(out, fresh);
+}
+
+#[test]
+fn a_clone_plays_on_its_own() {
+    let input = pluck_signal(1000, 48_000.0);
+    let mut fresh = vec![0.0; input.len()];
+    small_wavenet().process(&input, &mut fresh);
+
+    let mut model = small_wavenet();
+    let mut clone = model.clone();
+    let mut out = vec![0.0; input.len()];
+    model.process(&input, &mut out);
+    clone.process(&input, &mut out);
+    assert_eq!(out, fresh);
+}
+
+#[test]
+fn metadata_is_read_without_the_model() {
+    let read = |json: &str| Metadata::from_slice(json.as_bytes());
+    let header = |version: &str, architecture: &str| {
+        json!({
+            "version": version,
+            "architecture": architecture,
+            "config": "not read",
+            "weights": ["not read"],
+            "metadata": { "gear_type": "pedal" }
+        })
+        .to_string()
+    };
+    let meta = read(&header("0.5.4", "WaveNet")).unwrap();
+    assert_eq!(meta.gear_type.as_deref(), Some("pedal"));
+    assert!(matches!(
+        read(&header("9.0.0", "WaveNet")),
+        Err(NamError::Version(_))
+    ));
+    assert!(matches!(
+        read(&header("0.5.4", "ConvNet")),
+        Err(NamError::Architecture(_))
+    ));
+    assert!(matches!(read("{}"), Err(NamError::Json(_))));
 }
 
 #[test]

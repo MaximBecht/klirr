@@ -5,7 +5,7 @@
 use std::alloc::System;
 
 use klirr_dsp::Param;
-use klirr_rig::{Rig, default_description};
+use klirr_rig::{Rig, default_description, load_model};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
 #[global_allocator]
@@ -13,7 +13,10 @@ static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 #[test]
 fn the_audio_thread_never_allocates() {
-    let (mut rig, mut control) = Rig::with_channels(48_000.0, 1, 2);
+    // Not the NAM model's rate, so it is resampled.
+    let (mut rig, mut control) = Rig::with_channels(44_100.0, 1, 2);
+    let model = load_model(include_bytes!("boost.nam")).unwrap();
+    control.models().insert("boost", model);
     let mut stereo = default_description();
     for id in ["delay", "reverb", "output"] {
         stereo
@@ -27,7 +30,11 @@ fn the_audio_thread_never_allocates() {
         .unwrap()
         .params
         .insert("mix".into(), 0.5);
+    // The gate's place goes to a NAM model.
+    stereo.node_mut("gate").unwrap().node_type = "nam:boost".into();
+    stereo.node_mut("gate").unwrap().params.clear();
     let patch = control.compile(&stereo).unwrap();
+    let nam = control.handle("gate").unwrap();
     let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
     let delay = control.handle("delay").unwrap();
     let input: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
@@ -47,6 +54,7 @@ fn the_audio_thread_never_allocates() {
         rig.set_param(Param::Channel, (k % 3) as f32);
         rig.set_node_param(amp_gain, gain_index, 0.5);
         rig.set_node_bypass(delay, k % 4 == 0);
+        rig.set_node_bypass(nam, k % 16 < 8); // long enough to finish its fade, which resets it
         let _ = rig.take_meters();
     }
     let retired = rig.take_retired();

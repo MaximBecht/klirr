@@ -13,6 +13,9 @@
 //!   editor sends) into patches for [`Rig::submit`] and resolves node ids and parameter names
 //!   to the handles the audio thread uses.
 //!
+//! Besides the factory types, every Neural Amp Modeler model in [`RigControl::models`] is a
+//! node type of its own, [`NAM_PREFIX`] then its [`model_id`].
+//!
 //! ## Example
 //!
 //! ```
@@ -44,6 +47,7 @@
 //! ```
 
 mod catalogue;
+mod models;
 mod nodes;
 
 use catalogue::SharedIr;
@@ -54,9 +58,13 @@ pub use catalogue::{
 };
 pub use klirr_dsp::{Meters, Param};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
+pub use klirr_nam::Model;
+pub use models::{
+    ModelInfo, ModelStore, NAM_PREFIX, load_model, load_prepared_model, model_id, prepare_model,
+};
 pub use nodes::{
-    AmpNode, CabNode, DelayNode, EqNode, GateNode, InputNode, MixNode, OutputNode, ReverbNode,
-    SafetyLimiter, SplitNode,
+    AmpNode, CabNode, DelayNode, EqNode, GateNode, InputNode, MixNode, NamNode, OutputNode,
+    ReverbNode, SafetyLimiter, SplitNode,
 };
 
 use klirr_dsp::cabinet::{CustomIr, IrError, prepare_custom_ir};
@@ -144,6 +152,7 @@ pub struct RigControl {
     patcher: Patcher,
     description: Description,
     custom_ir: SharedIr,
+    models: ModelStore,
 }
 
 impl RigControl {
@@ -152,11 +161,19 @@ impl RigControl {
     pub fn new(sample_rate: f32) -> Self {
         let factory = RigFactory::default();
         let custom_ir = factory.custom_ir.clone();
+        let models = factory.models.clone();
         Self {
             patcher: Patcher::new(Box::new(factory), sample_rate),
             description: Description::default(),
             custom_ir,
+            models,
         }
+    }
+
+    /// The NAM models descriptions can use. A model must be in here before a description with
+    /// its node type is compiled; nodes that play it already keep their own copy.
+    pub fn models(&self) -> &ModelStore {
+        &self.models
     }
 
     /// Compiles `description` for [`Rig::submit`]. Allocates. Every patch compiled here must

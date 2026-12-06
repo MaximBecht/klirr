@@ -5,6 +5,12 @@ import type { ProbeResult } from './probe';
 
 export const PROCESSOR_NAME = 'klirr';
 
+/** A NAM model: its id, and the model as `prepareModel` makes it. */
+export interface PreparedModel {
+  id: Utf8;
+  prepared: Uint8Array;
+}
+
 /** Main thread → worklet. */
 export type ToWorklet =
   | {
@@ -13,9 +19,13 @@ export type ToWorklet =
       params: number[];
       inputChannel: number;
       tuner: TunerState;
+      /** The models the rig graph uses. */
+      models: PreparedModel[];
       /** The rig graph to run (see `FlatGraph`) as JSON; null for the default rig. */
       rig: Utf8 | null;
     }
+  /** Models for the rig graphs that follow. */
+  | { type: 'models'; models: PreparedModel[] }
   | { type: 'rig'; rig: Utf8 }
   | { type: 'node-params'; changes: [node: Utf8, name: Utf8, value: number][] }
   | { type: 'node-bypass'; node: Utf8; bypass: boolean }

@@ -8,10 +8,14 @@ import { fileURLToPath } from 'node:url';
 const webDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoDir = join(webDir, '..');
 
+// Every browser with AudioWorklet that gets updates has SIMD, and NAM models need it: they take
+// three to seven times as long without.
+const rustFlags = `${process.env.RUSTFLAGS ?? ''} -C target-feature=+simd128`.trim();
+
 execFileSync(
     'cargo',
     ['build', '-p', 'klirr-wasm', '--release', '--target', 'wasm32-unknown-unknown', '--locked'],
-    { cwd: repoDir, stdio: 'inherit' },
+    { cwd: repoDir, stdio: 'inherit', env: { ...process.env, RUSTFLAGS: rustFlags } },
 );
 
 const built = join(repoDir, 'target', 'wasm32-unknown-unknown', 'release', 'klirr_wasm.wasm');

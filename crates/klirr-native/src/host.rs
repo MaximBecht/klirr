@@ -11,7 +11,7 @@ use cpal::{
     BufferSize, Device, FromSample, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
 };
 use klirr_dsp::Param;
-use klirr_rig::{Rig, RigControl};
+use klirr_rig::{ModelStore, Rig, RigControl};
 
 use crate::duplex::{Command, Event, Processor, Stats};
 use crate::probe::{self, Failure, Measurement, ProbeResult};
@@ -460,6 +460,11 @@ impl Duplex {
             .push(Command::Patch(patch))
             .map_err(|_| "the audio is not running")?;
         Ok(())
+    }
+
+    /// The NAM models that graphs can use (see [`klirr_rig::RigControl::models`]).
+    pub fn models(&self) -> &ModelStore {
+        self.control.models()
     }
 
     /// Sets parameter `name` of node `id`. None if there is no such node or parameter;

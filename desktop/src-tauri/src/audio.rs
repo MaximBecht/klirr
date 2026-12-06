@@ -17,7 +17,7 @@ use klirr_native::duplex::Stats;
 use klirr_native::host::{Duplex, MeasureError, Options};
 use klirr_native::probe::Failure;
 use klirr_native::{devices, setup};
-use klirr_rig::{Description, Rig, RigControl};
+use klirr_rig::{Description, ModelStore, Rig, RigControl};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 
@@ -167,17 +167,28 @@ pub enum NodeChange {
 /// The handle the commands use: sends requests to the controller thread.
 pub struct Audio {
     requests: mpsc::Sender<Request>,
+    models: ModelStore,
 }
 
 impl Audio {
     /// Starts the controller thread.
     pub fn spawn() -> Self {
         let (requests, rx) = mpsc::channel();
+        let models = ModelStore::default();
+        let controller = Controller {
+            models: models.clone(),
+            ..Controller::default()
+        };
         std::thread::Builder::new()
             .name("klirr-audio-control".to_owned())
-            .spawn(move || Controller::default().run(&rx))
+            .spawn(move || controller.run(&rx))
             .expect("could not start the audio controller thread");
-        Self { requests }
+        Self { requests, models }
+    }
+
+    /// The NAM models that rig graphs set from now on can use.
+    pub fn models(&self) -> &ModelStore {
+        &self.models
     }
 
     fn call<T>(&self, request: impl FnOnce(Reply<T>) -> Request) -> Result<T, String> {
@@ -298,6 +309,8 @@ struct Controller {
     topology: Option<Description>,
     /// Node changes the audio thread has not taken yet.
     unsent_nodes: Vec<NodeChange>,
+    /// The NAM models for rig graphs (see [`Audio::models`]).
+    models: ModelStore,
 }
 
 impl Controller {
@@ -442,12 +455,14 @@ impl Controller {
         let ir = &self.ir;
         let (tuner_on, tuner_mute) = self.tuner;
         let topology = &self.topology;
+        let models = &self.models;
         let setup = |engine: &mut Rig, control: &mut RigControl| {
             // First the parameters of the default rig: a graph of its own brings its nodes'
             // values along, which count.
             for &(param, value) in params {
                 engine.set_param(param, value);
             }
+            control.models().add_all(models);
             if let Some(description) = topology {
                 // Checked when it was set.
                 if let Ok(patch) = control.compile(description) {
@@ -512,11 +527,14 @@ impl Controller {
     fn set_topology(&mut self, json: &str) -> Result<(), String> {
         let description = Description::from_json(json).map_err(|e| e.to_string())?;
         match &mut self.running {
-            Some(r) => r.duplex.set_topology(json).map_err(|e| e.to_string())?,
+            Some(r) => {
+                r.duplex.models().add_all(&self.models);
+                r.duplex.set_topology(json).map_err(|e| e.to_string())?;
+            }
             None => {
-                RigControl::new(CHECK_RATE)
-                    .compile(&description)
-                    .map_err(|e| e.to_string())?;
+                let mut control = RigControl::new(CHECK_RATE);
+                control.models().add_all(&self.models);
+                control.compile(&description).map_err(|e| e.to_string())?;
             }
         }
         // Changes made to the old graph's nodes do not carry over.

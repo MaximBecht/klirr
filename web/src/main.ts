@@ -5,6 +5,7 @@ import '@fontsource/barlow/400.css';
 import '@fontsource/barlow/600.css';
 import './style.css';
 
+import type { AudioEngine } from './audio/engine';
 import type { BufferChoice, HostInfo, NativeEngine } from './audio/native';
 import type {
   AmpEngine,
@@ -16,6 +17,7 @@ import type {
 } from './audio/types';
 import { readConfig, recallBuffer, recallHost, writeConfig, type DesktopConfig } from './config';
 import { downloadText, openInBrowser, setupHelp } from './help';
+import type { ModelLibrary } from './models/types';
 import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, PARAMS, spec } from './params';
 import {
   cleanName,
@@ -148,6 +150,8 @@ let engine: AmpEngine;
 let native: NativeEngine | null = null;
 /** The desktop engine's class, for its static calls; null in the browser. */
 let Native: typeof NativeEngine | null = null;
+/** The browser's engine, for its extras (NAM models); null in the desktop app. */
+let browser: AudioEngine | null = null;
 let hostList: Promise<HostInfo[]> = Promise.resolve([]);
 if (DESKTOP) {
   const { NativeEngine } = await import('./audio/native');
@@ -157,7 +161,8 @@ if (DESKTOP) {
   hostList = NativeEngine.hosts();
 } else {
   const { AudioEngine } = await import('./audio/engine');
-  engine = new AudioEngine();
+  browser = new AudioEngine();
+  engine = browser;
 }
 
 // ── State ──────────────────────────────────────────────────
@@ -169,6 +174,8 @@ const storage = (() => {
   }
 })();
 let settings = loadSettings(storage);
+/** Where the desktop app keeps the folder of NAM models if it has no settings file. */
+const MODEL_FOLDER_KEY = 'klirr.model-folder';
 
 /** The rig canvas, loaded only if it is switched on (see `rigEnabled`). */
 const rigModule = rigEnabled(window.location.search, storage) ? await import('./rig') : null;
@@ -430,6 +437,33 @@ bypassBtn.addEventListener('click', () => {
 renderBypass();
 
 // ── Rig ────────────────────────────────────────────────────
+/** The NAM models: the browser's, or the folder of the desktop app. */
+async function openModels(): Promise<ModelLibrary> {
+  if (!DESKTOP) {
+    const { BrowserModels } = await import('./models/browser');
+    return new BrowserModels({
+      addModel: (id, prepared) => {
+        browser?.addModel(id, prepared);
+      },
+    });
+  }
+  const { NativeModels } = await import('./models/native');
+  const chosen = config ? config.modelFolder : storage?.getItem(MODEL_FOLDER_KEY);
+  let folder = typeof chosen === 'string' && chosen !== '' ? chosen : null;
+  return new NativeModels(
+    () => folder,
+    (next) => {
+      folder = next;
+      if (config) {
+        config = { ...config, modelFolder: next };
+        persist();
+      } else {
+        storage?.setItem(MODEL_FOLDER_KEY, next);
+      }
+    },
+  );
+}
+
 if (rigModule) {
   /** Saved lanes, sorted by name; kept where the presets are. */
   let lanes = config ? lanesFromRaw(config.rigLanes) : loadLanes(storage);
@@ -453,6 +487,7 @@ if (rigModule) {
   };
   rig = new rigModule.Rig({
     engine,
+    models: await openModels(),
     storage,
     params: () => settings.params,
     say,
@@ -470,6 +505,7 @@ if (rigModule) {
   });
   app.classList.add('has-rig');
   knobPanel.after(rig.element);
+  $('drop-what').textContent = 'DROP IMPULSE RESPONSE (.WAV) OR NAM MODEL (.NAM)';
   $('footer-hint').textContent =
     'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
   $('preset-info').textContent =
@@ -1365,8 +1401,10 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   dropOverlay.hidden = true;
-  const file = e.dataTransfer?.files[0];
-  if (file) void loadIr(file);
+  const files = [...(e.dataTransfer?.files ?? [])];
+  const models = rig ? files.filter((f) => /\.nam$/i.test(f.name)) : [];
+  if (rig && models.length > 0) void rig.addModels(models);
+  else if (files[0]) void loadIr(files[0]);
 });
 
 // ── Presets ────────────────────────────────────────────────
@@ -1499,11 +1537,12 @@ presetSelect.addEventListener('change', () => {
   currentPreset = { kind, name };
   presetName.value = name;
   renderPresets();
-  say(
-    opened === 'no-ir'
-      ? `Preset loaded: ${name}. It uses a custom IR: load one in the Cabinet menu.`
-      : `Preset loaded: ${name}`,
-  );
+  const lacks = {
+    ok: '',
+    'no-model': '. It uses a NAM model that is not here: load its file with ADD.',
+    'no-ir': '. It uses a custom IR: load one in the Cabinet menu.',
+  }[opened];
+  say(`Preset loaded: ${name}${lacks}`);
 });
 
 presetDelete.addEventListener('click', () => {

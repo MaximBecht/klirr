@@ -17,7 +17,7 @@ import {
 import { CABINET_CUSTOM } from '../params';
 import { Knob, el } from '../ui/knob';
 import { Segmented } from '../ui/segmented';
-import { canBypass, lookOf } from './catalogue';
+import { canBypass, isNam, lookOf, missingNote, nameOf } from './catalogue';
 
 export interface FaceHandlers {
   onParam: (node: string, name: string, value: number) => void;
@@ -35,11 +35,11 @@ export interface FaceState {
 
 /**
  * What a face is built from: while it stays the same the face is updated, else rebuilt. A
- * missing node's jacks come from its cables.
+ * missing node's jacks come from its cables; it may not be missing for long (a NAM model).
  */
 export function faceKey(g: Graph, cat: Catalogue, node: GraphNode): string {
   const ports = nodePorts(g, cat, node).map((p) => `${p.dir}:${p.id}`);
-  return JSON.stringify([node.type, node.config, ports]);
+  return JSON.stringify([node.type, node.config, isMissing(cat, node), nameOf(cat, node), ports]);
 }
 
 export class NodeFace {
@@ -59,7 +59,7 @@ export class NodeFace {
   ) {
     this.key = faceKey(g, cat, node);
     const def = cat.get(node.type);
-    const name = def?.label ?? node.type;
+    const name = nameOf(cat, node);
     const { w, h } = nodeSize(g, cat, node);
     const e = this.element;
     e.dataset.node = node.id;
@@ -74,6 +74,7 @@ export class NodeFace {
     const head = el('div', 'rig-head');
     const title = el('span', 'rig-title');
     title.textContent = name;
+    if (isNam(node.type)) title.title = name; // it may be too long to show
     head.append(title);
     e.append(head);
     if (def) {
@@ -83,7 +84,7 @@ export class NodeFace {
       e.append(this.body(def, node));
     } else {
       const note = el('div', 'rig-body rig-missing');
-      note.textContent = 'Not available here';
+      note.textContent = missingNote(node.type);
       e.append(note);
     }
     this.addJacks(nodePorts(g, cat, node), name, w);

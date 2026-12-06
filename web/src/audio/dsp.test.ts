@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { P } from '../params';
-import { KlirrDsp, instantiate } from './dsp';
+import { modelInfo } from '../models/types';
+import { KlirrDsp, instantiate, prepareModel, readModelInfo } from './dsp';
 
 const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
 
@@ -96,5 +97,46 @@ describe('KlirrDsp', () => {
     // Views are rebuilt if the loads grew wasm memory.
     const out = d.process(sine(128, 440, 0.2), 128);
     expect(out.every(Number.isFinite)).toBe(true);
+  });
+
+  it('plays a NAM model that another instance prepared', async () => {
+    const file = readFileSync(
+      new URL('../../../crates/klirr-rig/tests/boost.nam', import.meta.url),
+    );
+    const main = await instantiate(wasm);
+    const raw: unknown = JSON.parse(new TextDecoder().decode(readModelInfo(main, file)));
+    const info = modelInfo({ ...(raw as object), name: 'boost.nam' });
+    expect(info).toMatchObject({ name: 'boost', gearType: 'pedal', inputLevelDbu: 12 });
+    const utf8 = (text: string) => new TextEncoder().encode(text);
+    const rig = utf8(
+      JSON.stringify({
+        nodes: [
+          { id: 'in', type: 'input' },
+          { id: 'nam', type: `nam:${info?.id ?? ''}` },
+          { id: 'out', type: 'output' },
+        ],
+        cables: [
+          { from: { node: 'in', port: 'out' }, to: { node: 'nam', port: 'in' } },
+          { from: { node: 'nam', port: 'out' }, to: { node: 'out', port: 'in' } },
+        ],
+      }),
+    );
+    const d = await dsp(44100);
+    const refused = d.setTopology(rig);
+    expect(refused && new TextDecoder().decode(refused)).toMatch(/not loaded/);
+    const id = utf8(info?.id ?? '');
+    expect(d.loadModel(id, utf8('nonsense'))).not.toBeNull();
+    expect(d.loadModel(id, prepareModel(main, file))).toBeNull();
+    expect(d.setTopology(rig)).toBeNull();
+    const input = sine(8192, 1000, 0.1, 44100);
+    let peak = 0;
+    for (let i = 0; i < input.length; i += 128) {
+      const out = d.process(input.subarray(i, i + 128), 128);
+      if (i > 4096) for (const s of out) peak = Math.max(peak, Math.abs(s));
+    }
+    expect(peak).toBeCloseTo(0.2, 2); // it plays twice as loud
+
+    expect(() => readModelInfo(main, utf8('RIFF'))).toThrow(/\.nam/);
+    expect(() => prepareModel(main, utf8('RIFF'))).toThrow(/\.nam/);
   });
 });
