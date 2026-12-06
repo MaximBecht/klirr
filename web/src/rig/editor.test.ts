@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flatten, nodeSize, type FlatGraph } from '../graph';
-import { defaults } from '../params';
-import { defaultRig, rigCatalogue } from './catalogue';
+import { flatten, graphFromDocument, graphToDocument, nodeSize, type FlatGraph } from '../graph';
+import { CABINET_CUSTOM, defaults, P } from '../params';
+import { defaultRig, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
 import { rigEnabled } from './flag';
 import { RigLink, type RigEngine } from './link';
@@ -239,6 +239,18 @@ describe('link to the engine', () => {
     expect(engine.setRig).toHaveBeenCalledTimes(2);
   });
 
+  it('re-patches nothing for a rig that differs in its knobs only', () => {
+    const engine = fake();
+    const link = new RigLink(engine, cat, () => undefined);
+    link.update(editor.graph);
+    const loud = defaults();
+    loud[P.Gain] = 0.9;
+    editor.replace(defaultRig(cat, loud));
+    link.update(editor.graph);
+    expect(engine.setRig).toHaveBeenCalledTimes(1);
+    expect(engine.setNodeParam.mock.calls).toEqual([['amp', 'gain', expect.closeTo(0.9)]]);
+  });
+
   it('sends a mixer only the levels it has', () => {
     const engine = fake();
     const link = new RigLink(engine, cat, () => undefined);
@@ -248,6 +260,27 @@ describe('link to the engine', () => {
     link.update(editor.graph);
     const sent = engine.setRig.mock.calls[0]?.[0].nodes.find((n) => n.id === mix);
     expect(Object.keys(sent?.params ?? {})).toEqual(['in_db', 'in2_db']);
+  });
+});
+
+describe('presets', () => {
+  it('opens a stored rig in one step, and undo brings the old one back', () => {
+    editor.addNode('eq', { x: 0, y: 0 });
+    const stored: unknown = JSON.parse(JSON.stringify(graphToDocument(editor.graph)));
+    const saved = editor.graph;
+    editor.disconnect(cableBetween('amp', 'cab'));
+    const before = editor.graph;
+    editor.replace(graphFromDocument(stored, cat));
+    expect(editor.graph).toEqual(saved);
+    editor.undo();
+    expect(editor.graph).toBe(before);
+  });
+
+  it('notices a cabinet with the custom impulse response', () => {
+    expect(usesCustomIr(editor.graph)).toBe(false);
+    editor.setParam('cab', 'cabinet', CABINET_CUSTOM);
+    expect(usesCustomIr(editor.graph)).toBe(true);
+    expect(usesCustomIr(withoutCustomIr(editor.graph))).toBe(false);
   });
 });
 

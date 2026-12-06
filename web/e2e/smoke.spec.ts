@@ -391,3 +391,82 @@ test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await expect(page.locator('#knobs')).toBeVisible();
   await expect(page.locator('.rig-node')).toHaveCount(0);
 });
+
+test('rig presets that cannot open in full say so', async ({ app: page }) => {
+  await page.evaluate(() => {
+    const cab = { id: 'cab', type: 'cab', x: 0, y: 0, params: { cabinet: 3 } };
+    localStorage.setItem(
+      'klirr.rig-presets.v1',
+      JSON.stringify([
+        { name: 'Broken', rig: { nodes: 'none' } },
+        { name: 'My IR', rig: { nodes: [cab] } },
+      ]),
+    );
+  });
+  await openRig(page);
+  await page.locator('#menu-presets').click();
+  const select = page.locator('#preset-select');
+  const status = page.locator('#footer-status');
+  await select.selectOption('rig:Broken');
+  await expect(status).toHaveText('Could not load Broken: there is no usable rig in it.');
+  await expect(select).toHaveValue('');
+  await expect(page.locator('.rig-node')).toHaveCount(7);
+  // Without an impulse response loaded, the custom cabinet goes back to the default.
+  await select.selectOption('rig:My IR');
+  await expect(status).toContainText('It uses a custom IR');
+  await expect(page.locator('.rig-node')).toHaveCount(1);
+});
+
+test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) => {
+  const menu = page.locator('#menu-presets');
+  const select = page.locator('#preset-select');
+  const name = page.locator('#preset-name');
+  const save = page.locator('#preset-save');
+  const status = page.locator('#footer-status');
+
+  // An amp preset, saved at the amp.
+  await menu.click();
+  await name.fill('Lead');
+  await save.click();
+  await expect(status).toHaveText('Preset saved: Lead');
+
+  // On the canvas it opens as the default rig. A rig of the same name is another preset.
+  await openRig(page);
+  await page.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText('EQ').click();
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await menu.click();
+  await name.fill('Lead');
+  await expect(save).toHaveText('SAVE');
+  await save.click();
+  await expect(status).toHaveText('Preset saved: Lead');
+  await expect(select.locator('optgroup')).toHaveCount(2);
+  await select.selectOption('amp:Lead');
+  await expect(page.locator('.rig-node')).toHaveCount(7);
+  await select.selectOption('rig:Lead');
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await expect(page.locator('.rig-cable')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+
+  // Loading is one step to undo.
+  await page.getByRole('button', { name: 'UNDO' }).click();
+  await expect(page.locator('.rig-node')).toHaveCount(7);
+
+  // The amp shows its own presets only; saving and deleting there leaves the rig.
+  await page.goto('/');
+  await menu.click();
+  await expect(select.locator('option')).toHaveText(['Choose a preset…', 'Lead']);
+  await select.selectOption('amp:Lead');
+  await name.fill('Other');
+  await save.click();
+  await select.selectOption('amp:Lead');
+  await page.locator('#preset-delete').click();
+  await page.locator('#preset-delete').click();
+  await expect(status).toHaveText('Preset deleted: Lead');
+  await page.goto('/?rig');
+  await menu.click();
+  await expect(select.locator('option')).toHaveText(['Choose a preset…', 'Lead', 'Other']);
+  await select.selectOption('rig:Lead');
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+});

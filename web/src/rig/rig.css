@@ -2,8 +2,7 @@
 
 /* The rig takes the place of the knobs. */
 .amp-shell.has-rig .mode-section,
-.amp-shell.has-rig .knob-panel,
-.amp-shell.has-rig #menu-presets {
+.amp-shell.has-rig .knob-panel {
   display: none;
 }
 :root[data-platform='web'] .amp-shell.has-rig {
