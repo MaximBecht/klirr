@@ -146,6 +146,7 @@ fn reverb_decays_at_maximum_size() {
     let mut reverb = Reverb::new(SR);
     reverb.set(1.0, 0.0, 1.0);
     reverb.reset();
+    (0..secs(0.01)).for_each(|_| _ = reverb.process(0.0)); // past fading in
     let mut out = Vec::with_capacity(secs(10.0));
     for n in 0..secs(10.0) {
         out.push(reverb.process(if n == 0 { 0.5 } else { 0.0 }));
@@ -163,6 +164,7 @@ fn delay_decays_at_maximum_feedback() {
     let mut delay = Delay::new(SR);
     delay.set(50.0, 1.0, 1.0); // feedback is capped below 1
     delay.reset();
+    (0..secs(0.01)).for_each(|_| _ = delay.process(0.0)); // past fading in
     let mut out = Vec::with_capacity(secs(20.0));
     for n in 0..secs(20.0) {
         out.push(delay.process(if n == 0 { 0.5 } else { 0.0 }));

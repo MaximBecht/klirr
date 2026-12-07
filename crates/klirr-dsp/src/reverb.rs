@@ -3,7 +3,7 @@
 //! A comb feedback of 1 or more makes a reverb blow up. Here the feedback is capped at 0.98, and the damping low-pass in each comb only lowers the loop gain further,
 //! so the reverb always decays.
 
-use crate::smooth::Smoothed;
+use crate::smooth::{FadeIn, Smoothed};
 use crate::util::flush_denormal;
 
 const COMB_TUNING: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
@@ -18,6 +18,8 @@ const ALLPASS_FEEDBACK: f32 = 0.5;
 /// Comb feedback at size 0 and at size 1.
 const FEEDBACK_RANGE: (f32, f32) = (0.70, 0.98);
 const SMOOTH_MS: f32 = 50.0;
+/// How long the signal takes to fade into the empty room.
+const FADE_IN_MS: f32 = 5.0;
 
 #[derive(Clone, Debug)]
 struct Comb {
@@ -64,6 +66,7 @@ impl Allpass {
 pub struct Reverb {
     combs: Vec<Comb>,
     allpasses: Vec<Allpass>,
+    fade_in: FadeIn,
     size: Smoothed,
     damping: Smoothed,
     mix: Smoothed,
@@ -101,6 +104,7 @@ impl Reverb {
                     idx: 0,
                 })
                 .collect(),
+            fade_in: FadeIn::new(FADE_IN_MS, sample_rate),
             size: Smoothed::new(0.5, SMOOTH_MS, sample_rate),
             damping: Smoothed::new(0.5, SMOOTH_MS, sample_rate),
             mix: Smoothed::new(0.0, SMOOTH_MS, sample_rate),
@@ -123,6 +127,7 @@ impl Reverb {
         for a in &mut self.allpasses {
             a.buf.fill(0.0);
         }
+        self.fade_in.restart();
         for s in [&mut self.size, &mut self.damping, &mut self.mix] {
             let t = s.target();
             s.set_immediate(t);
@@ -144,7 +149,7 @@ impl Reverb {
         let mix = self.mix.tick();
         let feedback = FEEDBACK_RANGE.0 + (FEEDBACK_RANGE.1 - FEEDBACK_RANGE.0) * size;
 
-        let input = send * INPUT_GAIN;
+        let input = send * self.fade_in.tick() * INPUT_GAIN;
         let mut wet: f32 = self
             .combs
             .iter_mut()
