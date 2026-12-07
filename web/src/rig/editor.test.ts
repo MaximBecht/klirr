@@ -522,6 +522,37 @@ describe('storage', () => {
 describe('stereo', () => {
   const stereoOf = (id: string | null) => editor.graph.nodes[id ?? '']?.config.stereo;
 
+  it('is for analyzers what comes in, so that they do not change the sound', () => {
+    const add = (type: string, a: string, b: string) => {
+      editor.selectCable(cableBetween(a, b));
+      return editor.addNode(type, { x: 0, y: 0 }) ?? never();
+    };
+    const spectrum = add('spectrum', 'reverb', 'output');
+    const level = add('level', 'reverb', spectrum);
+    expect([stereoOf(level), stereoOf(spectrum)]).toEqual([false, false]);
+    editor.setConfig('reverb', 'stereo', true);
+    expect([stereoOf(level), stereoOf(spectrum)]).toEqual([true, true]);
+    expect(chain().slice(-4)).toEqual(['reverb', level, spectrum, 'output']);
+    editor.undo();
+    expect([stereoOf(level), stereoOf(spectrum)]).toEqual([false, false]);
+    editor.redo();
+
+    // Unplugged, they stay as they are; behind something else, they go by that.
+    editor.disconnect(cableBetween('reverb', level));
+    expect([stereoOf(level), stereoOf(spectrum)]).toEqual([true, true]);
+    editor.connect({ id: 'cab', port: 'out' }, { id: level, port: 'in' });
+    expect([stereoOf(level), stereoOf(spectrum)]).toEqual([false, false]);
+  });
+
+  it('reaches analyzers through lanes', () => {
+    editor.selectCable(cableBetween('reverb', 'output'));
+    const level = editor.addNode('level', { x: 0, y: 0 }) ?? never();
+    editor.selectItems([level]);
+    editor.group();
+    editor.setConfig('reverb', 'stereo', true);
+    expect(stereoOf(level)).toBe(true);
+  });
+
   it('goes on in a node that is put into a stereo cable', () => {
     editor.selectCable(cableBetween('delay', 'reverb'));
     expect(stereoOf(editor.addNode('eq', { x: 0, y: 0 }))).toBe(false);

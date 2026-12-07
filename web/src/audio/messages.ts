@@ -46,6 +46,8 @@ export type FromWorklet =
   | { type: 'ready'; latencySamples: number }
   | { type: 'error'; message: string }
   | ({ type: 'meters' } & Meters)
+  /** What analyzer nodes heard, for `parseTaps`. */
+  | { type: 'taps'; data: ArrayBuffer }
   | { type: 'ir-result'; code: number }
   /** Whether the rig graph was taken: null, or why not. */
   | { type: 'rig-result'; error: Utf8 | null }
@@ -55,5 +57,5 @@ export type FromWorklet =
   | { type: 'latency'; samples: number }
   | { type: 'latency-result'; result: ProbeResult };
 
-/** How often the worklet reports meters. */
+/** How often the worklet reports meters, and what analyzer nodes heard. */
 export const METER_HZ = 30;

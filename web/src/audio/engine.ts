@@ -17,6 +17,7 @@ import { DropoutWatch } from './dropouts';
 import { decodeIr, type Ir } from './ir';
 import { NodeChanges, withNodeBypass, withNodeParam } from './node-changes';
 import { summarise } from './probe';
+import { parseTaps } from './taps';
 import type {
   AmpEngine,
   DeviceInfo,
@@ -27,6 +28,7 @@ import type {
   Measurement,
   Meters,
   StartOptions,
+  Tap,
 } from './types';
 
 /** True if the browser can choose the output device (Chrome, Edge). */
@@ -64,6 +66,7 @@ function toDevices(devices: MediaDeviceInfo[], fallback: string): DeviceInfo[] {
 
 export class AudioEngine implements AmpEngine {
   onMeters: (m: Meters) => void = () => undefined;
+  onTaps: (taps: Tap[]) => void = () => undefined;
   onStateChange: (s: EngineState) => void = () => undefined;
   onDeviceLost: (message: string) => void = () => undefined;
 
@@ -458,6 +461,7 @@ export class AudioEngine implements AmpEngine {
 
   private onWorkletMessage(msg: FromWorklet): void {
     if (msg.type === 'meters') this.onMeters(msg);
+    else if (msg.type === 'taps') this.onTaps(parseTaps(msg.data));
     else if (msg.type === 'ir-result') this.irWaiters.shift()?.(msg.code);
     else if (msg.type === 'rig-result') this.rigWaiters.shift()?.(msg.error);
     else if (msg.type === 'latency') this.latencySamples = msg.samples;

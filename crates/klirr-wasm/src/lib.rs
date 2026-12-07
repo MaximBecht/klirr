@@ -70,12 +70,18 @@
 //!     success, otherwise an error code ([`ERR_TEXT`], [`ERR_MODEL`],
 //!     [`ERR_NOT_INITIALISED`]) with the reason as text. Allocates.
 //!
+//! ### Analyzers
+//!
+//! 16. `klirr_take_taps()` collects what the analyzer nodes heard since the previous call (call it
+//!     about 30 times a second), leaves it at `klirr_taps_ptr()` and returns its length in bytes.
+//!     The format is that of `klirr_rig::Rig::take_taps`. Real-time safe.
+//!
 //! Every function is a no-op (or returns 0 / null / NaN) before `klirr_init`.
 
 use std::cell::RefCell;
 
 use klirr_dsp::{IrError, Param};
-use klirr_rig::{Rig, RigControl};
+use klirr_rig::{Rig, RigControl, TAP_BYTES};
 
 /// Largest block `klirr_process` accepts. Web Audio uses 128-sample render quanta today;
 /// the headroom covers configurable render sizes.
@@ -93,6 +99,7 @@ struct State {
     input: Vec<f32>,
     output: [Vec<f32>; OUTPUTS],
     meters: [f32; METER_COUNT],
+    taps: Vec<u8>,
     ir: Vec<f32>,
 }
 
@@ -131,6 +138,7 @@ pub extern "C" fn klirr_init(sample_rate: f32) -> u32 {
         input: vec![0.0; MAX_BLOCK],
         output: std::array::from_fn(|_| vec![0.0; MAX_BLOCK]),
         meters: [0.0; METER_COUNT],
+        taps: vec![0; TAP_BYTES],
         ir: Vec::new(),
     };
     STATE.with(|s| *s.borrow_mut() = Some(state));
@@ -247,6 +255,21 @@ pub extern "C" fn klirr_take_meters() -> *const f32 {
         ];
         s.meters.as_ptr()
     })
+}
+
+/// Collects what the analyzer nodes heard since the previous call and returns its length in bytes
+/// (0 before init); it is at [`klirr_taps_ptr`]. Real-time safe.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_take_taps() -> u32 {
+    with_state(0, |s| s.rig.take_taps(&mut s.taps) as u32)
+}
+
+/// Address of what [`klirr_take_taps`] collected, or null before init. It never moves.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_taps_ptr() -> *const u8 {
+    with_state(std::ptr::null(), |s| s.taps.as_ptr())
 }
 
 /// Switches the tuner on (`on` = 1) or off (0); `mute` = 1 silences the output while it is
@@ -561,6 +584,8 @@ mod tests {
     fn everything_is_inert_before_init() {
         assert!(klirr_input_ptr().is_null());
         assert!(klirr_take_meters().is_null());
+        assert_eq!(klirr_take_taps(), 0);
+        assert!(klirr_taps_ptr().is_null());
         assert!(klirr_get_param(0).is_nan());
         assert_eq!(klirr_ir_load(48_000.0), ERR_NOT_INITIALISED);
         klirr_process(128);

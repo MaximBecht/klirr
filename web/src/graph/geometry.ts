@@ -39,6 +39,7 @@ const WIDTH: Record<NodeTypeDef['category'], number> = {
   pedal: 144,
   cab: 160,
   utility: 112,
+  analyzer: 240,
 };
 
 export function snap(v: number): number {

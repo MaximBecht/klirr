@@ -17,9 +17,12 @@ import {
 import { CABINET_CUSTOM } from '../params';
 import { Knob, el } from '../ui/knob';
 import { Segmented } from '../ui/segmented';
+import type { AnalyzerView } from './analyzers/view';
 import { canBypass, isNam, lookOf, missingNote, nameOf } from './catalogue';
 
 export interface FaceHandlers {
+  /** The picture of an analyzer; null for any other node. */
+  picture: (node: GraphNode) => AnalyzerView | null;
   onParam: (node: string, name: string, value: number) => void;
   onBypass: (node: string) => void;
 }
@@ -49,6 +52,7 @@ export class NodeFace {
   private readonly bypassButtons: HTMLButtonElement[] = [];
   /** Shows a parameter's value, by parameter name. */
   private readonly controls = new Map<string, (value: number) => void>();
+  private freezeButton: HTMLButtonElement | null = null;
   private customOption: HTMLOptionElement | null = null;
 
   constructor(
@@ -78,7 +82,7 @@ export class NodeFace {
     head.append(title);
     e.append(head);
     if (def) {
-      if (canBypass(def)) {
+      if (canBypass(def) && def.category !== 'analyzer') {
         head.append(this.bypassButton('rig-led', node.id, `${name}: on or bypassed`));
       }
       e.append(this.body(def, node));
@@ -92,6 +96,8 @@ export class NodeFace {
 
   private body(def: NodeTypeDef, node: GraphNode): HTMLElement {
     const body = el('div', 'rig-body');
+    const view = this.handlers.picture(node);
+    if (view) body.append(view.picture, this.figures(view, node.id));
     const knobs = el('div', 'rig-knobs');
     for (const p of activeParams(def, node.config)) {
       const control = this.control(def, node.id, p);
@@ -104,6 +110,21 @@ export class NodeFace {
       body.append(this.bypassButton('rig-footswitch', node.id, `${def.label}: footswitch`));
     }
     return body;
+  }
+
+  /** The line below an analyzer's picture. */
+  private figures(view: AnalyzerView, id: string): HTMLElement {
+    const freeze = el('button', 'mode-btn');
+    freeze.type = 'button';
+    freeze.textContent = 'Freeze';
+    freeze.title = 'Keep this picture. The sound goes on.';
+    freeze.addEventListener('click', () => {
+      this.handlers.onBypass(id);
+    });
+    this.freezeButton = freeze;
+    const line = el('div', 'rig-figures');
+    line.append(view.readout, freeze);
+    return line;
   }
 
   private control(def: NodeTypeDef, id: string, p: ParamDef): HTMLElement {
@@ -187,6 +208,8 @@ export class NodeFace {
     e.classList.toggle('is-unplugged', !state.live);
     e.classList.toggle('is-bypassed', node.bypass);
     for (const b of this.bypassButtons) b.setAttribute('aria-pressed', String(!node.bypass));
+    this.freezeButton?.setAttribute('aria-pressed', String(node.bypass));
+    this.freezeButton?.classList.toggle('active', node.bypass);
     for (const [name, show] of this.controls) {
       const v = node.params[name];
       if (v !== undefined) show(v);

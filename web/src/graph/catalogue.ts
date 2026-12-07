@@ -6,7 +6,7 @@ import type { Config, ConfigValue, PortSpec, Size } from './types';
  * What a node is, for the editor: Input and Output nodes start and end chains, the others
  * sit in between. A node switches models only within its category.
  */
-export type Category = 'input' | 'output' | 'amp' | 'pedal' | 'cab' | 'utility';
+export type Category = 'input' | 'output' | 'amp' | 'pedal' | 'cab' | 'utility' | 'analyzer';
 
 export interface ParamDef {
   /** Stable machine name, as stored in graphs and sent to the engine. */
@@ -40,6 +40,11 @@ export interface NodeTypeDef {
    * `in` → `out` and `return` → `out`.
    */
   routes?: readonly (readonly [string, string])[];
+  /**
+   * Config flag that is true while the signal that comes in is stereo, and false while it is mono:
+   * the editor sees to it. For a type that must not change the signal.
+   */
+  followsSignal?: string;
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
   /**

@@ -216,6 +216,26 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 176, h: 112 },
   },
   {
+    key: 'level',
+    label: 'Level',
+    category: 'analyzer',
+    ports: inOut,
+    params: [],
+    defaultConfig: { stereo: false },
+    followsSignal: STEREO,
+    size: { w: 240, h: 192 },
+  },
+  {
+    key: 'spectrum',
+    label: 'Spectrum',
+    category: 'analyzer',
+    ports: inOut,
+    params: [],
+    defaultConfig: { stereo: false },
+    followsSignal: STEREO,
+    size: { w: 336, h: 224 },
+  },
+  {
     key: 'output',
     label: 'Output',
     category: 'output',
@@ -315,15 +335,29 @@ export function lookOf(type: string, param: ParamDef): Look {
   return LOOKS[`${key}.${param.name}`] ?? { kind: 'knob', format: fmt.level };
 }
 
-/** Whether the footswitch makes sense: a device, a splitter or a mixer has none. */
+/**
+ * Whether the footswitch makes sense: a device, a splitter or a mixer has none. An analyzer's does
+ * not change the sound, but freezes the picture.
+ */
 export function canBypass(def: NodeTypeDef): boolean {
-  return ['amp', 'cab', 'pedal'].includes(def.category);
+  return ['amp', 'cab', 'pedal', 'analyzer'].includes(def.category);
 }
 
-/** Whether the user chooses between mono and stereo. Not for an input: the guitar is mono. */
+/**
+ * Whether the user chooses between mono and stereo. Not for an input: the guitar is mono. Nor for
+ * an analyzer, which goes by its cable.
+ */
 export function canBeStereo(def: NodeTypeDef): boolean {
-  return STEREO in def.defaultConfig && def.category !== 'input';
+  return STEREO in def.defaultConfig && def.category !== 'input' && !def.followsSignal;
 }
+
+/** What an analyzer shows, for the inspector. */
+export const ANALYZER_NOTES: Readonly<Record<string, string>> = {
+  level:
+    'The last 10 seconds in dB: peaks (filled) and the average (line). Over 0 dB is fine here: only the final output is limited.',
+  spectrum:
+    'How strong each frequency is; the grey line holds the peaks. Point at the graph to read it.',
+};
 
 // ── The default rig ────────────────────────────────────────
 

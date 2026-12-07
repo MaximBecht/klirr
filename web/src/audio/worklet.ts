@@ -39,8 +39,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
     };
   }
 
-  private post(msg: FromWorklet): void {
-    this.port.postMessage(msg);
+  private post(msg: FromWorklet, transfer: Transferable[] = []): void {
+    this.port.postMessage(msg, transfer);
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
@@ -135,6 +135,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
     if (this.framesSinceMeters >= this.framesPerMeter) {
       this.framesSinceMeters = 0;
       this.post({ type: 'meters', ...this.dsp.takeMeters() });
+      const taps = this.dsp.takeTaps();
+      if (taps) this.post({ type: 'taps', data: taps }, [taps]);
       const latency = this.dsp.latencySamples;
       if (latency !== this.latency) {
         this.latency = latency;

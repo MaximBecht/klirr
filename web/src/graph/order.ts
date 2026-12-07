@@ -50,6 +50,32 @@ export function channelsFrom(g: Graph, cat: Catalogue, end: End): Channels {
   return g.nodes[source.id] ? (endInfo(g, cat, source)?.channels ?? 1) : 1;
 }
 
+/** Makes the nodes mono or stereo that go by the signal that comes in (`followsSignal`). */
+export function followSignals(g: Graph, cat: Catalogue): Graph {
+  const followers = Object.values(g.nodes).flatMap(({ id, type }) => {
+    const key = cat.get(type)?.followsSignal;
+    const cable = Object.values(g.cables).find((c) => c.to.id === id);
+    return key !== undefined && cable ? [{ id, key, cable }] : [];
+  });
+  const cables = Object.values(g.cables);
+  let out = g;
+  // One may feed the next: each round gets at least one more right.
+  for (let round = 0; round < followers.length; round++) {
+    const before = out;
+    for (const { id, key, cable } of followers) {
+      const node = out.nodes[id];
+      // Plugged into a lane that nothing comes into, it stays as it is.
+      if (!node || !out.nodes[sourceOf(out, cable.from, cables).id]) continue;
+      const stereo = signalChannels(out, cat, cable) === 2;
+      if (node.config[key] === stereo) continue;
+      const config = { ...node.config, [key]: stereo };
+      out = { ...out, nodes: { ...out.nodes, [id]: { ...node, config } } };
+    }
+    if (out === before) break;
+  }
+  return out;
+}
+
 /**
  * Every node-to-node connection, following signals through lane jacks. Nodes of unknown
  * types ("missing") cut their chain, as an unplugged pedal would.

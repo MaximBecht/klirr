@@ -17,6 +17,7 @@ import { el } from '../ui/knob';
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
 import {
+  ANALYZER_NOTES,
   canBeStereo,
   canBypass,
   lookOf,
@@ -33,6 +34,7 @@ export const CATEGORY_NAMES = {
   amp: 'Amp',
   cab: 'Cabinet',
   utility: 'Utility',
+  analyzer: 'Analyzer',
   input: 'Input',
   output: 'Output',
 } as const;
@@ -290,9 +292,11 @@ export class Inspector {
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
     if (nam) out.push(...this.calibration(n.id, nam));
+    const about = ANALYZER_NOTES[n.type];
+    if (about !== undefined) out.push(hint(about));
     const actions = this.actions();
     if (canBypass(def)) {
-      const b = button('BYPASS', () => {
+      const b = button(def.category === 'analyzer' ? 'FREEZE' : 'BYPASS', () => {
         this.editor.toggleBypass(n.id);
       });
       this.refresh.push((g) => {

@@ -2,6 +2,7 @@
 
 import './rig.css';
 
+import type { AmpEngine } from '../audio/types';
 import {
   endInfo,
   graphFromDocument,
@@ -21,6 +22,7 @@ import { NAM_PREFIX, type ModelInfo, type ModelLibrary } from '../models/types';
 import { CABINET_CUSTOM } from '../params';
 import { el } from '../ui/knob';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
+import { Analyzers } from './analyzers';
 import { RigCanvas } from './canvas';
 import {
   defaultRig,
@@ -37,7 +39,7 @@ import { RigLink, type RigEngine } from './link';
 import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig } from './store';
 
 export interface RigOptions {
-  engine: RigEngine;
+  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate'>;
   storage: Storage | undefined;
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
@@ -87,7 +89,11 @@ export class Rig {
       withoutCustomIr(stored ?? defaultRig(this.cat, opts.params())),
     );
     this.editor = editor;
-    this.canvas = new RigCanvas(editor);
+    const analyzers = new Analyzers(() => engine.sampleRate());
+    engine.onTaps = (taps) => {
+      analyzers.hear(taps);
+    };
+    this.canvas = new RigCanvas(editor, analyzers);
     let interfaceDbu = loadInterfaceDbu(storage);
     const inspector = new Inspector(editor, this.library, {
       info: (id) => this.models.find((m) => m.id === id),

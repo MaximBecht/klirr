@@ -20,6 +20,7 @@ use klirr_nam::{Model, NAM_TARGET_LOUDNESS_DB};
 
 use crate::catalogue::{NodeKind, Shape};
 use crate::models::model_rate;
+use crate::taps::AnalyzerNode;
 
 const GAIN_SMOOTH_MS: f32 = 20.0;
 const SWITCH_FADE_MS: f32 = 10.0;
@@ -91,6 +92,7 @@ pub(crate) fn build(
         }),
         NodeKind::LeftRightSplit => Box::new(LeftRightSplitNode),
         NodeKind::LeftRightJoin => Box::new(LeftRightJoinNode),
+        NodeKind::Level | NodeKind::Spectrum => Box::new(AnalyzerNode::new(ch)),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
         NodeKind::Nam => unreachable!("built from its model"),
     }
