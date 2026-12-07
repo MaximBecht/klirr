@@ -507,7 +507,7 @@ if (rigModule) {
   knobPanel.after(rig.element);
   $('drop-what').textContent = 'DROP IMPULSE RESPONSE (.WAV) OR NAM MODEL (.NAM)';
   $('footer-hint').textContent =
-    'Drag from jack to jack to patch · Double-click to add · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
+    'Drag from jack to jack to patch · Right-click to add · Double-click a cable to unplug · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
   $('preset-info').textContent =
     'A preset holds the whole rig. Choosing one loads it, and UNDO brings back the rig from before; saving under the name of a saved rig updates it. An amp preset opens as the default rig.';
 }

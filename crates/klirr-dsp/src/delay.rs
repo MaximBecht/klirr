@@ -1,6 +1,6 @@
 //! Echo delay with a fractional, gliding delay time and a darkening feedback loop.
 
-use crate::smooth::Smoothed;
+use crate::smooth::{FadeIn, Smoothed};
 use crate::util::{flush_denormal, one_pole_coeff};
 
 /// Longest supported delay time, in milliseconds.
@@ -10,6 +10,8 @@ pub const MAX_FEEDBACK: f32 = 0.95;
 /// Delay-time changes glide like a tape echo instead of jumping (which would click).
 const TIME_GLIDE_MS: f32 = 120.0;
 const LEVEL_SMOOTH_MS: f32 = 20.0;
+/// How long the signal takes to fade into the empty delay line.
+const FADE_IN_MS: f32 = 5.0;
 /// Each repeat passes a gentle low-pass, so echoes get darker as they fade.
 const FEEDBACK_LOWPASS_MS: f32 = 0.035; // one-pole time constant ≈ 4.5 kHz
 
@@ -20,6 +22,7 @@ pub struct Delay {
     buf: Vec<f32>,
     mask: usize,
     write: usize,
+    fade_in: FadeIn,
     time: Smoothed,
     feedback: Smoothed,
     mix: Smoothed,
@@ -37,6 +40,7 @@ impl Delay {
             buf: vec![0.0; len],
             mask: len - 1,
             write: 0,
+            fade_in: FadeIn::new(FADE_IN_MS, sample_rate),
             time: Smoothed::new(
                 Self::ms_to_samples(300.0, sample_rate),
                 TIME_GLIDE_MS,
@@ -64,6 +68,7 @@ impl Delay {
     /// Clears the delay line and jumps to the targets.
     pub fn reset(&mut self) {
         self.buf.fill(0.0);
+        self.fade_in.restart();
         self.lp = 0.0;
         for s in [&mut self.time, &mut self.feedback, &mut self.mix] {
             let t = s.target();
@@ -74,6 +79,34 @@ impl Delay {
     /// Processes one sample.
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
+        let (echo, fed_back) = self.read();
+        self.write(x, fed_back);
+        x + echo
+    }
+
+    /// Processes one sample of a stereo pair of delays with the same settings. `ping_pong` 0
+    /// is two separate delays, left and right; at 1 the sum of both channels echoes on the
+    /// left first and then on alternating sides. Values in between fade from one to the other.
+    #[inline]
+    pub fn process_stereo(pair: &mut [Self; 2], x: [f32; 2], ping_pong: f32) -> [f32; 2] {
+        let [left, right] = pair;
+        let (echo_l, back_l) = left.read();
+        let (echo_r, back_r) = right.read();
+        let straight = 1.0 - ping_pong;
+        let mid = (x[0] + x[1]) * 0.5;
+        // What either line gets back is a blend of the two, so never more than the larger:
+        // the repeats die out however far the fade has got.
+        left.write(
+            x[0] * straight + mid * ping_pong,
+            back_l * straight + back_r * ping_pong,
+        );
+        right.write(x[1] * straight, back_r * straight + back_l * ping_pong);
+        [x[0] + echo_l, x[1] + echo_r]
+    }
+
+    /// The echo to add to the output, and what goes back into the line.
+    #[inline]
+    fn read(&mut self) -> (f32, f32) {
         let delay = f64::from(self.time.tick());
         let feedback = self.feedback.tick();
         let mix = self.mix.tick();
@@ -89,9 +122,13 @@ impl Delay {
 
         self.lp += (echo - self.lp) * self.lp_coeff;
         self.lp = flush_denormal(self.lp);
-        self.buf[self.write] = flush_denormal(x + self.lp * feedback);
-        self.write = (self.write + 1) & self.mask;
+        (echo * mix, self.lp * feedback)
+    }
 
-        x + echo * mix
+    /// Puts the next sample into the line, with what comes back from it.
+    #[inline]
+    fn write(&mut self, x: f32, fed_back: f32) {
+        self.buf[self.write] = flush_denormal(x * self.fade_in.tick() + fed_back);
+        self.write = (self.write + 1) & self.mask;
     }
 }

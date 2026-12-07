@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { KlirrDsp, instantiate, readText, writeText, type KlirrExports } from '../audio/dsp';
 import {
   activeParams,
+  addNode,
   configFor,
+  emptyGraph,
   flatten,
+  graphFromDocument,
   liveNodes,
+  randomId,
   type Config,
   type NodeTypeDef,
 } from '../graph';
@@ -106,7 +110,7 @@ describe('rig catalogue', () => {
     expect(inputs).toMatchObject(MIX_INPUTS);
     const { min, max }: { min: number; max: number } = MIX_INPUTS;
     for (let n = min; n <= max; n++) {
-      expectSame(x, 'mix', { stereo: false, inputs: n });
+      for (const stereo of [false, true]) expectSame(x, 'mix', { stereo, inputs: n });
     }
   });
 
@@ -126,6 +130,28 @@ describe('rig catalogue', () => {
     expect(d.setTopology(utf8(JSON.stringify({ nodes, cables: [] })))).toBeNull();
     const refused = d.setTopology(utf8('{"nodes":[{"id":"a","type":"nope"}]}'));
     expect(new TextDecoder().decode(refused ?? undefined)).toMatch(/unknown node type/);
+  });
+});
+
+describe('stereo', () => {
+  const cat = rigCatalogue();
+
+  it('is how new choruses, delays, reverbs and mixers start, but not stored ones', () => {
+    const at = { x: 0, y: 0 };
+    for (const def of RIG_TYPES) {
+      const r = addNode(emptyGraph(), cat, randomId, { type: def.key, at });
+      const added = r.ok ? r.graph.nodes[r.node]?.config.stereo : null;
+      if (!('stereo' in def.defaultConfig)) expect(added, def.key).toBeUndefined();
+      else expect(added, def.key).toBe(['chorus', 'delay', 'reverb', 'mix'].includes(def.key));
+      const read = graphFromDocument({ nodes: [{ id: 'a', type: def.key }] }, cat);
+      expect(read.nodes.a?.config.stereo, def.key).not.toBe(true);
+    }
+  });
+
+  it('is not asked of an output any more: stored ones open', () => {
+    const config = { stereo: false, channel: 0 };
+    const g = graphFromDocument({ nodes: [{ id: 'a', type: 'output', config }] }, cat);
+    expect(g.nodes.a?.config).toEqual({ channel: 0 });
   });
 });
 
@@ -167,8 +193,8 @@ describe('default rig', () => {
         { length: 128 },
         (_, i) => Math.sin((b * 128 + i) * 0.02) * (b % 50 < 25 ? 0.3 : 0),
       );
-      const a = amp.process(input, 128).slice();
-      rig.process(input, 128).forEach((v, i) => {
+      const a = amp.process(input, 128)[0].slice();
+      rig.process(input, 128)[0].forEach((v, i) => {
         difference = Math.max(difference, Math.abs(v - (a[i] ?? 0)));
         peak = Math.max(peak, Math.abs(v));
       });

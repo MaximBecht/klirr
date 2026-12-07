@@ -39,8 +39,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
     };
   }
 
-  private post(msg: FromWorklet): void {
-    this.port.postMessage(msg);
+  private post(msg: FromWorklet, transfer: Transferable[] = []): void {
+    this.port.postMessage(msg, transfer);
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
@@ -115,7 +115,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
 
     const input = inputs[0];
     const source = input?.[this.inputChannel] ?? input?.[0];
-    const result = this.dsp.process(source, first.length);
+    const [left, right] = this.dsp.process(source, first.length);
     if (this.probe) {
       const running = this.probe.process(source, first);
       for (let c = 1; c < out.length; c++) out[c]?.set(first);
@@ -127,13 +127,16 @@ class KlirrProcessor extends AudioWorkletProcessor {
         if (done) this.post({ type: 'latency-result', result: done });
       }
     } else {
-      for (let c = 0; c < out.length; c++) out[c]?.set(result);
+      first.set(left);
+      out[1]?.set(right);
     }
 
     this.framesSinceMeters += first.length;
     if (this.framesSinceMeters >= this.framesPerMeter) {
       this.framesSinceMeters = 0;
       this.post({ type: 'meters', ...this.dsp.takeMeters() });
+      const taps = this.dsp.takeTaps();
+      if (taps) this.post({ type: 'taps', data: taps }, [taps]);
       const latency = this.dsp.latencySamples;
       if (latency !== this.latency) {
         this.latency = latency;

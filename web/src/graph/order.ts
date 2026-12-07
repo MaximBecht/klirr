@@ -1,10 +1,12 @@
 // Execution order: the graph as the engine runs it. Lanes are flattened away (a signal
 // through a lane jack is one cable), nodes off every Input → Output path are left out, and
-// the rest are sorted so each node comes after everything that feeds it.
+// the rest are sorted so each node comes after everything that feeds it. The footswitches of
+// lanes become nodes (see footswitch.ts).
 
 import { activeParams, type Catalogue } from './catalogue';
-import { sameEnd } from './model';
-import type { Config, End, Graph, GraphNode } from './types';
+import { signalChannels, withFootswitches } from './footswitch';
+import { sourceOf } from './model';
+import type { Config, Graph, GraphNode } from './types';
 
 /** A node as the engine gets it. */
 export interface FlatNode {
@@ -27,6 +29,32 @@ export interface FlatGraph {
   cables: FlatCable[];
 }
 
+/** Makes the nodes mono or stereo that go by the signal that comes in (`followsSignal`). */
+export function followSignals(g: Graph, cat: Catalogue): Graph {
+  const followers = Object.values(g.nodes).flatMap(({ id, type }) => {
+    const key = cat.get(type)?.followsSignal;
+    const cable = Object.values(g.cables).find((c) => c.to.id === id);
+    return key !== undefined && cable ? [{ id, key, cable }] : [];
+  });
+  const cables = Object.values(g.cables);
+  let out = g;
+  // One may feed the next: each round gets at least one more right.
+  for (let round = 0; round < followers.length; round++) {
+    const before = out;
+    for (const { id, key, cable } of followers) {
+      const node = out.nodes[id];
+      const stereo = signalChannels(out, cat, cable) === 2;
+      // Plugged into a lane that nothing comes into, it stays as it is.
+      if (!node || (!stereo && !out.nodes[sourceOf(out, cable.from, cables).id])) continue;
+      if (node.config[key] === stereo) continue;
+      const config = { ...node.config, [key]: stereo };
+      out = { ...out, nodes: { ...out.nodes, [id]: { ...node, config } } };
+    }
+    if (out === before) break;
+  }
+  return out;
+}
+
 /**
  * Every node-to-node connection, following signals through lane jacks. Nodes of unknown
  * types ("missing") cut their chain, as an unplugged pedal would.
@@ -40,14 +68,7 @@ export function resolveCables(g: Graph, cat: Catalogue): FlatCable[] {
   const out: FlatCable[] = [];
   for (const c of list) {
     if (!g.nodes[c.to.id]) continue;
-    // Walk back from the sink through lane jacks to the node that gives the signal.
-    let src: End = c.from;
-    for (let step = 0; g.lanes[src.id] && step <= list.length; step++) {
-      const other: End = src.inner ? { id: src.id, port: src.port } : { ...src, inner: true };
-      const feeding = list.find((x) => sameEnd(x.to, other));
-      if (!feeding) break;
-      src = feeding.from;
-    }
+    const src = sourceOf(g, c.from, list);
     if (known(src.id) && known(c.to.id)) {
       out.push({ from: { node: src.id, port: src.port }, to: { node: c.to.id, port: c.to.port } });
     }
@@ -59,7 +80,12 @@ export function resolveCables(g: Graph, cat: Catalogue): FlatCable[] {
  * Nodes on a path from an Input node to an Output node: the ones that make sound. The
  * others are "unplugged" (shown dimmed, not processed).
  */
-export function liveNodes(g: Graph, cat: Catalogue, cables = resolveCables(g, cat)): Set<string> {
+export function liveNodes(g: Graph, cat: Catalogue): Set<string> {
+  const switched = withFootswitches(g, cat);
+  return onPath(switched, cat, resolveCables(switched, cat));
+}
+
+function onPath(g: Graph, cat: Catalogue, cables: readonly FlatCable[]): Set<string> {
   const isCat = (id: string, category: string) => {
     const n = g.nodes[id];
     return n !== undefined && cat.get(n.type)?.category === category;
@@ -136,9 +162,10 @@ export function topoOrder(nodes: readonly GraphNode[], cables: readonly FlatCabl
 }
 
 /** The graph as the engine runs it: live nodes in signal order and their cables. */
-export function flatten(g: Graph, cat: Catalogue): FlatGraph {
+export function flatten(graph: Graph, cat: Catalogue): FlatGraph {
+  const g = withFootswitches(graph, cat);
   const cables = resolveCables(g, cat);
-  const live = liveNodes(g, cat, cables);
+  const live = onPath(g, cat, cables);
   const liveCables = cables.filter((c) => live.has(c.from.node) && live.has(c.to.node));
   const nodes = topoOrder(
     Object.values(g.nodes).filter((n) => live.has(n.id)),

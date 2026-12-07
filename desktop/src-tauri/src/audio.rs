@@ -2,8 +2,8 @@
 //!
 //! cpal's streams must stay on the thread that opened them, so the commands do not touch the
 //! audio themselves: they send a [`Request`] to the controller and wait for its reply. Between
-//! requests the controller sends the meters (30 times a second) and the latency figures (once
-//! a second) to the webview, flushes parameter changes the audio thread could not take yet and
+//! requests the controller sends the meters and what analyzer nodes hear (30 times a second) and
+//! the latency figures (once a second) to the webview, flushes parameter changes the audio thread could not take yet and
 //! collects measurement results. When the driver asks to be restarted (an ASIO driver does
 //! after its buffer size was changed in its control panel), it opens the devices again with
 //! the same request and tells the webview what runs now.
@@ -19,7 +19,7 @@ use klirr_native::probe::Failure;
 use klirr_native::{devices, setup};
 use klirr_rig::{Description, ModelStore, Rig, RigControl};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 
 use crate::log;
 
@@ -133,12 +133,16 @@ impl MeasureReply {
     }
 }
 
+/// What analyzer nodes hear, as raw bytes (see [`Rig::take_taps`]).
+pub type Taps = Channel<InvokeResponseBody>;
+
 type Reply<T> = mpsc::Sender<T>;
 
 enum Request {
     Start(
         Box<StartRequest>,
         Channel<Event>,
+        Taps,
         Reply<Result<Started, String>>,
     ),
     Stop(Reply<()>),
@@ -201,8 +205,13 @@ impl Audio {
     }
 
     /// Opens the devices and starts the amp; stops what ran before.
-    pub fn start(&self, request: StartRequest, events: Channel<Event>) -> Result<Started, String> {
-        self.call(|reply| Request::Start(Box::new(request), events, reply))?
+    pub fn start(
+        &self,
+        request: StartRequest,
+        events: Channel<Event>,
+        taps: Taps,
+    ) -> Result<Started, String> {
+        self.call(|reply| Request::Start(Box::new(request), events, taps, reply))?
     }
 
     /// Stops the amp.
@@ -270,6 +279,7 @@ impl Audio {
 struct Running {
     duplex: Duplex,
     events: Channel<Event>,
+    taps: Taps,
     /// What was asked for, to open the same again when the driver asks for a restart.
     request: StartRequest,
     /// Whether the test tone is on.
@@ -328,9 +338,9 @@ impl Controller {
 
     fn handle(&mut self, request: Request) {
         match request {
-            Request::Start(request, events, reply) => {
+            Request::Start(request, events, taps, reply) => {
                 log::info(format!("start: {}", describe_request(&request)));
-                let result = self.start(&request, events);
+                let result = self.start(&request, events, taps);
                 log_started(&result);
                 let _ = reply.send(result);
             }
@@ -427,7 +437,12 @@ impl Controller {
         }
     }
 
-    fn start(&mut self, request: &StartRequest, events: Channel<Event>) -> Result<Started, String> {
+    fn start(
+        &mut self,
+        request: &StartRequest,
+        events: Channel<Event>,
+        taps: Taps,
+    ) -> Result<Started, String> {
         self.stop();
         for (index, &value) in request.params.iter().enumerate() {
             if let Some(param) = u32::try_from(index).ok().and_then(Param::from_index) {
@@ -510,6 +525,7 @@ impl Controller {
             resets_seen: duplex.stats.reset_requests.load(Ordering::Relaxed),
             duplex,
             events,
+            taps,
             request: request.clone(),
             tone: false,
             tone_unsent: false,
@@ -561,6 +577,7 @@ impl Controller {
         let Running {
             duplex,
             events,
+            taps,
             request,
             tone,
             ..
@@ -568,7 +585,7 @@ impl Controller {
         // The old streams close before the driver is opened again.
         drop(duplex);
         log::info("the driver asked for a restart");
-        let result = self.start(&request, events.clone());
+        let result = self.start(&request, events.clone(), taps);
         log_started(&result);
         match result {
             Ok(started) => {
@@ -627,7 +644,7 @@ impl Controller {
             }
         }
 
-        let stats = &r.duplex.stats;
+        let stats = r.duplex.stats.clone();
         let now = Instant::now();
         if now - r.last_meters >= METER_PERIOD {
             r.last_meters = now;
@@ -639,6 +656,10 @@ impl Controller {
                 pitch_hz: f32::from_bits(stats.pitch_hz.load(Ordering::Relaxed)),
                 pitch_clarity: f32::from_bits(stats.pitch_clarity.load(Ordering::Relaxed)),
             });
+            let taps = r.duplex.take_taps();
+            if !taps.is_empty() {
+                let _ = r.taps.send(InvokeResponseBody::Raw(taps));
+            }
         }
         if now - r.last_status >= STATUS_PERIOD {
             r.last_status = now;

@@ -166,6 +166,8 @@ export function parseLane(raw: unknown): Lane | null {
     name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : 'Lane',
     parent: isId(parent) ? parent : null,
     collapsed: raw.collapsed === true,
+    bypass: raw.bypass === true,
+    cutOff: raw.cutOff === true,
     x: num(raw.x),
     y: num(raw.y),
     w: Math.max(40, num(raw.w, 400)),
@@ -184,6 +186,7 @@ function parseJack(raw: unknown): LaneJack | null {
     kind: 'audio',
     channels: raw.channels === 2 ? 2 : 1,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 24) : id,
+    ...(raw.auto === true && { auto: true }),
   };
 }
 

@@ -3,7 +3,8 @@
 //!
 //! cpal opens input and output as two streams with their own callbacks. The input callback
 //! pushes the selected channel into a lock-free ring; the output callback pulls from it, runs
-//! the rig and writes every output channel. The ring is part of the latency, so the
+//! the rig, which plays in stereo, and writes every output channel (see [`device_sample`]). The
+//! ring is part of the latency, so the
 //! [`Processor`] keeps it as short as it safely can:
 //!
 //! - The streams start with an arbitrary offset between their callbacks. Once per window the
@@ -19,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use klirr_dsp::{CustomIr, Param};
-use klirr_rig::{Handle, Patch, Rig};
+use klirr_rig::{Handle, Patch, Rig, TAP_BYTES};
 
 use crate::probe::{LoopbackProbe, ProbeResult};
 use crate::tone::TestTone;
@@ -150,6 +151,21 @@ impl Stats {
     }
 }
 
+/// What channel `index` of an output device with `channels` channels plays of a stereo frame.
+///
+/// Pairs of channels play left and right, so that the amp is on every pair of an interface
+/// that has several (headphones are often on the second). A channel without a partner, such
+/// as that of a mono device, plays both sides.
+pub fn device_sample(index: usize, channels: usize, left: f32, right: f32) -> f32 {
+    if index % 2 == 1 {
+        right
+    } else if index + 1 < channels {
+        left
+    } else {
+        (left + right) * 0.5
+    }
+}
+
 /// The output side's processing: owns the rig, the reading end of the ring and the probe.
 /// Real-time safe: [`Processor::process`] never allocates, locks or blocks.
 pub struct Processor {
@@ -157,12 +173,15 @@ pub struct Processor {
     input: rtrb::Consumer<f32>,
     commands: rtrb::Consumer<Command>,
     events: rtrb::Producer<Event>,
+    taps: rtrb::Producer<u8>,
     stats: Arc<Stats>,
     probe: LoopbackProbe,
     probing: bool,
     tone: TestTone,
     scratch_in: Box<[f32]>,
-    scratch_out: Box<[f32]>,
+    /// Left and right.
+    scratch_out: [Box<[f32]>; 2],
+    scratch_taps: Box<[u8]>,
     /// Input has arrived at least once; underruns before that are just the start.
     started: bool,
     /// The first window since input started is over. Until then the streams are still
@@ -177,12 +196,14 @@ pub struct Processor {
 }
 
 impl Processor {
-    /// A processor reading from `input`, keeping at least `margin` frames of slack.
+    /// A processor reading from `input`, keeping at least `margin` frames of slack. What analyzer
+    /// nodes hear goes to `taps`, in whole packets (see [`Rig::take_taps`]).
     pub fn new(
         engine: Rig,
         input: rtrb::Consumer<f32>,
         commands: rtrb::Consumer<Command>,
         events: rtrb::Producer<Event>,
+        taps: rtrb::Producer<u8>,
         stats: Arc<Stats>,
         margin: usize,
     ) -> Self {
@@ -196,12 +217,14 @@ impl Processor {
             input,
             commands,
             events,
+            taps,
             stats,
             probe: LoopbackProbe::new(sample_rate),
             probing: false,
             tone: TestTone::new(sample_rate),
             scratch_in: vec![0.0; CHUNK].into_boxed_slice(),
-            scratch_out: vec![0.0; CHUNK].into_boxed_slice(),
+            scratch_out: std::array::from_fn(|_| vec![0.0; CHUNK].into_boxed_slice()),
+            scratch_taps: vec![0; TAP_BYTES].into_boxed_slice(),
             started: false,
             settled: false,
             margin,
@@ -213,8 +236,9 @@ impl Processor {
         }
     }
 
-    /// Fills `out` (one channel) with the next block of output.
-    pub fn process(&mut self, out: &mut [f32]) {
+    /// Fills `left` and `right`, which are as long as each other, with the next block of
+    /// output. The engine must be one with two output channels.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         while let Ok(command) = self.commands.pop() {
             match command {
                 Command::Measure => {
@@ -245,13 +269,15 @@ impl Processor {
         }
         self.send_retired();
 
-        let n = out.len();
+        let n = left.len().min(right.len());
+        let (left, right) = (&mut left[..n], &mut right[..n]);
         let level = self.input.slots();
         if !self.started {
             if level == 0 {
                 // The tone needs no input: it plays even while none arrives.
-                out.fill(0.0);
-                self.tone.apply(out);
+                left.fill(0.0);
+                right.fill(0.0);
+                self.tone.apply(left, right);
                 return;
             }
             self.started = true;
@@ -260,8 +286,9 @@ impl Processor {
             // Too little input: play silence and keep what is there, so the input that is
             // late now is played (later) instead of skipped. The ring is a block longer from
             // here on; the margin grows so the trim does not take that back.
-            out.fill(0.0);
-            self.tone.apply(out);
+            left.fill(0.0);
+            right.fill(0.0);
+            self.tone.apply(left, right);
             self.stats.underruns.fetch_add(1, Ordering::Relaxed);
             if self.settled {
                 self.margin += n - level + UNDERRUN_HEADROOM;
@@ -286,12 +313,15 @@ impl Processor {
             chunk.commit_all();
 
             let input = &self.scratch_in[..len];
-            self.engine.process(input, &mut self.scratch_out[..len]);
-            let o = &mut out[done..done + len];
+            let [out_l, out_r] = &mut self.scratch_out;
+            self.engine
+                .process_channels(&[input], &mut [&mut out_l[..len], &mut out_r[..len]]);
+            let (l, r) = (&mut left[done..done + len], &mut right[done..done + len]);
             if self.probing {
-                for (y, &x) in o.iter_mut().zip(input) {
+                for (y, &x) in l.iter_mut().zip(input) {
                     *y = self.probe.tick(x);
                 }
+                r.copy_from_slice(l);
                 if let Some(result) = self.probe.result() {
                     self.probing = false;
                     // Drop the clicks the amp heard through the cable (delay and reverb tails).
@@ -300,13 +330,14 @@ impl Processor {
                     let _ = self.events.push(Event::Probe(result));
                 }
             } else {
-                o.copy_from_slice(&self.scratch_out[..len]);
+                l.copy_from_slice(&out_l[..len]);
+                r.copy_from_slice(&out_r[..len]);
             }
             done += len;
         }
         // The measurement's clicks are not mixed with anything.
         if !self.probing {
-            self.tone.apply(out);
+            self.tone.apply(left, right);
         }
 
         self.meter_pos += n;
@@ -325,9 +356,19 @@ impl Processor {
             self.stats
                 .pitch_clarity
                 .store(clarity.to_bits(), Ordering::Relaxed);
+            self.send_taps();
         }
 
         self.advance_window(n);
+    }
+
+    /// Sends what the analyzer nodes heard, all at once, so that the other side never sees half a
+    /// packet. If that side is behind and it does not fit, it is lost.
+    fn send_taps(&mut self) {
+        let len = self.engine.take_taps(&mut self.scratch_taps);
+        if let Ok(chunk) = self.taps.write_chunk_uninit(len) {
+            chunk.fill_from_iter(self.scratch_taps[..len].iter().copied());
+        }
     }
 
     /// Sends replaced graphs back to be freed. The ring has room for every patch that can be
@@ -384,6 +425,7 @@ mod tests {
         input: rtrb::Producer<f32>,
         commands: rtrb::Producer<Command>,
         events: rtrb::Consumer<Event>,
+        taps: rtrb::Consumer<u8>,
         stats: Arc<Stats>,
         /// Output samples waiting to come back through the simulated cable.
         cable: std::collections::VecDeque<f32>,
@@ -396,12 +438,14 @@ mod tests {
             let (input, consumer) = rtrb::RingBuffer::new(SR);
             let (commands, command_rx) = rtrb::RingBuffer::new(4);
             let (event_tx, events) = rtrb::RingBuffer::new(4);
+            let (tap_tx, taps) = rtrb::RingBuffer::new(TAP_BYTES);
             let stats = Arc::new(Stats::default());
             let processor = Processor::new(
-                klirr_rig::Rig::new(SR as f32),
+                klirr_rig::Rig::with_channels(SR as f32, 1, 2).0,
                 consumer,
                 command_rx,
                 event_tx,
+                tap_tx,
                 stats.clone(),
                 margin,
             );
@@ -410,6 +454,7 @@ mod tests {
                 input,
                 commands,
                 events,
+                taps,
                 stats,
                 cable: std::iter::repeat_n(0.0, delay).collect(),
                 connected: true,
@@ -428,9 +473,15 @@ mod tests {
 
         /// Renders `n` frames of output into the cable.
         fn render(&mut self, n: usize) {
-            let mut out = vec![0.0; n];
-            self.processor.process(&mut out);
+            let (out, _) = self.output(n);
             self.cable.extend(out);
+        }
+
+        /// The next `n` frames of output, left and right.
+        fn output(&mut self, n: usize) -> (Vec<f32>, Vec<f32>) {
+            let (mut left, mut right) = (vec![0.0; n], vec![0.0; n]);
+            self.processor.process(&mut left, &mut right);
+            (left, right)
         }
 
         fn measure(&mut self, block: usize, input_first: bool) -> ProbeResult {
@@ -522,6 +573,35 @@ mod tests {
     }
 
     #[test]
+    fn analyzers_are_heard_on_the_other_side() {
+        let mut rig = Rig::new(0, 300);
+        for _ in 0..SR / 128 {
+            rig.cycle(128, true);
+        }
+        assert_eq!(rig.taps.slots(), 0, "the default rig has none");
+
+        let mut control = klirr_rig::RigControl::new(SR as f32);
+        let mut description = klirr_rig::default_description();
+        control.compile(&description).unwrap();
+        // The gate makes way for an analyzer.
+        let node = description.node_mut("gate").unwrap();
+        node.node_type = "level".into();
+        node.params.clear();
+        let patch = control.compile(&description).unwrap();
+        rig.commands.push(Command::Patch(patch)).unwrap();
+        for _ in 0..SR / 128 {
+            rig.cycle(128, true);
+        }
+        let heard = rig.taps.slots();
+        // A second of samples, less what did not fit.
+        assert!(heard > SR * 2 && heard <= TAP_BYTES, "{heard}");
+        let chunk = rig.taps.read_chunk(16).unwrap();
+        let bytes: Vec<u8> = chunk.into_iter().collect();
+        assert_eq!(bytes[..4], 4_u32.to_le_bytes());
+        assert_eq!(&bytes[12..], b"gate");
+    }
+
+    #[test]
     fn parameters_and_irs_reach_the_running_engine() {
         /// Plays half a second of a 440 Hz tone and returns the output peak.
         fn level(rig: &mut Rig) -> f32 {
@@ -533,8 +613,7 @@ mod tests {
                         .push(0.1 * (std::f32::consts::TAU * 440.0 * t).sin())
                         .unwrap();
                 }
-                let mut out = vec![0.0; 128];
-                rig.processor.process(&mut out);
+                let (out, _) = rig.output(128);
                 peak = out.iter().fold(peak, |p, y| p.max(y.abs()));
             }
             peak
@@ -596,10 +675,9 @@ mod tests {
                 bypass: true,
             })
             .unwrap();
-        let mut out = vec![0.0; 128];
         for _ in 0..20 {
             rig.capture(128);
-            rig.processor.process(&mut out);
+            rig.output(128);
         }
         // The amp is gone and the cabinet bypassed: no amp or cabinet latency left.
         assert_eq!(rig.processor.engine.latency_samples(), 0);
@@ -615,7 +693,7 @@ mod tests {
                 mute: true,
             })
             .unwrap();
-        let mut out = vec![0.0; 128];
+        let mut out = Vec::new();
         for block in 0..SR / 2 / 128 {
             for i in 0..128 {
                 let t = (block * 128 + i) as f32 / SR as f32;
@@ -623,13 +701,58 @@ mod tests {
                     .push(0.2 * (std::f32::consts::TAU * 146.83 * t).sin())
                     .unwrap();
             }
-            rig.processor.process(&mut out);
+            (out, _) = rig.output(128);
         }
         let hz = f32::from_bits(rig.stats.pitch_hz.load(Ordering::Relaxed));
         let clarity = f32::from_bits(rig.stats.pitch_clarity.load(Ordering::Relaxed));
         assert!((hz - 146.83).abs() < 0.05, "{hz} Hz");
         assert!(clarity > 0.9, "{clarity}");
         assert!(out.iter().all(|y| y.abs() < 1e-4), "muted while tuning");
+    }
+
+    #[test]
+    fn plays_in_stereo() {
+        let mut rig = Rig::new(0, 300);
+        let play = |rig: &mut Rig, n: usize| {
+            for i in 0..n {
+                rig.input.push(0.1 * (i as f32 * 0.05).sin()).unwrap();
+            }
+            rig.output(n)
+        };
+        let (left, right) = play(&mut rig, SR / 4);
+        assert!(left == right, "the default rig is mono");
+        assert!(left.iter().any(|y| y.abs() > 0.01));
+
+        // Everything to the right.
+        let (_, mut control) = klirr_rig::Rig::with_control(SR as f32);
+        let patch = control.compile_json(
+            r#"{ "nodes": [
+                { "id": "input", "type": "input" },
+                { "id": "mix", "type": "mix", "config": { "stereo": true }, "params": { "pan": 1 } },
+                { "id": "output", "type": "output" }
+            ], "cables": [
+                { "from": { "node": "input", "port": "out" }, "to": { "node": "mix", "port": "in" } },
+                { "from": { "node": "mix", "port": "out" }, "to": { "node": "output", "port": "in" } }
+            ] }"#,
+        );
+        rig.commands.push(Command::Patch(patch.unwrap())).unwrap();
+        play(&mut rig, SR / 4);
+        let (left, right) = play(&mut rig, SR / 4);
+        assert!(left.iter().all(|y| *y == 0.0));
+        assert!(right.iter().any(|y| y.abs() > 0.05));
+    }
+
+    #[test]
+    fn every_pair_of_device_channels_plays_left_and_right() {
+        let frame = |channels: usize| -> Vec<f32> {
+            (0..channels)
+                .map(|c| device_sample(c, channels, 0.2, 0.6))
+                .collect()
+        };
+        assert_eq!(frame(1), [0.4]);
+        assert_eq!(frame(2), [0.2, 0.6]);
+        assert_eq!(frame(4), [0.2, 0.6, 0.2, 0.6]);
+        assert_eq!(frame(3), [0.2, 0.6, 0.4]);
     }
 
     #[test]

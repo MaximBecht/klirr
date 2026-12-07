@@ -5,13 +5,17 @@
 
 use klirr_dsp::amp::{AmpStage, DcBlocker};
 use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr};
+use klirr_dsp::chorus::Chorus;
+use klirr_dsp::compressor::Compressor;
 use klirr_dsp::delay::Delay;
 use klirr_dsp::gate::{Gate, OFF_DB};
 use klirr_dsp::limiter::Limiter;
+use klirr_dsp::overdrive::Overdrive;
 use klirr_dsp::resample::RateAdapter;
 use klirr_dsp::reverb::Reverb;
 use klirr_dsp::smooth::Smoothed;
 use klirr_dsp::tone::ToneStack;
+use klirr_dsp::tremolo::{Tremolo, Wave};
 use klirr_dsp::tuner::{Pitch, Tuner};
 use klirr_dsp::util::db_to_gain;
 use klirr_dsp::{Channel, ParamInfo};
@@ -20,6 +24,7 @@ use klirr_nam::{Model, NAM_TARGET_LOUDNESS_DB};
 
 use crate::catalogue::{NodeKind, Shape};
 use crate::models::model_rate;
+use crate::taps::AnalyzerNode;
 
 const GAIN_SMOOTH_MS: f32 = 20.0;
 const SWITCH_FADE_MS: f32 = 10.0;
@@ -39,6 +44,12 @@ pub(crate) fn build(
         NodeKind::Gate => Box::new(GateNode {
             gate: Gate::new(OFF_DB, sr),
         }),
+        NodeKind::Compressor => Box::new(PedalNode::new(Compressor::new(sr), kind, shape)),
+        NodeKind::Overdrive => Box::new(OverdriveNode {
+            pedal: Overdrive::new(sr),
+            values: [0.0; 3],
+            info: kind.params(shape),
+        }),
         NodeKind::Amp => Box::new(AmpNode::new(kind.params(shape), sr)),
         NodeKind::Cab => {
             let mut cabinet = CabinetStage::new(Cabinet::Combo1x12, sr);
@@ -50,13 +61,24 @@ pub(crate) fn build(
                 sample_rate: sr,
             })
         }
+        NodeKind::Chorus => Box::new(PedalNode::new(Chorus::new(ch, sr), kind, shape)),
+        NodeKind::Tremolo => Box::new(PedalNode::new(Tremolo::new(sr), kind, shape)),
         NodeKind::Delay => Box::new(DelayNode {
-            delays: (0..ch).map(|_| Delay::new(sr)).collect(),
+            delays: if shape.stereo {
+                Channels::Stereo([Delay::new(sr), Delay::new(sr)])
+            } else {
+                Channels::Mono(Delay::new(sr))
+            },
             values: [300.0, 0.35, 0.35],
+            ping_pong: Smoothed::new(0.0, SWITCH_FADE_MS, sr),
             info: kind.params(shape),
         }),
         NodeKind::Reverb => Box::new(ReverbNode {
-            reverbs: (0..ch).map(|_| Reverb::new(sr)).collect(),
+            reverbs: if shape.stereo {
+                Channels::Stereo(Reverb::stereo_pair(sr))
+            } else {
+                Channels::Mono(Reverb::new(sr))
+            },
             values: [0.5, 0.5, 0.3],
             info: kind.params(shape),
         }),
@@ -75,8 +97,14 @@ pub(crate) fn build(
             levels: (0..shape.inputs)
                 .map(|_| Smoothed::new(1.0, GAIN_SMOOTH_MS, sr))
                 .collect(),
+            pans: (0..shape.inputs)
+                .map(|_| Smoothed::new(0.0, GAIN_SMOOTH_MS, sr))
+                .collect(),
             info: kind.params(shape),
         }),
+        NodeKind::LeftRightSplit => Box::new(LeftRightSplitNode),
+        NodeKind::LeftRightJoin => Box::new(LeftRightJoinNode),
+        NodeKind::Level | NodeKind::Spectrum => Box::new(AnalyzerNode::new(ch)),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
         NodeKind::Nam => unreachable!("built from its model"),
     }
@@ -85,6 +113,40 @@ pub(crate) fn build(
 /// Clamps a value with the parameter's range; None for NaN or an unknown index.
 fn sanitise(info: &[ParamInfo], index: usize, value: f32) -> Option<f32> {
     info.get(index)?.sanitise(value)
+}
+
+/// The stage of a mono node, or the two of a stereo one.
+enum Channels<S> {
+    Mono(S),
+    Stereo([S; 2]),
+}
+
+impl<S> Channels<S> {
+    fn as_mut_slice(&mut self) -> &mut [S] {
+        match self {
+            Self::Mono(stage) => std::slice::from_mut(stage),
+            Self::Stereo(stages) => stages,
+        }
+    }
+}
+
+/// Runs a stereo stage over a node's first input and output.
+fn stereo(
+    inputs: &[Bus<'_>],
+    outputs: &mut [BusMut<'_>],
+    frames: usize,
+    mut f: impl FnMut([f32; 2]) -> [f32; 2],
+) {
+    let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
+        return;
+    };
+    let (l_in, r_in) = (input.channel(0), input.channel(1));
+    let (l_out, Some(r_out)) = output.split() else {
+        return;
+    };
+    for i in 0..frames {
+        [l_out[i], r_out[i]] = f([l_in[i], r_in[i]]);
+    }
 }
 
 /// Runs a mono stage over every channel of a node with one stage per channel.
@@ -426,23 +488,26 @@ impl Processor for CabNode {
     }
 }
 
-/// The delay pedal (one delay line per channel).
-pub struct DelayNode {
-    delays: Vec<Delay>,
-    /// Time (ms), feedback, mix.
+/// The overdrive pedal.
+pub struct OverdriveNode {
+    pedal: Overdrive,
+    /// Drive, tone, level (dB).
     values: [f32; 3],
     info: Vec<ParamInfo>,
 }
 
-impl Processor for DelayNode {
+impl Processor for OverdriveNode {
     fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
-        per_channel(&mut self.delays, inputs, outputs, frames, Delay::process);
+        let pedal = std::slice::from_mut(&mut self.pedal);
+        per_channel(pedal, inputs, outputs, frames, Overdrive::process);
     }
 
     fn reset(&mut self) {
-        for d in &mut self.delays {
-            d.reset();
-        }
+        self.pedal.reset();
+    }
+
+    fn latency(&self) -> usize {
+        Overdrive::LATENCY
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -450,16 +515,154 @@ impl Processor for DelayNode {
             return;
         };
         self.values[index] = v;
+        let [drive, tone, level_db] = self.values;
+        self.pedal.set(drive, tone, level_db);
+    }
+}
+
+/// A pedal that plays all its channels at once: one, or left and right.
+trait Pedal: Send + 'static {
+    /// Processes one sample of each channel.
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N];
+    /// Sets the parameters, in the catalogue's order; those that are not there are 0.
+    fn set(&mut self, values: [f32; 4]);
+    fn reset(&mut self);
+}
+
+impl Pedal for Compressor {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [sustain, attack_ms, mix, level_db]: [f32; 4]) {
+        self.set(sustain, attack_ms, mix, level_db);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl Pedal for Chorus {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [rate_hz, depth, mix, _]: [f32; 4]) {
+        self.set(rate_hz, depth, mix);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl Pedal for Tremolo {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [rate_hz, depth, wave, auto_pan]: [f32; 4]) {
+        self.set(rate_hz, depth, Wave::from_value(wave), auto_pan > 0.5);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+/// The node of a [`Pedal`].
+struct PedalNode<P> {
+    pedal: P,
+    values: [f32; 4],
+    info: Vec<ParamInfo>,
+}
+
+impl<P> PedalNode<P> {
+    fn new(pedal: P, kind: NodeKind, shape: &Shape) -> Self {
+        Self {
+            pedal,
+            values: [0.0; 4],
+            info: kind.params(shape),
+        }
+    }
+}
+
+impl<P: Pedal> Processor for PedalNode<P> {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let pedal = &mut self.pedal;
+        if outputs.first().is_some_and(|o| o.channels() == 2) {
+            stereo(inputs, outputs, frames, |x| pedal.process(x));
+        } else {
+            let pedal = std::slice::from_mut(pedal);
+            per_channel(pedal, inputs, outputs, frames, |p, x| p.process([x])[0]);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.pedal.reset();
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(v) = sanitise(&self.info, index, value) {
+            self.values[index] = v;
+            self.pedal.set(self.values);
+        }
+    }
+}
+
+/// The delay pedal. In stereo it has a delay line per channel, which echo side by side or to
+/// and fro (ping-pong).
+pub struct DelayNode {
+    delays: Channels<Delay>,
+    /// 0 = side by side, 1 = ping-pong.
+    ping_pong: Smoothed,
+    /// Time (ms), feedback, mix.
+    values: [f32; 3],
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for DelayNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let ping_pong = &mut self.ping_pong;
+        match &mut self.delays {
+            Channels::Mono(delay) => {
+                let delay = std::slice::from_mut(delay);
+                per_channel(delay, inputs, outputs, frames, Delay::process);
+            }
+            Channels::Stereo(pair) => stereo(inputs, outputs, frames, |x| {
+                Delay::process_stereo(pair, x, ping_pong.tick())
+            }),
+        }
+    }
+
+    fn reset(&mut self) {
+        for d in self.delays.as_mut_slice() {
+            d.reset();
+        }
+        let t = self.ping_pong.target();
+        self.ping_pong.set_immediate(t);
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        if index == 3 {
+            self.ping_pong.set_target(v);
+            return;
+        }
+        self.values[index] = v;
         let [t, f, m] = self.values;
-        for d in &mut self.delays {
+        for d in self.delays.as_mut_slice() {
             d.set(t, f, m);
         }
     }
 }
 
-/// The reverb pedal (one reverb per channel).
+/// The reverb pedal. In stereo both channels play in one room, which answers on both sides.
 pub struct ReverbNode {
-    reverbs: Vec<Reverb>,
+    reverbs: Channels<Reverb>,
     /// Size, damping, mix.
     values: [f32; 3],
     info: Vec<ParamInfo>,
@@ -467,11 +670,20 @@ pub struct ReverbNode {
 
 impl Processor for ReverbNode {
     fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
-        per_channel(&mut self.reverbs, inputs, outputs, frames, Reverb::process);
+        match &mut self.reverbs {
+            Channels::Mono(reverb) => {
+                let reverb = std::slice::from_mut(reverb);
+                per_channel(reverb, inputs, outputs, frames, Reverb::process);
+            }
+            Channels::Stereo([left, right]) => stereo(inputs, outputs, frames, |[l, r]| {
+                let mid = (l + r) * 0.5;
+                [left.process_send(l, mid), right.process_send(r, mid)]
+            }),
+        }
     }
 
     fn reset(&mut self) {
-        for r in &mut self.reverbs {
+        for r in self.reverbs.as_mut_slice() {
             r.reset();
         }
     }
@@ -482,7 +694,7 @@ impl Processor for ReverbNode {
         };
         self.values[index] = v;
         let [s, d, m] = self.values;
-        for r in &mut self.reverbs {
+        for r in self.reverbs.as_mut_slice() {
             r.set(s, d, m);
         }
     }
@@ -557,9 +769,14 @@ impl Processor for SplitNode {
     }
 }
 
-/// The mixer: the sum of its inputs, each with a level.
+/// The mixer: the sum of its inputs, each with a level and, in stereo, a pan.
+///
+/// The pan is a balance: in the middle both sides play in full, and turning it towards one
+/// side fades out the other. So it never makes an input louder.
 pub struct MixNode {
     levels: Vec<Smoothed>,
+    /// -1 = left, 0 = middle, 1 = right. Stays in the middle in mono.
+    pans: Vec<Smoothed>,
     info: Vec<ParamInfo>,
 }
 
@@ -571,10 +788,13 @@ impl Processor for MixNode {
         let channels = output.channels();
         for i in 0..frames {
             let mut sum = [0.0_f32; 2];
-            for (input, level) in inputs.iter().zip(self.levels.iter_mut()) {
+            let controls = self.levels.iter_mut().zip(self.pans.iter_mut());
+            for (input, (level, pan)) in inputs.iter().zip(controls) {
                 let g = level.tick();
+                let p = pan.tick();
+                let sides = [g * (1.0 - p).min(1.0), g * (1.0 + p).min(1.0)];
                 for (ch, s) in sum.iter_mut().enumerate().take(channels) {
-                    *s += input.channel(ch)[i] * g;
+                    *s += input.channel(ch)[i] * sides[ch];
                 }
             }
             for (ch, s) in sum.iter().enumerate().take(channels) {
@@ -584,23 +804,57 @@ impl Processor for MixNode {
     }
 
     fn reset(&mut self) {
-        for l in &mut self.levels {
-            let t = l.target();
-            l.set_immediate(t);
+        for s in self.levels.iter_mut().chain(&mut self.pans) {
+            let t = s.target();
+            s.set_immediate(t);
         }
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
-        if let (Some(v), Some(level)) = (
-            sanitise(&self.info, index, value),
-            self.levels.get_mut(index),
-        ) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        let inputs = self.levels.len();
+        if let Some(level) = self.levels.get_mut(index) {
             level.set_target(db_to_gain(v));
+        } else if let Some(pan) = self.pans.get_mut(index - inputs) {
+            pan.set_target(v);
         }
     }
 }
 
-/// The device output: level and peak meter.
+/// Takes a stereo signal apart: its left side to the first output, its right to the second.
+pub struct LeftRightSplitNode;
+
+impl Processor for LeftRightSplitNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(input) = inputs.first() else { return };
+        for (side, output) in outputs.iter_mut().enumerate() {
+            output.channel_mut(0)[..frames].copy_from_slice(&input.channel(side)[..frames]);
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Makes a stereo signal: the first input plays on the left, the second on the right.
+pub struct LeftRightJoinNode;
+
+impl Processor for LeftRightJoinNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(output) = outputs.first_mut() else {
+            return;
+        };
+        for (side, input) in inputs.iter().enumerate() {
+            output.channel_mut(side)[..frames].copy_from_slice(&input.channel(0)[..frames]);
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// The device output, always a pair of channels (a mono cable plays on both): level and peak
+/// meter.
 pub struct OutputNode {
     info: Vec<ParamInfo>,
     level: Smoothed,
@@ -654,7 +908,8 @@ impl Processor for OutputNode {
     }
 }
 
-/// The safety limiter after each device output channel (not a node).
+/// The safety limiter after each pair of device output channels (not a node). Both turn down
+/// together.
 pub struct SafetyLimiter(pub Limiter);
 
 impl Processor for SafetyLimiter {
@@ -662,10 +917,18 @@ impl Processor for SafetyLimiter {
         let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
             return;
         };
-        let x = input.channel(0);
-        let y = output.channel_mut(0);
-        for i in 0..frames {
-            y[i] = self.0.process(x[i]);
+        let (l_in, r_in) = (input.channel(0), input.channel(1));
+        match output.split() {
+            (out, None) => {
+                for i in 0..frames {
+                    out[i] = self.0.process(l_in[i]);
+                }
+            }
+            (l_out, Some(r_out)) => {
+                for i in 0..frames {
+                    (l_out[i], r_out[i]) = self.0.process_stereo(l_in[i], r_in[i]);
+                }
+            }
         }
     }
 

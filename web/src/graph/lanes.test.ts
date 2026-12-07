@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import type { Catalogue } from './catalogue';
+import { graphFromDocument, graphToDocument } from './document';
 import { Builder } from './fixtures.test-util';
 import {
   addLaneJack,
+  connectAcross,
   createLane,
+  dropSpareJacks,
   groupIntoLane,
   moveIntoLane,
   removeLaneJack,
+  removeSpareJacks,
   renameLane,
+  renameLaneJack,
   ungroupLane,
 } from './lanes';
-import { laneDepth } from './model';
+import { cableAt, laneDepth, nodePorts } from './model';
 import { checkCable, removeItems } from './ops';
-import { flatten } from './order';
-import { MAX_LANE_DEPTH } from './types';
+import { flatten, resolveCables } from './order';
+import { MAX_LANE_DEPTH, type End, type Graph } from './types';
 
 const RECT = { x: 0, y: 0, w: 400, h: 200 };
 
@@ -89,6 +95,96 @@ describe('lanes', () => {
   });
 });
 
+/** Every connection between nodes, whichever lanes they are in. */
+const sound = (g: Graph, cat: Catalogue) =>
+  resolveCables(g, cat)
+    .map((c) => JSON.stringify(c))
+    .sort();
+
+function raise(): never {
+  throw new Error();
+}
+
+describe('cables across edges', () => {
+  it('get the jacks they need, at every edge on their way', () => {
+    const b = new Builder();
+    const [a, other] = [lane(b), lane(b)];
+    const inA = lane(b, a);
+    const from = b.node('drive', inA);
+    const to = b.node('amp-a', other);
+    const ends = [
+      { id: to, port: 'in' },
+      { id: from, port: 'out' },
+    ] as const; // in either order
+    const r = connectAcross(b.graph, b.cat, b.ids, ...ends);
+    if (!r.ok) throw new Error(r.reason);
+    const jacks = Object.values(r.graph.lanes).map((l) => l.jacks.map((j) => [j.id, j.auto]));
+    expect(jacks).toEqual([[['out', true]], [['in', true]], [['out', true]]]);
+    expect(resolveCables(r.graph, b.cat)).toEqual([
+      { from: { node: from, port: 'out' }, to: { node: to, port: 'in' } },
+    ]);
+    // Without the cable they are of no use.
+    const unplugged = { ...r.graph, cables: {} };
+    expect(Object.values(dropSpareJacks(unplugged).lanes).flatMap((l) => l.jacks)).toEqual([]);
+    expect(dropSpareJacks(r.graph)).toBe(r.graph);
+  });
+
+  it('take a jack that is spare before a new one', () => {
+    const b = new Builder();
+    const l = lane(b);
+    const added = addLaneJack(b.graph, l, 'out');
+    if (!added.ok) throw new Error();
+    b.graph = added.graph;
+    const [x, y] = [b.node('drive', l), b.node('drive', l)];
+    for (const id of [x, y]) {
+      const ends = [
+        { id, port: 'out' },
+        { id: b.node('drive'), port: 'in' },
+      ] as const;
+      const r = connectAcross(b.graph, b.cat, b.ids, ...ends);
+      if (!r.ok) throw new Error(r.reason);
+      b.graph = r.graph;
+    }
+    expect(b.graph.lanes[l]?.jacks.map((j) => [j.label, j.auto])).toEqual([
+      ['Out', undefined],
+      ['Out 2', true],
+    ]);
+    // The user's own stays when it is spare again; so does one that got a name.
+    const named = { ...renameLaneJack(b.graph, l, 'out2', 'Dry'), cables: {} };
+    expect(dropSpareJacks(named)).toBe(named);
+    const spare = { ...b.graph, cables: {} };
+    expect(dropSpareJacks(spare).lanes[l]?.jacks.map((j) => j.label)).toEqual(['Out']);
+    expect(removeSpareJacks(spare, l).lanes[l]?.jacks).toEqual([]);
+    expect(removeSpareJacks(b.graph, l)).toBe(b.graph);
+  });
+
+  it('do not plug into the wrong side of a lane’s own jack, or close a loop', () => {
+    const b = new Builder();
+    const l = lane(b);
+    const j = addLaneJack(b.graph, l, 'in');
+    if (!j.ok) throw new Error();
+    b.graph = j.graph;
+    const inside = b.node('drive', l);
+    const outside = b.node('drive');
+    const connected = (from: End, to: End) => connectAcross(b.graph, b.cat, b.ids, from, to);
+    expect(connected({ id: inside, port: 'out' }, { id: l, port: 'in' })).toEqual({
+      ok: false,
+      reason: 'scope',
+    });
+    expect(connected({ id: l, port: 'in', inner: true }, { id: outside, port: 'in' })).toEqual({
+      ok: false,
+      reason: 'scope',
+    });
+    const there = connected({ id: inside, port: 'out' }, { id: outside, port: 'in' });
+    if (!there.ok) throw new Error();
+    b.graph = there.graph;
+    expect(connected({ id: outside, port: 'out' }, { id: inside, port: 'in' })).toEqual({
+      ok: false,
+      reason: 'loop',
+    });
+  });
+});
+
 describe('grouping', () => {
   it('packs part of a chain and keeps the signal flowing through new jacks', () => {
     const b = new Builder();
@@ -162,21 +258,156 @@ describe('grouping', () => {
 });
 
 describe('moving into lanes', () => {
-  it('pulls out cables that would cross a lane edge', () => {
+  /** Moves a node, and drops the jacks no longer needed, as the editor does. */
+  function move(b: Builder, node: string, target: string | null): void {
+    const before = sound(b.graph, b.cat);
+    const r = moveIntoLane(b.graph, b.cat, b.ids, [node], [], target);
+    if (!r.ok) throw new Error(r.reason);
+    b.graph = dropSpareJacks(r.graph);
+    expect(b.graph.nodes[node]?.lane).toBe(target);
+    expect(sound(b.graph, b.cat)).toEqual(before);
+  }
+  const jacks = (b: Builder, l: string) => b.graph.lanes[l]?.jacks.map((j) => j.label);
+  /** The cables as they run, without their ids. */
+  const layout = (b: Builder) =>
+    Object.values(b.graph.cables)
+      .map(({ from, to }) => JSON.stringify([from, to]))
+      .sort();
+
+  function grouped(b: Builder, ...nodes: string[]): string {
+    const r = groupIntoLane(b.graph, b.cat, b.ids, nodes, [], 'Lane', RECT);
+    if (!r.ok) throw new Error(r.reason);
+    b.graph = r.graph;
+    return r.lane;
+  }
+
+  it('keeps what moves connected, through jacks that go again with it', () => {
     const b = new Builder();
-    const [, , amp] = rig(b);
+    const [, d1, amp, d2] = rig(b);
+    const l = grouped(b, d1, amp, d2);
+    const before = layout(b);
+    // From the middle: there and back, like an effects loop.
+    move(b, amp, null);
+    expect(jacks(b, l)).toEqual(['In', 'Out', 'Out 2', 'In 2']);
+    expect(Object.keys(b.graph.cables)).toHaveLength(8);
+    move(b, amp, l);
+    expect(jacks(b, l)).toEqual(['In', 'Out']);
+    expect(layout(b)).toEqual(before);
+  });
+
+  it('takes the shortest way: from either end of a lane needs no new jack', () => {
+    const b = new Builder();
+    const [input, d1, amp, d2, output] = rig(b);
+    const l = grouped(b, d1, amp, d2);
+    const before = layout(b);
+    for (const node of [d1, d2]) {
+      move(b, node, null);
+      expect(jacks(b, l)).toEqual(['In', 'Out']);
+      expect(Object.keys(b.graph.cables)).toHaveLength(6);
+      move(b, node, l);
+      expect(layout(b)).toEqual(before);
+    }
+    // Nor does going in from outside.
+    for (const node of [input, output]) {
+      move(b, node, l);
+      expect(Object.keys(b.graph.cables)).toHaveLength(5);
+      move(b, node, null);
+      expect(layout(b)).toEqual(before);
+    }
+  });
+
+  it('into a lane that only passes the signal on, goes into its cable', () => {
+    const b = new Builder();
+    const [input, drive, output] = [b.node('input'), b.node('drive'), b.node('output')];
     const l = lane(b);
-    const r = moveIntoLane(b.graph, b.cat, [amp], [], l);
-    if (!r.ok) throw new Error();
-    expect(r.detached).toHaveLength(2);
-    expect(r.graph.nodes[amp]?.lane).toBe(l);
+    for (const dir of ['in', 'out'] as const) {
+      const r = addLaneJack(b.graph, l, dir);
+      if (!r.ok) throw new Error();
+      b.graph = r.graph;
+    }
+    b.chain(input, drive);
+    b.wire(drive, { id: l, port: 'in' });
+    b.wire({ id: l, port: 'in', inner: true }, { id: l, port: 'out', inner: true });
+    b.wire({ id: l, port: 'out' }, output);
+    move(b, drive, l);
+    expect(jacks(b, l)).toEqual(['In', 'Out']);
+    expect(Object.keys(b.graph.cables)).toHaveLength(4);
+  });
+
+  it('leaves a lane it does not enter or leave where it is in the signal', () => {
+    const b = new Builder();
+    const [, d1, amp] = rig(b);
+    const pass = grouped(b, amp);
+    move(b, amp, null);
+    move(b, amp, pass);
+    const other = lane(b);
+    const through = (l: string) =>
+      Object.values(b.graph.cables).filter((c) => c.from.id === l || c.to.id === l).length;
+    const before = through(pass);
+    move(b, d1, other);
+    expect(through(pass)).toBe(before);
+    expect(jacks(b, other)).toEqual(['In', 'Out']);
+  });
+
+  it('sounds the same wherever things go', () => {
+    let seed = 7;
+    const below = (n: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return (seed >> 8) % n;
+    };
+    const pick = <T>(list: readonly T[]): T => list[below(list.length)] as T;
+    let cables = 0;
+    for (let round = 0; round < 60; round++) {
+      const b = new Builder();
+      const a = lane(b);
+      const inA = lane(b, a);
+      const other = lane(b);
+      const lanes = [null, a, inA, other];
+      const nodes = ['input', 'output', 'drive', 'drive', 'amp-b', 'split', 'mix', 'mix'].map((t) =>
+        b.node(t, pick(lanes)),
+      );
+      for (let i = 0; i < 40; i++) {
+        const [from, to] = [pick(nodes), pick(nodes)];
+        const ports = (id: string, dir: 'in' | 'out') =>
+          nodePorts(b.graph, b.cat, b.graph.nodes[id] ?? raise()).filter((p) => p.dir === dir);
+        const [out, into] = [ports(from, 'out'), ports(to, 'in')];
+        if (out.length === 0 || into.length === 0) continue;
+        const r = connectAcross(
+          b.graph,
+          b.cat,
+          b.ids,
+          { id: from, port: pick(out).id },
+          { id: to, port: pick(into).id },
+        );
+        if (r.ok) b.graph = r.graph;
+      }
+      cables += resolveCables(b.graph, b.cat).length;
+      for (let i = 0; i < 30; i++) {
+        const before = sound(b.graph, b.cat);
+        const some = [...new Set([pick(nodes), pick(nodes)])];
+        const what = below(4) === 0 ? [[], [inA]] : [some, []];
+        const r = moveIntoLane(b.graph, b.cat, b.ids, what[0] ?? [], what[1] ?? [], pick(lanes));
+        if (!r.ok) continue;
+        b.graph = dropSpareJacks(r.graph);
+        expect(sound(b.graph, b.cat)).toEqual(before);
+        // It is a valid graph, and no jack leads nowhere.
+        expect(graphFromDocument(graphToDocument(b.graph), b.cat)).toEqual(b.graph);
+        for (const l of Object.values(b.graph.lanes)) {
+          for (const j of l.jacks) {
+            expect(cableAt(b.graph, { id: l.id, port: j.id })).toBeDefined();
+            expect(cableAt(b.graph, { id: l.id, port: j.id, inner: true })).toBeDefined();
+          }
+        }
+      }
+    }
+    expect(cables).toBeGreaterThan(200);
   });
 
   it('refuses to put a lane inside itself', () => {
     const b = new Builder();
     const outer = lane(b);
     const inner = lane(b, outer);
-    expect(moveIntoLane(b.graph, b.cat, [], [outer], inner)).toEqual({
+    expect(moveIntoLane(b.graph, b.cat, b.ids, [], [outer], inner)).toEqual({
       ok: false,
       reason: 'limit',
     });

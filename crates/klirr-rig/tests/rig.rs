@@ -258,25 +258,34 @@ fn big_rig() -> Description {
         "nodes": [
             { "id": "in", "type": "input", "params": { "trim_db": 3 } },
             { "id": "gate", "type": "gate", "params": { "threshold_db": -70 } },
+            { "id": "comp", "type": "compressor", "params": { "sustain": 0.8 } },
             { "id": "split", "type": "split" },
+            { "id": "od", "type": "overdrive", "params": { "drive": 0.7, "level_db": 3 } },
             { "id": "amp", "type": "amp", "params": { "channel": 1, "gain": 0.7 } },
             { "id": "cab", "type": "cab", "params": { "cabinet": 2 } },
             { "id": "eq", "type": "eq", "config": { "stereo": true }, "params": { "mid_db": 4 } },
+            { "id": "cho", "type": "chorus", "config": { "stereo": true } },
+            { "id": "trem", "type": "tremolo", "config": { "stereo": true },
+              "params": { "wave": 1, "auto_pan": 1 } },
             { "id": "dly", "type": "delay", "config": { "stereo": true },
-              "params": { "time_ms": 140, "feedback": 0.5, "mix": 0.4 } },
+              "params": { "time_ms": 140, "feedback": 0.5, "mix": 0.4, "ping_pong": 1 } },
             { "id": "mix", "type": "mix", "config": { "inputs": 3, "stereo": true },
-              "params": { "in2_db": -6 } },
+              "params": { "in2_db": -6, "pan": -0.6, "pan3": 0.4 } },
             { "id": "verb", "type": "reverb", "config": { "stereo": true } },
-            { "id": "out", "type": "output", "config": { "stereo": true }, "params": { "level_db": -3 } }
+            { "id": "out", "type": "output", "params": { "level_db": -3 } }
         ],
         "cables": [
             { "from": { "node": "in", "port": "out" }, "to": { "node": "gate", "port": "in" } },
-            { "from": { "node": "gate", "port": "out" }, "to": { "node": "split", "port": "in" } },
-            { "from": { "node": "split", "port": "out_a" }, "to": { "node": "amp", "port": "in" } },
+            { "from": { "node": "gate", "port": "out" }, "to": { "node": "comp", "port": "in" } },
+            { "from": { "node": "comp", "port": "out" }, "to": { "node": "split", "port": "in" } },
+            { "from": { "node": "split", "port": "out_a" }, "to": { "node": "od", "port": "in" } },
+            { "from": { "node": "od", "port": "out" }, "to": { "node": "amp", "port": "in" } },
             { "from": { "node": "amp", "port": "out" }, "to": { "node": "cab", "port": "in" } },
             { "from": { "node": "cab", "port": "out" }, "to": { "node": "mix", "port": "in" } },
             { "from": { "node": "split", "port": "out_b" }, "to": { "node": "eq", "port": "in" } },
-            { "from": { "node": "eq", "port": "out" }, "to": { "node": "dly", "port": "in" } },
+            { "from": { "node": "eq", "port": "out" }, "to": { "node": "cho", "port": "in" } },
+            { "from": { "node": "cho", "port": "out" }, "to": { "node": "trem", "port": "in" } },
+            { "from": { "node": "trem", "port": "out" }, "to": { "node": "dly", "port": "in" } },
             { "from": { "node": "dly", "port": "out" }, "to": { "node": "mix", "port": "in2" } },
             { "from": { "node": "mix", "port": "out" }, "to": { "node": "verb", "port": "in" } },
             { "from": { "node": "verb", "port": "out" }, "to": { "node": "out", "port": "in" } }
@@ -359,7 +368,7 @@ fn a_delay_tail_survives_a_cable_edit() {
     let (mut rig, mut control) = Rig::with_control(SR);
     rig.install(control.compile_json(&json(false)).unwrap());
     let mut input = vec![0.0; secs(0.3)];
-    input[0] = 0.5;
+    input[secs(0.01)] = 0.5; // once the delay is past fading in
     render_rig(&mut rig, &input, 128);
     rig.submit(control.compile_json(&json(true)).unwrap());
     let tail = render_rig(&mut rig, &vec![0.0; secs(0.5)], 128);
@@ -372,6 +381,86 @@ fn a_delay_tail_survives_a_cable_edit() {
     );
     assert!(max_second_diff(&tail) < 0.3, "no click at the swap");
     assert!(rig.take_retired().is_some());
+}
+
+/// A delay or reverb starts empty when it is engaged or added, wherever the wave is then. What it
+/// first gives back must not start with a jump.
+#[test]
+fn echoes_start_click_free() {
+    let chain = |node: Option<&str>| {
+        let (extra, hops) = match node {
+            Some(node) => (format!("{node},"), &["i", "x", "o"][..]),
+            None => (String::new(), &["i", "o"][..]),
+        };
+        let cables: Vec<String> = hops
+            .windows(2)
+            .map(|w| {
+                format!(
+                    r#"{{ "from": {{ "node": "{}", "port": "out" }}, "to": {{ "node": "{}", "port": "in" }} }}"#,
+                    w[0], w[1]
+                )
+            })
+            .collect();
+        format!(
+            r#"{{ "nodes": [{{ "id": "i", "type": "input" }}, {extra} {{ "id": "o", "type": "output" }}],
+                 "cables": [{}] }}"#,
+            cables.join(",")
+        )
+    };
+    let input = sine(220.0, 0.2, secs(0.8));
+    for (node_type, params) in [
+        ("delay", r#""time_ms": 100, "feedback": 0.5"#),
+        (
+            "delay",
+            r#""time_ms": 100, "feedback": 0.5, "ping_pong": 1"#,
+        ),
+        ("reverb", r#""size": 0.5"#),
+    ] {
+        for (stereo, mix) in [(false, 0.5), (false, 1.0), (true, 0.5), (true, 1.0)] {
+            if !stereo && params.contains("ping_pong") {
+                continue;
+            }
+            let node = format!(
+                r#"{{ "id": "x", "type": "{node_type}", "config": {{ "stereo": {stereo} }},
+                     "params": {{ {params}, "mix": {mix} }} }}"#
+            );
+            // Eight places in the wave, which is 218 samples long.
+            for (on, added) in (0..8).flat_map(|k| [false, true].map(|a| (secs(0.2) + k * 27, a))) {
+                let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+                let start = chain((!added).then_some(&node));
+                rig.install(control.compile_json(&start).unwrap());
+                if !added {
+                    let h = control.set_bypass("x", true).unwrap();
+                    rig.set_node_bypass(h, true);
+                }
+                rig.reset();
+                let (mut l, mut r) = (vec![0.0; input.len()], vec![0.0; input.len()]);
+                let mut play = |rig: &mut Rig, part: std::ops::Range<usize>| {
+                    rig.process_channels(
+                        &[&input[part.clone()]],
+                        &mut [&mut l[part.clone()], &mut r[part]],
+                    );
+                };
+                play(&mut rig, 0..on);
+                if added {
+                    rig.submit(control.compile_json(&chain(Some(&node))).unwrap());
+                } else {
+                    let h = control.set_bypass("x", false).unwrap();
+                    rig.set_node_bypass(h, false);
+                }
+                play(&mut rig, on..input.len());
+                for (side, y) in [("left", &l), ("right", &r)] {
+                    // From when the switch or the re-patch has faded in. The sine itself is at
+                    // 0.0002.
+                    let worst = max_second_diff(&y[on + secs(0.015)..]);
+                    assert!(
+                        worst < 0.001,
+                        "{worst} on the {side}: {node}, at {on}, added: {added}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -401,6 +490,57 @@ fn bypass_is_click_free() {
         .fold(0.0, f32::max);
     let worst = max_second_diff(&out[secs(0.05)..]);
     assert!(worst < steady * 2.0, "switching: {worst}, steady: {steady}");
+}
+
+/// Bypassed, a chorus forgets what it heard: its copy starts anew, wherever the wave is then.
+#[test]
+fn engaging_a_chorus_is_click_free() {
+    let chorus = |stereo: bool, mix: f32| {
+        let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+        let json = format!(
+            r#"{{
+                "nodes": [
+                    {{ "id": "i", "type": "input" }},
+                    {{ "id": "c", "type": "chorus", "config": {{ "stereo": {stereo} }},
+                       "params": {{ "depth": 1, "mix": {mix} }} }},
+                    {{ "id": "o", "type": "output" }}
+                ],
+                "cables": [
+                    {{ "from": {{ "node": "i", "port": "out" }}, "to": {{ "node": "c", "port": "in" }} }},
+                    {{ "from": {{ "node": "c", "port": "out" }}, "to": {{ "node": "o", "port": "in" }} }}
+                ]
+            }}"#
+        );
+        rig.install(control.compile_json(&json).unwrap());
+        rig.reset();
+        (rig, control)
+    };
+    let input = sine(220.0, 0.2, secs(0.4));
+    let (off, on) = (secs(0.2), secs(0.3));
+    for (stereo, mix) in [(false, 0.5), (false, 1.0), (true, 0.5), (true, 1.0)] {
+        // Eight places in the wave, which is 218 samples long.
+        for on in (0..8).map(|k| on + k * 27) {
+            let (mut rig, mut control) = chorus(stereo, mix);
+            let (mut l, mut r) = (vec![0.0; input.len()], vec![0.0; input.len()]);
+            for (part, bypass) in [(0..off, false), (off..on, true), (on..input.len(), false)] {
+                let h = control.set_bypass("c", bypass).unwrap();
+                assert!(rig.set_node_bypass(h, bypass));
+                rig.process_channels(
+                    &[&input[part.clone()]],
+                    &mut [&mut l[part.clone()], &mut r[part]],
+                );
+            }
+            for (side, y) in [("left", &l), ("right", &r)] {
+                // Switching it off sets the bar: that only fades.
+                let fade = max_second_diff(&y[secs(0.1)..on]);
+                let worst = max_second_diff(&y[on - 2..]);
+                assert!(
+                    worst < fade * 2.0,
+                    "{side}, stereo {stereo}, mix {mix}, at {on}: on {worst}, off {fade}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

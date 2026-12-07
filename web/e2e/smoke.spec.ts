@@ -15,7 +15,13 @@ interface Levels {
 
 declare global {
   interface Window {
-    __probes?: { input?: AnalyserNode; output?: AnalyserNode; contexts: AudioContext[] };
+    __probes?: {
+      input?: AnalyserNode;
+      output?: AnalyserNode;
+      /** The output's left and right. */
+      sides?: AnalyserNode[];
+      contexts: AudioContext[];
+    };
   }
 }
 
@@ -40,6 +46,13 @@ function installProbes(): void {
   AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
     if (args[0] instanceof AudioDestinationNode) {
       probes.output = tap(this);
+      const sides = new ChannelSplitterNode(this.context, { numberOfOutputs: 2 });
+      connect.call(this, sides);
+      probes.sides = [0, 1].map((side) => {
+        const a = new AnalyserNode(this.context, { fftSize: 2048 });
+        connect.call(sides, a, side);
+        return a;
+      });
       probes.contexts.push(this.context as AudioContext);
     }
     if (this instanceof MediaStreamAudioSourceNode) probes.input = tap(this);
@@ -354,6 +367,173 @@ test("a node's settings reach the sound", async ({ app: page }) => {
   expect(drop).toBeGreaterThan(15);
 });
 
+/** The highest peak on the left and on the right over a loop of the test signal. */
+async function sidePeaks(page: Page): Promise<number[]> {
+  return page.evaluate(async (duration) => {
+    const sides = window.__probes?.sides ?? [];
+    const peaks = sides.map(() => 0);
+    const buf = new Float32Array(2048);
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      sides.forEach((a, i) => {
+        a.getFloatTimeDomainData(buf);
+        for (const v of buf) peaks[i] = Math.max(peaks[i] ?? 0, Math.abs(v));
+      });
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return peaks;
+  }, LOOP_MS);
+}
+
+test('the rig plays in stereo', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  // A mono rig is heard on both sides.
+  for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
+
+  // A mixer right before the output, turned all the way to the left.
+  await page.locator('.rig-cable').nth(4).locator('.rig-cable-hit').click({ force: true });
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await expect(inspector).toContainText('Reverb Out → Output In');
+  await expect(inspector).toContainText('Mono.');
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText('Mixer').click();
+  await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
+  await expect(page.locator('.rig-cable.is-stereo')).toHaveCount(1);
+  await expect(page.locator('.rig-jack.is-twin')).toHaveCount(2); // both ends of that cable
+  await inspector.getByLabel('Pan 1').fill('-100');
+  await inspector.getByLabel('Pan 1').press('Enter');
+  await page.waitForTimeout(300);
+  const [left, right] = await sidePeaks(page);
+  expect(dbfs(left ?? 0)).toBeGreaterThan(-30);
+  expect(dbfs(right ?? 1)).toBeLessThan(-100);
+
+  // In mono there is nothing to pan.
+  await inspector.getByLabel('Channels').selectOption('mono');
+  await expect(inspector.getByLabel('Pan 1')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
+});
+
+/** Furthest the left and right come apart in level while the test signal plays, in dB. */
+async function sideDifference(page: Page): Promise<number> {
+  return page.evaluate(async (duration) => {
+    const sides = window.__probes?.sides ?? [];
+    const buf = new Float32Array(2048);
+    let furthest = 0;
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      const [l = 0, r = 0] = sides.map((a) => {
+        a.getFloatTimeDomainData(buf);
+        return Math.sqrt(buf.reduce((sum, v) => sum + v * v, 0) / buf.length);
+      });
+      if (Math.max(l, r) > 0.01) {
+        const db = 20 * Math.log10(Math.max(l, 1e-6) / Math.max(r, 1e-6));
+        furthest = Math.max(furthest, Math.abs(db));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return furthest;
+  }, LOOP_MS);
+}
+
+test('the pedals play', async ({ app: page }) => {
+  await openRig(page);
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const addTo = async (cable: string, pedal: string) => {
+    for (const c of await page.locator('.rig-cable-hit').all()) {
+      await c.click({ force: true });
+      if ((await inspector.textContent())?.includes(cable)) break;
+    }
+    await expect(inspector).toContainText(cable);
+    await page.getByRole('button', { name: '+ ADD' }).click();
+    await page.getByRole('group', { name: 'Add a node' }).getByText(pedal).click();
+    await page.getByRole('button', { name: 'TIDY UP' }).click();
+    await expect(node(page, pedal)).not.toHaveClass(/is-unplugged/);
+  };
+  await addTo('Noise Gate Out → Amp In', 'Compressor');
+  await addTo('Compressor Out → Amp In', 'Overdrive');
+  await addTo('Reverb Out → Output In', 'Chorus');
+  await addTo('Chorus Out → Output In', 'Tremolo');
+
+  await engage(page);
+  const playing = await measure(page, LOOP_MS);
+  expect(playing.output.nonFinite).toBe(0);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+  expect(playing.output.maxPeak).toBeLessThanOrEqual(CEILING);
+
+  // After a stereo chorus the tremolo is in stereo too, so it can take turns between the sides.
+  await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
+  for (const [name, value] of [
+    ['Rate (Hz)', '2'],
+    ['Depth', '10'],
+  ] as const) {
+    await inspector.getByLabel(name).fill(value);
+    await inspector.getByLabel(name).press('Enter');
+  }
+  await page.waitForTimeout(300);
+  const together = await sideDifference(page);
+  await node(page, 'Tremolo').getByText('Auto-pan').click();
+  await page.waitForTimeout(300);
+  const inTurns = await sideDifference(page);
+  expect(inTurns).toBeGreaterThan(together + 6);
+});
+
+/** Puts a node into the cable `index`. */
+async function addInto(page: Page, index: number, name: string): Promise<void> {
+  // In its middle, which is not the middle of its bounding box when it goes to another row.
+  const { x, y } = await page
+    .locator('.rig-cable-hit')
+    .nth(index)
+    .evaluate((e) => {
+      const path = e as unknown as SVGPathElement;
+      const middle = path.getPointAtLength(path.getTotalLength() / 2);
+      const { x, y } = middle.matrixTransform(path.getScreenCTM() ?? undefined);
+      return { x, y };
+    });
+  await page.mouse.click(x, y);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText(name, { exact: true }).click();
+  await expect(node(page, name)).toHaveCount(1);
+}
+
+test('analyzers show the signal, freeze, and leave the sound alone', async ({ app: page }) => {
+  await openRig(page);
+  await addInto(page, 0, 'Level'); // after the input
+  await addInto(page, 4, 'Spectrum'); // further on
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  const level = node(page, 'Level');
+  const spectrum = node(page, 'Spectrum');
+  const picture = (l: Locator) =>
+    l.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+
+  await engage(page);
+  // The input's peak, to the dB: the note is at -6 dB.
+  await expect(level.locator('.rig-readout')).toHaveText(/^PEAK −6\.\d {2}AVG −\d+\.\d$/);
+  // The note is an A, and so are its first harmonics but one.
+  await expect(spectrum.locator('.rig-readout')).toHaveText(/(110|220|330|440) Hz {2}[AE]\d/);
+  for (const n of [level, spectrum]) {
+    const before = await picture(n);
+    await expect.poll(() => picture(n)).not.toBe(before);
+  }
+
+  // Frozen, the picture stays, and the sound goes on.
+  await spectrum.getByRole('button', { name: 'Freeze' }).click();
+  await page.waitForTimeout(300);
+  const frozen = await picture(spectrum);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+  expect(await picture(spectrum)).toBe(frozen);
+  // Pointing at it reads a frequency.
+  await spectrum.locator('canvas').hover();
+  await expect(spectrum.locator('.rig-readout')).toHaveText(/^7\d\d Hz/);
+  await page.mouse.move(0, 0);
+
+  // Without a signal, a picture goes blank, but not the frozen one.
+  await page.locator('#stop').click();
+  await expect(level.locator('.rig-readout')).toHaveText('PEAK –  AVG –');
+  expect(await picture(spectrum)).toBe(frozen);
+});
+
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await openRig(page);
   // Into a cable: the node is plugged in on both sides.
@@ -547,6 +727,60 @@ test('a lane holds part of the rig, closes and opens, and the sound goes through
   await expect(page.locator('.rig-cable')).toHaveCount(6);
 });
 
+test('a lane can be bypassed', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  const front = lane(page, 'Lane');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const led = front.getByRole('button', { name: 'Lane: on or bypassed' });
+  const footswitch = front.getByRole('button', { name: 'Lane: footswitch' });
+  const level = async () => {
+    await page.waitForTimeout(300);
+    return dbfs((await measure(page, LOOP_MS)).output.maxRms);
+  };
+  const close = (a: number, b: number) => {
+    expect(Math.abs(a - b)).toBeLessThan(1.5);
+  };
+  // What it should sound like bypassed: as if every node in it were.
+  const lights = ['Noise Gate', 'Amp'].map((name) => node(page, name).locator('.rig-led'));
+  for (const light of lights) await light.click();
+  const past = await level();
+  for (const light of lights) await light.click();
+  await group(page, 'Noise Gate', 'Amp');
+  await expect(led).toHaveAttribute('aria-pressed', 'true');
+  await expect(footswitch).toBeHidden();
+  await inspector.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(footswitch).toBeVisible();
+  const on = await level();
+  await footswitch.click();
+  await expect(led).toHaveAttribute('aria-pressed', 'false');
+  await expect(inspector.getByRole('button', { name: 'BYPASS' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(Math.abs(on - past)).toBeGreaterThan(3);
+  close(await level(), past);
+  await inspector.getByLabel('When bypassed').selectOption('Cut off');
+  close(await level(), past);
+  await led.click();
+  close(await level(), on);
+
+  // The light is where it is on a node: in the corner of the title bar.
+  const corner = async (item: Locator, light: Locator) => {
+    const a = await item.boundingBox();
+    const b = await light.boundingBox();
+    if (!a || !b) throw new Error('not shown');
+    return [a.x + a.width - b.x - b.width, b.y - a.y].map(Math.round);
+  };
+  const cab = node(page, 'Cabinet');
+  expect(await corner(front, led)).toEqual(await corner(cab, cab.locator('.rig-led')));
+
+  // Only with one way in and one way out.
+  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  await expect(led).toBeHidden();
+  await expect(footswitch).toBeHidden();
+});
+
 test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) => {
   await openRig(page);
   await group(page, 'Noise Gate', 'Amp');
@@ -573,7 +807,9 @@ test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) =
   await expect(page.locator('.rig-lane.is-entered')).toHaveCount(1);
   await page.mouse.up();
   await expect(page.locator('.rig-lane.is-entered')).toHaveCount(0);
-  await expect(page.locator('#footer-status')).toContainText('2 cables came out');
+  // Connected as it was, through jacks of the lane it is in now.
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  await expect(outs).toHaveCount(2);
   // Closing the outer lane hides the inner one.
   await page.getByRole('button', { name: 'Close lane Front' }).click();
   await expect(page.locator('.rig-lane-front')).toHaveCount(1);
@@ -581,6 +817,63 @@ test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) =
   for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z');
   await expect(page.locator('.rig-lane-front')).toHaveCount(2);
   await expect(page.locator('.rig-node')).toHaveCount(6);
+});
+
+test('a lane gets the jacks it needs, and loses them again', async ({ app: page }) => {
+  await openRig(page);
+  await group(page, 'Noise Gate', 'Amp', 'Cabinet');
+  const front = lane(page, 'Lane');
+  const jacks = front.locator('.rig-jack-label');
+  const unplugged = page.locator('.rig-node.is-unplugged');
+  await expect(jacks).toHaveText(['In', 'Out']);
+
+  // The amp goes out of the middle of the lane, and back.
+  const title = node(page, 'Amp').locator('.rig-title');
+  const bar = front.locator('.rig-lane-head');
+  const size = await front.boundingBox();
+  if (!size) throw new Error('not on the page');
+  await drag(page, title, bar, size.height + 10);
+  await expect(jacks).toHaveText(['In', 'In 2', 'Out', 'Out 2']);
+  await expect(unplugged).toHaveCount(0);
+  await drag(page, title, bar, 90);
+  await expect(jacks).toHaveText(['In', 'Out']);
+  await expect(unplugged).toHaveCount(0);
+
+  // A cable from in the lane, whose jack is shown before it is there.
+  const out = jackOf(page, 'Cabinet', 'out');
+  await drag(page, out, node(page, 'Cabinet'), 100);
+  const ghosts = page.locator('.rig-ghosts');
+  const from = await out.boundingBox();
+  const to = await jackOf(page, 'Reverb', 'in').boundingBox();
+  if (!from || !to) throw new Error('not on the page');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await expect(ghosts).toBeVisible();
+  await expect(jacks).toHaveText(['In', 'Out']);
+  await page.mouse.up();
+  await expect(ghosts).toBeHidden();
+  await expect(jacks).toHaveText(['In', 'Out', 'Out 2']);
+  await expect(node(page, 'Delay')).toHaveClass(/is-unplugged/);
+  await expect(unplugged).toHaveCount(1);
+
+  // Unplugged on both sides, the jack goes.
+  await drag(page, jackOf(page, 'Reverb', 'in'), node(page, 'Reverb'), 110);
+  await expect(jacks).toHaveText(['In', 'Out', 'Out 2']);
+  await drag(page, out, node(page, 'Cabinet'), 100);
+  await expect(jacks).toHaveText(['In', 'Out']);
+
+  // A jack's own menu names and removes it.
+  const jack = front.locator('.rig-jack--out.rig-jack--inner');
+  await jack.click({ button: 'right' });
+  const name = page.getByLabel('Jack name');
+  await expect(name).toHaveValue('Out');
+  await name.fill('Wet');
+  await name.press('Enter');
+  await expect(jacks).toHaveText(['In', 'Wet']);
+  await jack.click({ button: 'right' });
+  await page.getByRole('button', { name: 'REMOVE JACK', exact: true }).click();
+  await expect(jacks).toHaveText(['In']);
 });
 
 test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }) => {
@@ -615,13 +908,14 @@ test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }
   await other.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
   await other.getByRole('button', { name: '+ ADD' }).click();
   const menu = other.getByRole('group', { name: 'Add a node' });
-  await menu.getByRole('button', { name: 'Front', exact: true }).click();
+  await menu.getByRole('row', { name: 'Lane Front' }).click();
   await expect(lane(other, 'Front')).toHaveCount(1);
   await expect(other.locator('.rig-node.is-unplugged')).toHaveCount(0);
   await expect(other.locator('.rig-cable')).toHaveCount(10);
 
   // Deleted from the library, it stays in the rig.
   await other.getByRole('button', { name: '+ ADD' }).click();
+  await menu.getByRole('row', { name: 'Lane Front' }).hover();
   await menu.getByRole('button', { name: 'Delete saved lane Front' }).click();
   await menu.getByRole('button', { name: 'Really delete saved lane Front' }).click();
   await expect(menu.getByText('Front')).toHaveCount(0);
@@ -663,6 +957,111 @@ test('the browser never gets Ctrl+G, which would open its search', async ({ app:
   await page.keyboard.press('Control+g');
   await expect(lanes).toHaveCount(1);
   expect(await leaked()).toBe(0);
+});
+
+test('the Add menu opens on the canvas, on a cable and where a cable is let go', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  const menu = page.getByRole('group', { name: 'Add a node' });
+  const field = menu.getByRole('combobox');
+  const rows = menu.getByRole('row');
+  const on = menu.locator('.rig-menu-row.is-on');
+  const cables = page.locator('.rig-cable');
+  const plus = page.locator('.rig-plus');
+  const output = node(page, 'Output');
+  const box = await output.boundingBox();
+  const canvas = await page.locator('.rig-canvas').boundingBox();
+  if (!box || !canvas) throw new Error('not on the page');
+  const empty = { x: box.x + box.width + 80, y: box.y + 40 };
+
+  // A double click unplugs a cable; a plug dragged out of its jack does too, with no menu.
+  await cables.nth(4).locator('.rig-cable-hit').dblclick({ force: true });
+  await expect(cables).toHaveCount(5);
+  await expect(output).toHaveClass(/is-unplugged/);
+  await page.keyboard.press('Control+z');
+  await drag(page, jackOf(page, 'Output', 'in'), output, 120);
+  await expect(cables).toHaveCount(5);
+  await expect(menu).toBeHidden();
+
+  // A new cable has a plus where letting go of it opens the menu. A click beside the menu
+  // drops the cable.
+  const out = await jackOf(page, 'Reverb', 'out').boundingBox();
+  if (!out) throw new Error('not on the page');
+  const pull = async () => {
+    await page.mouse.move(out.x + out.width / 2, out.y + out.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    await expect(plus).toBeHidden(); // on a node
+    await page.mouse.move(empty.x, empty.y, { steps: 4 });
+    await expect(plus).toBeVisible();
+    await page.mouse.up();
+    await expect(field).toBeFocused();
+    await expect(plus).toBeVisible();
+  };
+  await pull();
+  await expect(rows.filter({ hasText: 'Output' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'Input' })).toHaveCount(0); // nothing to plug into
+  await page.mouse.click(canvas.x + 20, canvas.y + canvas.height - 20);
+  await expect(menu).toBeHidden();
+  await expect(plus).toBeHidden();
+  await expect(cables).toHaveCount(5);
+
+  // Chosen with the keyboard, the node is plugged in, in one step.
+  await pull();
+  await field.fill('ped eq');
+  await expect(rows).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(node(page, 'EQ')).toBeVisible();
+  await expect(cables).toHaveCount(6);
+  await page.keyboard.press('Control+z');
+  await expect(node(page, 'EQ')).toHaveCount(0);
+  await expect(cables).toHaveCount(5);
+
+  // On the empty canvas, with the right button: everything is there.
+  await page.mouse.click(empty.x, empty.y, { button: 'right' });
+  await expect(rows.filter({ hasText: 'Input' })).toHaveCount(1);
+  await field.fill('zzz');
+  await expect(rows).toHaveCount(0);
+  await expect(menu.getByRole('status')).toHaveText('Nothing found');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
+  // On a cable: into it. The highlight moves with the arrow keys and the wheel.
+  await cables.first().locator('.rig-cable-hit').click({ button: 'right', force: true });
+  await expect(rows.filter({ hasText: 'Output' })).toHaveCount(0);
+  await expect(on).toContainText('Noise Gate');
+  await page.keyboard.press('ArrowDown');
+  await expect(on).toContainText('Compressor');
+  await page.mouse.wheel(0, 100);
+  await expect(on).toContainText('Overdrive');
+  await page.mouse.wheel(0, 100);
+  await expect(on).toContainText('Chorus');
+  await page.keyboard.press('Enter');
+  await expect(node(page, 'Chorus')).toBeVisible();
+  await expect(cables).toHaveCount(6);
+});
+
+test('the Add menu stays inside a low window, and scrolls', async ({ app: page }) => {
+  await page.setViewportSize({ width: 1280, height: 320 });
+  await openRig(page);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  const menu = page.getByRole('group', { name: 'Add a node' });
+  const frame = menu.locator('.rig-menu-frame');
+  const box = await menu.boundingBox();
+  if (!box) throw new Error('not on the page');
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(320);
+  await expect(frame).toHaveClass(/has-below/);
+  await expect(frame).not.toHaveClass(/has-above/);
+  const last = menu.getByRole('row').last();
+  await expect(last).not.toBeInViewport();
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(last).toHaveClass(/is-on/);
+  await expect(frame).toHaveClass(/has-above/);
+  await expect(frame).not.toHaveClass(/has-below/);
 });
 
 /** A made-up NAM model (no capture of any gear) that plays its input `gain` times as loud. */
@@ -756,6 +1155,7 @@ test('NAM models are loaded, played and kept', async ({ app: page }) => {
 
   // Deleted, it leaves a gap in the rig, which says what was there.
   await add.click();
+  await menu.getByRole('combobox').fill('nam loud');
   await menu.getByRole('button', { name: 'Delete NAM model Loud Amp' }).click();
   await menu.getByRole('button', { name: 'Really delete NAM model Loud Amp' }).click();
   await expect(status).toHaveText('NAM model deleted: Loud Amp');

@@ -1,7 +1,7 @@
 //! # klirr-rig
 //!
 //! The rig of **Klirr**: the factory node catalogue (input, amp, cabinet, pedals, splitter,
-//! mixer, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
+//! mixer, analyzers, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
 //! executor.
 //!
 //! - [`Rig`] lives on the audio thread. It starts with the default rig,
@@ -49,12 +49,13 @@
 mod catalogue;
 mod models;
 mod nodes;
+mod taps;
 
 use catalogue::SharedIr;
 
 pub use catalogue::{
-    Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, NodeKind, RigFactory, Shape,
-    catalogue_json, node_type_json,
+    Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, MIX_PANS, NodeKind,
+    RigFactory, Shape, catalogue_json, node_type_json,
 };
 pub use klirr_dsp::{Meters, Param};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
@@ -66,6 +67,7 @@ pub use nodes::{
     AmpNode, CabNode, DelayNode, EqNode, GateNode, InputNode, MixNode, NamNode, OutputNode,
     ReverbNode, SafetyLimiter, SplitNode,
 };
+pub use taps::{AnalyzerNode, TAP_BYTES};
 
 use klirr_dsp::cabinet::{CustomIr, IrError, prepare_custom_ir};
 use klirr_dsp::limiter::Limiter;
@@ -319,10 +321,10 @@ impl Rig {
         let patch = control
             .compile(&default_description())
             .unwrap_or_else(|e| unreachable!("the default rig is valid: {e}"));
-        let guards = (0..outputs)
+        let guards = (0..outputs.div_ceil(2))
             .map(|_| Box::new(SafetyLimiter(Limiter::new(sr))) as Box<dyn Processor>)
             .collect();
-        let mut executor = Executor::new(sr, inputs, guards);
+        let mut executor = Executor::new(sr, inputs, outputs, guards);
         executor.install(patch);
         drop(executor.take_retired());
         let globals = Param::ALL.map(|p| {
@@ -532,6 +534,23 @@ impl Rig {
             meters.pitch = None;
         }
         meters
+    }
+
+    /// Writes what the analyzer nodes heard since the last call to `out`, and returns how many
+    /// bytes that is. What does not fit is lost ([`TAP_BYTES`] is plenty). Real-time safe.
+    ///
+    /// There is one packet for each analyzer that heard something, so not for one that is
+    /// bypassed. A packet is a multiple of 4 bytes long, all little-endian: three `u32`s (the
+    /// length of the node's id in bytes, the channels, the samples per channel), the id as UTF-8
+    /// and zeros up to a multiple of 4 bytes, and the samples as `f32`s, channel by channel.
+    pub fn take_taps(&mut self, out: &mut [u8]) -> usize {
+        let mut len = 0;
+        for (id, _, p) in self.executor.nodes_mut() {
+            if let Some(analyzer) = downcast_mut::<AnalyzerNode>(p) {
+                len += analyzer.take(id, &mut out[len..]);
+            }
+        }
+        len
     }
 
     /// Processes mono `input` into mono `output` (the common length). Real-time safe.

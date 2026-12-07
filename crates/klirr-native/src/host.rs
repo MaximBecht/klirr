@@ -11,9 +11,9 @@ use cpal::{
     BufferSize, Device, FromSample, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
 };
 use klirr_dsp::Param;
-use klirr_rig::{ModelStore, Rig, RigControl};
+use klirr_rig::{ModelStore, Rig, RigControl, TAP_BYTES};
 
-use crate::duplex::{Command, Event, Processor, Stats};
+use crate::duplex::{Command, Event, Processor, Stats, device_sample};
 use crate::probe::{self, Failure, Measurement, ProbeResult};
 
 /// Calls a stream builder with the Rust sample type for `format`.
@@ -108,6 +108,7 @@ struct Core {
     input: rtrb::Producer<f32>,
     commands: rtrb::Producer<Command>,
     events: rtrb::Consumer<Event>,
+    taps: rtrb::Consumer<u8>,
     engine_latency: usize,
 }
 
@@ -118,7 +119,7 @@ impl Core {
         engine_setup: impl FnOnce(&mut Rig, &mut RigControl),
         stats: &Arc<Stats>,
     ) -> Self {
-        let (mut engine, mut control) = Rig::with_control(sample_rate as f32);
+        let (mut engine, mut control) = Rig::with_channels(sample_rate as f32, 1, 2);
         engine_setup(&mut engine, &mut control);
         engine.reset();
         drop(engine.take_retired());
@@ -129,11 +130,13 @@ impl Core {
         let (commands, command_rx) = rtrb::RingBuffer::new(COMMAND_SLOTS);
         // Room for every IR and patch that can be queued, so the audio thread never frees one.
         let (event_tx, events) = rtrb::RingBuffer::new(COMMAND_SLOTS);
+        let (tap_tx, taps) = rtrb::RingBuffer::new(2 * TAP_BYTES);
         let processor = Processor::new(
             engine,
             consumer,
             command_rx,
             event_tx,
+            tap_tx,
             stats.clone(),
             margin,
         );
@@ -143,6 +146,7 @@ impl Core {
             input,
             commands,
             events,
+            taps,
             engine_latency,
         }
     }
@@ -155,6 +159,8 @@ pub struct Duplex {
     control: RigControl,
     commands: rtrb::Producer<Command>,
     events: rtrb::Consumer<Event>,
+    /// What analyzer nodes heard (see [`Duplex::take_taps`]).
+    taps: rtrb::Consumer<u8>,
     /// When the running measurement started, if one runs.
     measuring: Option<Instant>,
     /// The result of the last measurement, until it is collected.
@@ -370,6 +376,7 @@ impl Duplex {
             control: core.control,
             commands: core.commands,
             events: core.events,
+            taps: core.taps,
             measuring: None,
             probe_result: None,
             stats,
@@ -410,6 +417,7 @@ impl Duplex {
             control: core.control,
             commands: core.commands,
             events: core.events,
+            taps: core.taps,
             measuring: None,
             probe_result: None,
             stats,
@@ -498,6 +506,17 @@ impl Duplex {
     /// The running graph as a JSON description, with the node changes made since.
     pub fn topology(&self) -> String {
         self.control.description().to_json()
+    }
+
+    /// What the analyzer nodes heard since the last call, as [`klirr_rig::Rig::take_taps`] gives it.
+    pub fn take_taps(&mut self) -> Vec<u8> {
+        let Ok(chunk) = self.taps.read_chunk(self.taps.slots()) else {
+            return Vec::new();
+        };
+        let (a, b) = chunk.as_slices();
+        let taps = [a, b].concat();
+        chunk.commit_all();
+        taps
     }
 
     /// Starts a loopback measurement; [`Duplex::poll_measure`] collects the result. A
@@ -671,7 +690,8 @@ where
 {
     let channels = usize::from(config.channels);
     let sample_rate = config.sample_rate as f32;
-    let mut mono = vec![0.0_f32; MAX_FRAMES];
+    let mut left = vec![0.0_f32; MAX_FRAMES];
+    let mut right = vec![0.0_f32; MAX_FRAMES];
     let errors = on_error(stats.clone());
     let stream = device.build_output_stream::<T, _, _>(
         config,
@@ -687,9 +707,12 @@ where
             stats.output_block.store(frames as u32, Ordering::Relaxed);
             for piece in data.chunks_mut(channels * MAX_FRAMES) {
                 let n = piece.len() / channels;
-                processor.process(&mut mono[..n]);
-                for (frame, &y) in piece.chunks_exact_mut(channels).zip(&mono[..n]) {
-                    frame.fill(T::from_sample(y));
+                processor.process(&mut left[..n], &mut right[..n]);
+                let stereo = left.iter().zip(&right);
+                for (frame, (&l, &r)) in piece.chunks_exact_mut(channels).zip(stereo) {
+                    for (c, y) in frame.iter_mut().enumerate() {
+                        *y = T::from_sample(device_sample(c, channels, l, r));
+                    }
                 }
             }
             if frames > 0 {

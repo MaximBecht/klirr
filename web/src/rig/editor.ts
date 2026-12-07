@@ -7,13 +7,19 @@ import {
   autoLayout,
   boundsOf,
   cableCurve,
+  channelsFrom,
   checkCable,
   connect,
+  connectAcross,
   copyItems,
   createLane,
+  crossings,
   cubicPoint,
   disconnect,
+  dropSpareJacks,
+  edgesBetween,
   endInfo,
+  followSignals,
   groupWithRoom,
   History,
   isEmptySnippet,
@@ -40,15 +46,19 @@ import {
   randomId,
   removeItems,
   removeLaneJack,
+  removeSpareJacks,
   renameLane,
   renameLaneJack,
   sameEnd,
   scopeOf,
+  scopeOfEnd,
   setBypass,
   setConfig,
+  setCutOff,
   setLaneRect,
   setParam,
   settleLanes,
+  signalChannels,
   snap,
   snippetFromRaw,
   snippetFromText,
@@ -58,17 +68,21 @@ import {
   ungroupLane,
   type Catalogue,
   type ConfigValue,
+  type Crossing,
   type Dir,
   type End,
+  type EndInfo,
   type Graph,
   type IdGen,
   type Point,
-  type Rect,
+  type PortSpec,
   type Reconciled,
+  type Rect,
   type Refusal,
   type Result,
   type Snippet,
 } from '../graph';
+import { canBeStereo, STEREO } from './catalogue';
 
 /** Nodes and lanes, or one cable. */
 export interface Selection {
@@ -83,6 +97,15 @@ interface Items {
   lanes: string[];
 }
 
+/** A jack, of a node or of a lane, as far as it matters for what can be plugged into it. */
+type JackSpec = Pick<PortSpec, 'id' | 'dir' | 'kind'>;
+
+/** The jacks of a new lane. */
+const NEW_LANE_JACKS: readonly JackSpec[] = [
+  { id: 'in', dir: 'in', kind: 'audio' },
+  { id: 'out', dir: 'out', kind: 'audio' },
+];
+
 /** Length of a cable to a node that is put into another cable. */
 const CABLE_GAP = 64;
 
@@ -95,7 +118,7 @@ const REFUSALS: Readonly<Record<Refusal, string>> = {
   'unknown-jack': 'That jack is gone.',
   'same-direction': 'A cable runs from an output to an input.',
   kind: 'These jacks carry different kinds of signal.',
-  scope: 'Connect through the lane’s own jacks.',
+  scope: 'That jack is for the other side of the lane’s edge.',
   taken: 'That jack already holds a cable.',
   loop: 'That would feed the signal back into itself.',
   limit: 'The rig is full.',
@@ -197,28 +220,91 @@ export class RigEditor {
 
   /**
    * Adds a node with its corner at `at`, in the lane that is there, and selects it. With a
-   * cable selected, the node goes into that cable instead, if it has an input and an output.
+   * cable selected, the node goes into that cable instead, if it has an input and an output. A
+   * new cable in the user's hand, from the jack `plug`, is plugged into the node, which goes
+   * where its jack is at `at`. On a stereo cable the node is stereo too, if it can be.
    */
-  addNode(type: string, at: Point): string | null {
-    const added = this.insert(at, 1, (lane) => {
-      const r = addNode(this.graph, this.cat, this.newId, { type, at: snapped(at), lane });
+  addNode(type: string, at: Point, plug: End | null = null): string | null {
+    const def = this.cat.get(type);
+    const config = def && canBeStereo(def) && this.givesStereo(plug) ? { [STEREO]: true } : {};
+    const added = this.insert(at, plug, 1, (lane) => {
+      const r = addNode(this.graph, this.cat, this.newId, {
+        type,
+        at: snapped(at),
+        lane,
+        config,
+      });
       return r.ok ? { ...r, nodes: [r.node], lanes: [] } : r;
     });
     return added?.nodes[0] ?? null;
   }
 
+  /** Whether what is added to the cable from `plug`, or else to the selected one, gets stereo. */
+  private givesStereo(plug: End | null): boolean {
+    const { graph: g, cat } = this;
+    if (plug) return endInfo(g, cat, plug)?.role === 'source' && channelsFrom(g, cat, plug) === 2;
+    const cable = g.cables[this.selected.cable ?? ''];
+    return cable !== undefined && signalChannels(g, cat, cable) === 2;
+  }
+
   /**
-   * Puts in what `make` adds to a lane: into the selected cable, or the lane at `at`. `count`
-   * is how many nodes that is.
+   * Whether something with these jacks can go where it would be added: onto the new cable from
+   * the jack `plug`, or else into the selected cable, if there is one.
+   */
+  private fits(jacks: readonly JackSpec[], plug: End | null): boolean {
+    const cable = this.graph.cables[this.selected.cable ?? ''];
+    const ends = plug ? [plug] : cable ? [cable.from, cable.to] : [];
+    return ends.every((end) => {
+      const info = endInfo(this.graph, this.cat, end);
+      return info !== null && jackFor(jacks, info) !== undefined;
+    });
+  }
+
+  fitsNode(type: string, plug: End | null): boolean {
+    const def = this.cat.get(type);
+    const jacks = def?.ports({ ...def.defaultConfig, ...def.newConfig }) ?? [];
+    return this.fits(jacks, plug);
+  }
+
+  /** Whether a lane fits: a stored one, or a new one. */
+  fitsLane(plug: End | null, stored?: object): boolean {
+    if (!stored) return this.fits(NEW_LANE_JACKS, plug);
+    const lanes = Object.values(snippetFromRaw(stored, this.cat)?.graph.lanes ?? {});
+    return this.fits(lanes.find((l) => l.parent === null)?.jacks ?? [], plug);
+  }
+
+  /**
+   * Whether a node added at `at` could be plugged to the jack `plug`. From a lane's own jack, not
+   * on the other side of the lane's edge.
+   */
+  canReach(plug: End, at: Point): boolean {
+    const g = this.graph;
+    const info = endInfo(g, this.cat, plug);
+    if (!info) return false;
+    const { leaves, enters } = edgesBetween(g, info.scope, laneAt(g, at));
+    return !leaves.includes(plug.id) && !enters.includes(plug.id);
+  }
+
+  /**
+   * Puts in what `make` adds to a lane: into the selected cable, or else into the lane at `at`,
+   * on the new cable from the jack `plug` if there is one. `count` is how many nodes that is.
    */
   private insert(
     at: Point,
+    plug: End | null,
     count: number,
     make: (lane: string | null) => Result<Items>,
   ): Items | null {
     const g = this.graph;
     const cable = g.cables[this.selected.cable ?? ''];
-    if (cable) {
+    if (plug) {
+      const r = make(laneAt(g, at));
+      const [id, ...more] = r.ok ? [...r.nodes, ...r.lanes] : [];
+      if (r.ok && id !== undefined && more.length === 0) {
+        const graph = this.ontoCable(r.graph, id, plug, at);
+        if (graph) return this.add({ ...r, graph });
+      }
+    } else if (cable) {
       const r = make(endInfo(g, this.cat, cable.from)?.scope ?? null);
       const [id, ...more] = r.ok ? [...r.nodes, ...r.lanes] : [];
       if (r.ok && id !== undefined && more.length === 0) {
@@ -239,13 +325,35 @@ export class RigEditor {
     return { nodes, lanes };
   }
 
+  private jacksOf(g: Graph, id: string): readonly JackSpec[] {
+    const node = g.nodes[id];
+    return node ? nodePorts(g, this.cat, node) : (g.lanes[id]?.jacks ?? []);
+  }
+
+  /**
+   * `g` with a node or a lane on a new cable from the jack `plug`, with the first jack that fits
+   * at `at`; null if there is none.
+   */
+  private ontoCable(g: Graph, id: string, plug: End, at: Point): Graph | null {
+    const info = endInfo(g, this.cat, plug);
+    const jack = info && jackFor(this.jacksOf(g, id), info);
+    if (!jack) return null;
+    const end: End = { id, port: jack.id };
+    const r = connectAcross(g, this.cat, this.newId, plug, end, { replace: true });
+    const now = jackPosition(g, this.cat, end);
+    if (!r.ok || !now) return null;
+    const to = snapped(at);
+    return moveItems(r.graph, [id], [id], to.x - now.x, to.y - now.y);
+  }
+
   /** `g` with a node or a lane in a cable, at its first jacks; null if it does not fit there. */
   private intoCable(g: Graph, id: string, cableId: string): Graph | null {
     const cable = g.cables[cableId];
-    const node = g.nodes[id];
-    const ports = node ? nodePorts(g, this.cat, node) : (g.lanes[id]?.jacks ?? []);
-    const input = ports.find((p) => p.dir === 'in');
-    const output = ports.find((p) => p.dir === 'out');
+    const from = cable && endInfo(g, this.cat, cable.from);
+    const to = cable && endInfo(g, this.cat, cable.to);
+    const jacks = this.jacksOf(g, id);
+    const input = from && jackFor(jacks, from);
+    const output = to && jackFor(jacks, to);
     const rect = itemRect(g, this.cat, id);
     if (!cable || !input || !output || !rect) return null;
     const a = jackPosition(g, this.cat, cable.from);
@@ -340,7 +448,7 @@ export class RigEditor {
 
   /**
    * Ends a drag (`key`) of what is selected, by the item `lead`, at `at`: it goes into the
-   * lane that is there. False if it cannot.
+   * lane that is there, connected as it was. False if it cannot.
    */
   drop(lead: string, at: Point, key: string): boolean {
     const g = this.graph;
@@ -350,19 +458,12 @@ export class RigEditor {
       this.arrange(g, key);
       return true;
     }
-    const r = moveIntoLane(g, this.cat, nodes, lanes, target);
+    const r = moveIntoLane(g, this.cat, this.newId, nodes, lanes, target);
     if (!r.ok) {
       this.refuse(r.reason);
       return false;
     }
     this.arrange(r.graph, key);
-    const n = r.detached.length;
-    if (n > 0) {
-      this.onMessage(
-        `${n === 1 ? 'One cable' : `${n} cables`} came out at the lane’s edge. Plug in through its jacks.`,
-        false,
-      );
-    }
     return true;
   }
 
@@ -370,10 +471,10 @@ export class RigEditor {
 
   /**
    * Adds a lane at `at` (or in the selected cable), with a jack on either side and a cable
-   * right through it.
+   * right through it. `plug` is as in `addNode`.
    */
-  addLane(at: Point): string | null {
-    const added = this.insert(at, 0, (parent) => {
+  addLane(at: Point, plug: End | null = null): string | null {
+    const added = this.insert(at, plug, 0, (parent) => {
       const r = createLane(this.graph, this.newId, {
         name: this.freeLaneName(),
         parent,
@@ -464,6 +565,11 @@ export class RigEditor {
     if (r.ok) this.arrange(r.graph);
   }
 
+  /** Removes a lane's jacks that nothing is plugged into. */
+  removeSpareJacks(lane: string): void {
+    this.commit(removeSpareJacks(this.graph, lane));
+  }
+
   removeJack(lane: string, jack: string): void {
     this.commit(removeLaneJack(this.graph, lane, jack));
   }
@@ -479,11 +585,11 @@ export class RigEditor {
   }
 
   /** Adds a stored lane, like `addNode`; false if there is nothing usable in it. */
-  addStoredLane(stored: object, at: Point): boolean {
+  addStoredLane(stored: object, at: Point, plug: End | null = null): boolean {
     const s = snippetFromRaw(stored, this.cat);
     if (!s || isEmptySnippet(s)) return false;
     const snippet = this.adapted(s);
-    this.insert(at, Object.keys(s.graph.nodes).length, (lane) =>
+    this.insert(at, plug, Object.keys(s.graph.nodes).length, (lane) =>
       pasteSnippet(this.graph, this.cat, this.newId, snippet, { lane, at: snapped(at) }),
     );
     return true;
@@ -509,9 +615,15 @@ export class RigEditor {
     this.history.seal();
   }
 
-  toggleBypass(node: string): void {
-    const n = this.graph.nodes[node];
-    if (n) this.commit(setBypass(this.graph, node, !n.bypass));
+  /** Presses the footswitch of a node or a lane. */
+  toggleBypass(id: string): void {
+    const item = this.graph.nodes[id] ?? this.graph.lanes[id];
+    if (item) this.commit(setBypass(this.graph, id, !item.bypass));
+  }
+
+  /** Whether bypassing a lane cuts off echoes in it, or lets them ring out. */
+  setCutOff(lane: string, cutOff: boolean): void {
+    this.commit(setCutOff(this.graph, lane, cutOff));
   }
 
   switchType(node: string, type: string): void {
@@ -541,20 +653,43 @@ export class RigEditor {
    */
   canConnect(a: End, b: End, pulled: string | null = null): boolean {
     if (sameEnd(a, b)) return false;
-    return checkCable(this.without(pulled), this.cat, a, b, { replace: true }).ok;
+    return checkCable(this.without(pulled), this.cat, a, b, { replace: true, across: true }).ok;
   }
 
-  /** Plugs a cable in; cables on its jacks come out. */
+  /**
+   * The edges of lanes that a cable from the jack `plug` would cross, in the direction of the
+   * signal: to the jack `to`, or else to something added at `at`.
+   */
+  crossingsTo(plug: End, to: End | null, at: Point, pulled: string | null): Crossing[] {
+    const { cat } = this;
+    let g = this.without(pulled);
+    const here = endInfo(g, cat, plug);
+    if (!here) return [];
+    let there = laneAt(g, at);
+    if (to) {
+      const check = checkCable(g, cat, plug, to, { replace: true, across: true });
+      if (!check.ok) return [];
+      there = scopeOfEnd(g, to);
+      g = disconnect(g, ...check.replaces.map((c) => c.id));
+    }
+    return here.role === 'source'
+      ? crossings(g, here.scope, there)
+      : crossings(g, there, here.scope);
+  }
+
+  /** Plugs a cable in, also across the edges of lanes; cables on its jacks come out. */
   connect(a: End, b: End, pulled: string | null = null): boolean {
     const was = pulled === null ? undefined : this.graph.cables[pulled];
     // Put back where it was.
     if (was && [was.from, was.to].every((e) => sameEnd(e, a) || sameEnd(e, b))) return true;
-    const r = connect(this.without(pulled), this.cat, this.newId, a, b, { replace: true });
+    const r = connectAcross(this.without(pulled), this.cat, this.newId, a, b, { replace: true });
     if (!r.ok) {
       this.refuse(r.reason);
       return false;
     }
-    this.commit(r.graph);
+    // A lane that got jacks may have to grow.
+    if (r.graph.lanes === this.graph.lanes) this.commit(r.graph);
+    else this.arrange(r.graph);
     return true;
   }
 
@@ -635,7 +770,8 @@ export class RigEditor {
 
   // ── Changes ──────────────────────────────────────────────
 
-  private commit(next: Graph, key?: string): void {
+  private commit(graph: Graph, key?: string): void {
+    const next = followSignals(dropSpareJacks(graph), this.cat);
     if (next === this.graph) return;
     this.history.push(next, key);
     this.changed();
@@ -660,13 +796,19 @@ export class RigEditor {
   }
 
   /** Says why something was not done; `adding` is how many nodes it would have added. */
-  private refuse(reason: Refusal, adding = 0): void {
+  refuse(reason: Refusal, adding = 0): void {
     const full = Object.keys(this.graph.nodes).length + adding > MAX_NODES;
     this.onMessage(
       reason === 'limit' && !full ? `Lanes nest at most ${MAX_LANE_DEPTH} deep.` : REFUSALS[reason],
       true,
     );
   }
+}
+
+/** The first of `jacks` that can be plugged to the jack `to`. */
+function jackFor(jacks: readonly JackSpec[], to: EndInfo): JackSpec | undefined {
+  const dir: Dir = to.role === 'source' ? 'in' : 'out';
+  return jacks.find((j) => j.dir === dir && j.kind === to.kind);
 }
 
 function snapped(p: Point): Point {

@@ -2,7 +2,7 @@
 // as it was, which is what undo keeps. Operations that can be refused say why.
 
 import { configFor, paramsFor, sanitiseParam, type Catalogue } from './catalogue';
-import { cableAt, endInfo, laneContents, nodePorts, wouldLoop } from './model';
+import { cableAt, edgesBetween, endInfo, laneContents, nodePorts, wouldLoop } from './model';
 import {
   MAX_NODES,
   type Cable,
@@ -23,7 +23,7 @@ export type Refusal =
   | 'same-direction'
   /** The jacks carry different kinds of signal. */
   | 'kind'
-  /** The ends sit in different lanes: connect through the lane's jacks. */
+  /** The ends sit in different lanes, and the cable may not cross their edges. */
   | 'scope'
   /** A jack already holds a cable. */
   | 'taken'
@@ -68,7 +68,7 @@ export function addNode(
     x: spec.at.x,
     y: spec.at.y,
     params: paramsFor(def, spec.params),
-    config: configFor(def, spec.config),
+    config: configFor(def, { ...def.newConfig, ...spec.config }),
     bypass: false,
   };
   return { ok: true, graph: { ...g, nodes: { ...g.nodes, [node.id]: node } }, node: node.id };
@@ -153,10 +153,13 @@ export function setParam(
   return withNode(g, { ...node, params: { ...node.params, [name]: v } });
 }
 
-export function setBypass(g: Graph, nodeId: string, bypass: boolean): Graph {
-  const node = g.nodes[nodeId];
-  if (!node || node.bypass === bypass) return g;
-  return withNode(g, { ...node, bypass });
+/** Presses the footswitch of a node or a lane. */
+export function setBypass(g: Graph, id: string, bypass: boolean): Graph {
+  const node = g.nodes[id];
+  if (node && node.bypass !== bypass) return withNode(g, { ...node, bypass });
+  const lane = g.lanes[id];
+  if (lane && lane.bypass !== bypass) return withLane(g, { ...lane, bypass });
+  return g;
 }
 
 /** The graph after a change of jacks, and the cables that had to come out. */
@@ -240,6 +243,11 @@ export interface ConnectOptions {
    * refusing with `taken`).
    */
   replace?: boolean;
+  /**
+   * The cable may cross the edges of lanes, through jacks made for it (see `connectAcross`).
+   * But not of a lane whose own jack it is plugged into: that is the wrong side of the jack.
+   */
+  across?: boolean;
 }
 
 /**
@@ -259,7 +267,13 @@ export function checkCable(
   if (!ia || !ib) return refuse('unknown-jack');
   if (ia.role === ib.role) return refuse('same-direction');
   if (ia.kind !== ib.kind) return refuse('kind');
-  if (ia.scope !== ib.scope) return refuse('scope');
+  if (ia.scope !== ib.scope) {
+    const { leaves, enters } = edgesBetween(g, ia.scope, ib.scope);
+    const crossed = [...leaves, ...enters];
+    // A lane's jacks are for sound.
+    const canCross = opts.across && ia.kind === 'audio';
+    if (!canCross || crossed.includes(a.id) || crossed.includes(b.id)) return refuse('scope');
+  }
   const [from, to] = ia.role === 'source' ? [a, b] : [b, a];
   const replaces = [cableAt(g, from), cableAt(g, to)].filter((c): c is Cable => c !== undefined);
   const unique = [...new Set(replaces)];

@@ -81,6 +81,18 @@ export function cablesOf(g: Graph, id: string): Cable[] {
   return Object.values(g.cables).filter((c) => c.from.id === id || c.to.id === id);
 }
 
+/** The jack a signal comes from: walks back from `end` through lane jacks, to a node if it can. */
+export function sourceOf(g: Graph, end: End, cables: readonly Cable[]): End {
+  let src = end;
+  for (let step = 0; g.lanes[src.id] && step <= cables.length; step++) {
+    const other: End = src.inner ? { id: src.id, port: src.port } : { ...src, inner: true };
+    const feeding = cables.find((x) => sameEnd(x.to, other));
+    if (!feeding) break;
+    src = feeding.from;
+  }
+  return src;
+}
+
 /** 1 for a top-level lane, 2 for a lane inside it, and so on. */
 export function laneDepth(g: Graph, laneId: string | null): number {
   let depth = 0;
@@ -109,6 +121,37 @@ export function laneWithin(g: Graph, laneId: string | null, ancestor: string): b
     seen.add(id);
   }
   return false;
+}
+
+/** The lanes whose edges lie between two scopes, in the order a signal from → to crosses them. */
+export function edgesBetween(
+  g: Graph,
+  from: string | null,
+  to: string | null,
+): { leaves: string[]; enters: string[] } {
+  const around = (scope: string | null) => {
+    const lanes: string[] = [];
+    for (let id = scope; id !== null && !lanes.includes(id); id = g.lanes[id]?.parent ?? null) {
+      lanes.push(id);
+    }
+    return lanes;
+  };
+  const a = around(from);
+  const b = around(to);
+  return {
+    leaves: a.filter((l) => !b.includes(l)),
+    enters: b.filter((l) => !a.includes(l)).reverse(),
+  };
+}
+
+/** The scope a cable end lies in (as in `EndInfo`), whether or not its jack exists. */
+export function scopeOfEnd(g: Graph, end: End): string | null {
+  return end.inner ? end.id : scopeOf(g, end.id);
+}
+
+/** A lane jack's other face. */
+export function otherFace({ id, port, inner }: End): End {
+  return inner ? { id, port } : { id, port, inner: true };
 }
 
 /** The scope an item sits in: a node's lane or a lane's parent. */

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
+use crate::align::Align;
 use crate::description::Description;
 use crate::ramp::Ramp;
 use crate::spec::{Direction, Factory, NodeSpec};
@@ -120,6 +121,8 @@ pub(crate) struct InPort {
 pub(crate) struct OutPort {
     pub channels: usize,
     pub device: Option<usize>,
+    /// The delay it passes, if it meets paths that can be slower.
+    pub align: Option<usize>,
 }
 
 pub(crate) struct Node {
@@ -136,7 +139,8 @@ pub(crate) struct Node {
     pub bypass: Ramp,
     /// Fully bypassed: the processor is reset and not run.
     pub parked: bool,
-    /// Latency from the device input to this node's outputs, in samples.
+    /// Latency from the device input to this node's outputs (before they are aligned with
+    /// other paths), in samples.
     pub latency: usize,
 }
 
@@ -149,6 +153,8 @@ pub(crate) struct Topology {
     pub buffers: Vec<Vec<f32>>,
     /// Averaging buffers, `BLOCK` samples each.
     pub downmix: Vec<Vec<f32>>,
+    /// The delays of output ports.
+    pub aligns: Vec<Align>,
 }
 
 impl Topology {
@@ -159,6 +165,23 @@ impl Topology {
             outputs: Vec::new(),
             buffers: Vec::new(),
             downmix: Vec::new(),
+            aligns: Vec::new(),
+        }
+    }
+
+    /// Makes room to align output ports that meet: (port, its latency with no node bypassed).
+    /// Bypasses change latencies while audio runs, so each port may have to wait for all of
+    /// the slowest other one.
+    fn align(&mut self, ports: &[(usize, usize)], sample_rate: f32) {
+        for &(port, _) in ports {
+            let others = ports.iter().filter(|p| p.0 != port);
+            let most = others.map(|p| p.1).max().unwrap_or(0);
+            if most > 0 {
+                let out = &mut self.outputs[port];
+                out.align = Some(self.aligns.len());
+                self.aligns
+                    .push(Align::new(out.channels, most, sample_rate));
+            }
         }
     }
 }
@@ -209,6 +232,8 @@ struct Known {
     handle: Handle,
     kind: String,
     params: Vec<String>,
+    /// Its processor's latency, which the executor has by then.
+    latency: usize,
 }
 
 /// Compiles descriptions into [`Patch`]es, off the audio thread.
@@ -354,6 +379,8 @@ impl Patcher {
         let mut known = HashMap::new();
         // Output port index of (description node, output index).
         let mut out_port_of: HashMap<(usize, usize), usize> = HashMap::new();
+        // Latency at each output port, with no node bypassed.
+        let mut slowest: Vec<usize> = Vec::new();
         for &d in order.iter().filter(|&&d| keep[d]) {
             let node = &nodes[d];
             let spec = &specs[d];
@@ -376,9 +403,9 @@ impl Patcher {
                 let index = spec.params.iter().position(|p| p == name).unwrap_or(0);
                 (index, value as f32)
             });
-            let processor = if previous.is_some() {
+            let (processor, own_latency) = if let Some(k) = previous {
                 params.extend(param_values.map(|(i, v)| (node_index, i, v)));
-                None
+                (None, k.latency)
             } else {
                 let mut p = self
                     .factory
@@ -391,10 +418,12 @@ impl Patcher {
                     p.set_param(i, v);
                 }
                 p.reset();
-                Some(p)
+                let latency = p.latency();
+                (Some(p), latency)
             };
 
             let first_in = topology.inputs.len();
+            let mut meeting = Vec::new();
             for (k, port) in spec.inputs().enumerate() {
                 let source = match (port.device, feeds.get(&(d, k))) {
                     (Some(channel), _) => Source::Device(channel),
@@ -408,6 +437,9 @@ impl Patcher {
                     },
                     (None, None) => Source::Silence,
                 };
+                if let Source::Port { index, .. } = source {
+                    meeting.push((index, slowest[index]));
+                }
                 let downmix = match source {
                     Source::Port { channels: 2, .. } if port.channels == 1 => {
                         topology.downmix.push(vec![0.0; BLOCK]);
@@ -421,13 +453,17 @@ impl Patcher {
                     downmix,
                 });
             }
+            topology.align(&meeting, self.sample_rate);
+            let at_input = meeting.iter().map(|p| p.1).max().unwrap_or(0);
             let first_out = topology.outputs.len();
             for (k, port) in spec.outputs().enumerate() {
                 out_port_of.insert((d, k), topology.outputs.len());
                 topology.outputs.push(OutPort {
                     channels: port.channels,
                     device: port.device,
+                    align: None,
                 });
+                slowest.push(at_input + own_latency);
                 topology.buffers.push(vec![0.0; BLOCK * port.channels]);
             }
             let bypass = if node.bypass { 1.0 } else { 0.0 };
@@ -449,9 +485,15 @@ impl Patcher {
                     handle,
                     kind,
                     params: spec.params.clone(),
+                    latency: own_latency,
                 },
             );
         }
+        let device_outputs: Vec<(usize, usize)> = (0..topology.outputs.len())
+            .filter(|&i| topology.outputs[i].device.is_some())
+            .map(|i| (i, slowest[i]))
+            .collect();
+        topology.align(&device_outputs, self.sample_rate);
         self.known = known;
         Ok(Box::new(Patch {
             topology,

@@ -57,6 +57,11 @@ export interface LaneJack {
   readonly kind: PortKind;
   readonly channels: Channels;
   readonly label: string;
+  /**
+   * Made for a cable that crosses the lane's edge, rather than by the user: it goes once nothing
+   * is plugged into it any more (see `dropSpareJacks`).
+   */
+  readonly auto?: true;
 }
 
 /** A named container for a chain: nodes and further lanes, with its own jacks. */
@@ -66,6 +71,10 @@ export interface Lane {
   /** The lane this one sits in; null for the top level. */
   readonly parent: string | null;
   readonly collapsed: boolean;
+  /** Footswitch: the signal goes past a bypassed lane, if it has one (see `hasFootswitch`). */
+  readonly bypass: boolean;
+  /** Bypassing it cuts off echoes in it, rather than letting them ring out. */
+  readonly cutOff: boolean;
   /** Bounds when open, in world coordinates. */
   readonly x: number;
   readonly y: number;
@@ -115,7 +124,7 @@ export interface Size {
   h: number;
 }
 
-/** Most nodes in one graph: the engine preallocates for this many. */
+/** Most nodes in one graph. The engine takes more, for the ones it needs to switch lanes. */
 export const MAX_NODES = 64;
 
 /** Deepest nesting of lanes (a top-level lane has depth 1). */

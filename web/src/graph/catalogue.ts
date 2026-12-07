@@ -6,7 +6,7 @@ import type { Config, ConfigValue, PortSpec, Size } from './types';
  * What a node is, for the editor: Input and Output nodes start and end chains, the others
  * sit in between. A node switches models only within its category.
  */
-export type Category = 'input' | 'output' | 'amp' | 'pedal' | 'cab' | 'utility';
+export type Category = 'input' | 'output' | 'amp' | 'pedal' | 'cab' | 'utility' | 'analyzer';
 
 export interface ParamDef {
   /** Stable machine name, as stored in graphs and sent to the engine. */
@@ -40,8 +40,18 @@ export interface NodeTypeDef {
    * `in` → `out` and `return` → `out`.
    */
   routes?: readonly (readonly [string, string])[];
+  /**
+   * Config flag that is true while the signal that comes in is stereo, and false while it is mono:
+   * the editor sees to it. For a type that must not change the signal.
+   */
+  followsSignal?: string;
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
+  /**
+   * Config that a node starts with when it is added, where that is not the default. The default
+   * is what a stored node gets that lacks a key, so it must not change how old rigs sound.
+   */
+  newConfig?: Config;
   /**
    * Config that every node of the type has, whatever it had as another type, and that the
    * engine is not told. It stays on a node whose type is missing: a name to show it by.
@@ -56,10 +66,30 @@ export function activeParams(def: NodeTypeDef, config: Config): ParamDef[] {
   return def.params.filter((p) => p.when?.(config) ?? true);
 }
 
+/** The node types that switch a lane on and off in the engine (see footswitch.ts). */
+export interface LaneSwitch {
+  /** Sends what comes into the lane through it or past it: the type, its jacks, its position. */
+  split: {
+    type: string;
+    input: string;
+    lane: string;
+    past: string;
+    params: (on: boolean) => Readonly<Record<string, number>>;
+  };
+  /** Brings both ways together again. */
+  join: { type: string; lane: string; past: string; output: string };
+  /** The config that makes either mono or stereo. */
+  config: (stereo: boolean) => Config;
+}
+
 export class Catalogue {
   private readonly types = new Map<string, NodeTypeDef>();
 
-  constructor(defs: readonly NodeTypeDef[] = []) {
+  constructor(
+    defs: readonly NodeTypeDef[] = [],
+    /** Without it, no lane has a footswitch. */
+    readonly laneSwitch: LaneSwitch | null = null,
+  ) {
     for (const d of defs) this.register(d);
   }
 

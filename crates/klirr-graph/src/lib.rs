@@ -24,9 +24,12 @@
 //!   always allowed: mono is duplicated into both channels, stereo is averaged into one.
 //! - Ports bound to a device channel ([`PortSpec::device`]) are not patched with cables: an
 //!   input-device port is fed from the host's input, and output-device ports are summed into
-//!   the host's output channels, each followed by one safety guard (a limiter).
+//!   the host's output channels, each pair of which passes one safety guard (a limiter).
 //! - A bypassed node crossfades its first input straight to its first output over
 //!   [`BYPASS_FADE_MS`] (the pedal's footswitch); its other outputs fade to silence.
+//! - Where paths meet, in a node with several inputs or at the device's outputs, the faster
+//!   ones are delayed to arrive together with the slowest one, so they do not cancel each
+//!   other ([`Processor::latency`]).
 //!
 //! ## Real-time rules
 //!
@@ -34,6 +37,7 @@
 //! how the host splits audio into blocks: every ramp runs per sample and chunk boundaries
 //! line up with the re-patch dip.
 
+mod align;
 mod bus;
 mod description;
 mod executor;
@@ -49,8 +53,9 @@ pub use spec::{Config, Direction, Factory, NodeSpec, PortSpec};
 
 use std::any::Any;
 
-/// Most nodes a graph may hold.
-pub const MAX_NODES: usize = 64;
+/// Most nodes a graph may hold: the editor's 64, and two more around each for every lane it is
+/// in (up to four), which switch the lane on and off.
+pub const MAX_NODES: usize = 64 * (1 + 2 * 4);
 /// Most input (and most output) ports a node may have.
 pub const MAX_PORTS: usize = 8;
 /// The executor runs the graph in pieces of at most this many frames.
@@ -80,7 +85,8 @@ pub trait Processor: AsAny + Send {
     /// Clears the audio state (tails, filters) and jumps every parameter to its target.
     fn reset(&mut self);
 
-    /// Processing latency in samples, from the inputs to the outputs.
+    /// Processing latency in samples, from the inputs to the outputs. Parallel paths are
+    /// aligned by it. It must stay the same for as long as the processor lives.
     fn latency(&self) -> usize {
         0
     }

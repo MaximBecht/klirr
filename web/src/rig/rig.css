@@ -109,7 +109,8 @@
 .rig-node--output {
   background: linear-gradient(#1b2620, #151a18);
 }
-.rig-node--utility {
+.rig-node--utility,
+.rig-node--analyzer {
   background: linear-gradient(#1b2029, #15171c);
 }
 .rig-node:hover {
@@ -243,6 +244,30 @@
   box-shadow:
     inset 0 0 12px #000,
     0 0 0 2px #2a2a32;
+}
+/* Analyzers. */
+.rig-picture {
+  border-radius: 3px;
+  background: #08080a;
+}
+.rig-figures {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.rig-readout {
+  display: flex;
+  gap: 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text);
+  white-space: pre;
+}
+.rig-hum {
+  color: var(--red-glow);
 }
 .rig-footswitch {
   width: 22px;
@@ -389,6 +414,36 @@
 .rig-lane-front.is-closed .rig-jack--inner {
   display: none;
 }
+/* Bypassed, or in a lane that is. */
+.rig-lane.is-off {
+  background: #6f8fc40a;
+}
+.rig-lane-front.is-off .rig-title {
+  opacity: 0.55;
+}
+/* In a closed lane, in the middle below its title bar. */
+.rig-lane-front .rig-footswitch {
+  position: absolute;
+  top: 32px;
+  bottom: 0;
+  left: calc(50% - 11px);
+  margin: auto 0;
+}
+/* Level with the jacks. */
+.rig-lane-past {
+  position: absolute;
+  top: 47px;
+  left: 9px;
+  right: 9px;
+  border-top: 2px dashed #b9cdee99;
+}
+.rig-lane-front .rig-lane-past {
+  pointer-events: none;
+}
+.rig-lane-front:not(.is-closed) :is(.rig-footswitch, .rig-lane-past),
+.rig-lane-front.is-closed .rig-lane-past:not([hidden]) ~ .rig-jack-label {
+  display: none;
+}
 /* Inside an open lane: above the cable that leaves the inner jack. */
 .rig-lane-front:not(.is-closed) .rig-jack-label {
   margin-top: -22px;
@@ -429,12 +484,26 @@
   box-shadow: 0 1px 4px #000c;
   cursor: crosshair;
 }
+/* A pair of sockets, left and right. */
+.rig-jack--stereo {
+  --hole: #050506 0 3px, #8b8b9a 3.5px 5px, transparent 5.5px;
+  height: 28px;
+  margin-top: -14px;
+  border-radius: 9px;
+  background:
+    radial-gradient(circle at 50% 7px, var(--hole)),
+    radial-gradient(circle at 50% 21px, var(--hole)), #3a3a46;
+}
 /* Easier to hit than it looks. */
 .rig-jack::before {
   content: '';
   position: absolute;
   inset: -7px;
   border-radius: 50%;
+}
+.rig-jack--stereo::before {
+  inset: -2px -7px;
+  border-radius: 16px;
 }
 .rig-jack:hover {
   box-shadow: 0 0 0 3px #e8820a66;
@@ -459,13 +528,34 @@
 .rig-plug {
   position: absolute;
   inset: 0;
+  transform: scale(0);
+}
+.rig-jack--stereo .rig-plug {
+  inset: 5px 0;
+}
+.rig-plug::before,
+.rig-jack.is-twin .rig-plug::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #4a4a5c, var(--knob-cap) 50%, #1a1a22);
   box-shadow:
     0 0 0 2px var(--c),
     0 0 6px var(--c),
     0 2px 5px #000a;
-  transform: scale(0);
+}
+/* A stereo cable has two plugs, one above the other. */
+.rig-jack.is-twin .rig-plug {
+  inset: 0;
+}
+.rig-jack.is-twin .rig-plug::before,
+.rig-jack.is-twin .rig-plug::after {
+  inset: 2px 4px auto;
+  height: 10px;
+}
+.rig-jack.is-twin .rig-plug::after {
+  inset: auto 4px 2px;
 }
 .rig-jack.is-plugged .rig-plug {
   transform: none;
@@ -526,9 +616,49 @@
 .rig-cable:hover .rig-cable-shine {
   stroke-opacity: 0.6;
 }
+/* Two strands, side by side: a wide cable with the canvas showing along its middle. */
+.is-stereo > .rig-cable-edge {
+  stroke-width: 16;
+}
+.is-stereo > .rig-cable-core {
+  stroke-width: 13;
+}
+.is-stereo > .rig-cable-shine {
+  stroke: #0f0f12;
+  stroke-opacity: 1;
+  stroke-width: 6;
+}
+.rig-cable.is-stereo:hover .rig-cable-shine {
+  stroke-opacity: 1;
+}
+.rig-cable.is-stereo:hover .rig-cable-core {
+  filter: brightness(1.3);
+}
 .rig-cable.is-selected .rig-cable-edge {
   stroke: var(--text-hi);
   stroke-opacity: 0.9;
+}
+
+/* Jacks that letting go of the cable would add to a lane. */
+.rig-cables .rig-ghosts {
+  fill: #0b0b0dcc;
+  stroke: var(--green-glow);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+/* Letting go of the cable here adds a node. */
+.rig-plus.is-hidden {
+  display: none;
+}
+.rig-plus-edge {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 5;
+}
+.rig-plus-core {
+  stroke: var(--c);
+  stroke-width: 2;
 }
 
 /* ── Inspector ─────────────────────────────────────────── */
@@ -605,66 +735,152 @@ input.rig-jack-name {
   color: var(--blue-glow);
 }
 
+/* ── A jack's menu ─────────────────────────────────────── */
+.rig-jack-menu {
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  background: #151519;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 40px #000c;
+}
+.rig-jack-menu:popover-open {
+  display: flex;
+  gap: 6px;
+}
+
 /* ── Add menu ──────────────────────────────────────────── */
 .rig-menu {
   inset: auto;
   margin: 0;
-  min-width: 160px;
-  max-width: min(360px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  padding: 6px;
-  background: var(--bg3);
+  width: min(290px, calc(100vw - 16px));
+  padding: 6px 6px 0;
+  background: #151519;
   border: 1px solid var(--border-hi);
-  border-radius: 4px;
+  border-radius: 5px;
   box-shadow: 0 12px 40px #000c;
   color: var(--text);
-}
-.rig-menu-head {
-  padding: 6px 10px 2px;
-  font-family: var(--font-mono);
-  font-size: 0.56rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-.rig-menu-item {
-  display: block;
-  width: 100%;
-  padding: 5px 10px;
-  border: none;
-  border-radius: 3px;
-  background: none;
-  text-align: left;
-  font-size: 0.85rem;
-  cursor: pointer;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  user-select: none;
 }
 .rig-menu-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  display: block;
   width: 100%;
-  padding: 5px 10px;
-  font-size: 0.8rem;
+  height: 28px;
+  padding: 0 8px 0 30px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: #0b0b0d
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238b8b9a' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5.8' cy='5.8' r='4.3'/%3E%3Cpath d='M9.2 9.2 13 13'/%3E%3C/svg%3E")
+    9px center no-repeat;
+  color: var(--text-hi);
+  caret-color: var(--amber-glow);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
 }
-.rig-menu > [hidden] {
+.rig-menu-search::placeholder {
+  color: var(--text-dim);
+}
+.rig-menu-search:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+/* Above and below the list, the arrows. */
+.rig-menu-frame {
+  position: relative;
+  padding: 14px 0;
+}
+.rig-menu-frame::before,
+.rig-menu-frame::after {
+  position: absolute;
+  left: calc(50% - 5px);
+  border: 5px solid transparent;
+  content: '';
+  opacity: 0;
+}
+.rig-menu-frame::before {
+  top: 0;
+  border-bottom-color: var(--text);
+}
+.rig-menu-frame::after {
+  bottom: 0;
+  border-top-color: var(--text);
+}
+.rig-menu-frame.has-above::before,
+.rig-menu-frame.has-below::after {
+  opacity: 1;
+}
+.rig-menu-list {
+  min-height: calc(3 * var(--row));
+  max-height: calc(var(--rows, 10) * var(--row));
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.rig-menu-list[hidden] {
   display: none;
 }
 .rig-menu-row {
   display: flex;
+  align-items: center;
+  height: var(--row);
+  border-radius: 3px;
+  cursor: pointer;
 }
-.rig-menu-item.rig-menu-forget {
-  flex: none;
-  width: auto;
-  color: var(--text-dim);
+.rig-menu-row.is-on {
+  background: #e8820a33;
 }
-.rig-menu-item:hover,
-.rig-menu-item:focus-visible {
-  background: #e8820a26;
+.rig-menu-entry {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rig-menu-category {
+  color: var(--metal);
+}
+.rig-menu-category::after {
+  margin: 0 3px 0 5px;
+  content: '▸' / '';
+  font-size: 0.7rem;
+}
+.rig-menu-name {
+  color: var(--text-hi);
+  font-weight: 500;
+}
+.rig-menu-row.is-on .rig-menu-name {
   color: var(--amber-glow);
+}
+/* Only where the highlight is. */
+.rig-menu-row:not(.is-on) .rig-menu-forget {
+  visibility: hidden;
+}
+.rig-menu-x {
+  height: var(--row);
+  padding: 0 9px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.rig-menu-x:hover,
+.rig-menu-x:focus-visible {
   outline: none;
+  background: var(--red-dim);
+  color: var(--red-glow);
+}
+.rig-menu-empty:not([hidden]) {
+  display: grid;
+  place-items: center;
+  height: calc(3 * var(--row));
+  font-size: 0.85rem;
+  color: var(--metal);
 }
 
 @media (prefers-reduced-motion: reduce) {

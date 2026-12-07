@@ -3,17 +3,30 @@
 import {
   activeParams,
   endInfo,
+  hasFootswitch,
   MAX_JACK_LABEL,
   MAX_LANE_NAME,
+  signalChannels,
+  type Cable,
   type End,
   type Graph,
   type GraphNode,
+  spareJacks,
   type Lane,
 } from '../graph';
 import { el } from '../ui/knob';
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
-import { canBypass, lookOf, missingNote, MIX_INPUTS, nameOf } from './catalogue';
+import {
+  ANALYZER_NOTES,
+  canBeStereo,
+  canBypass,
+  lookOf,
+  missingNote,
+  MIX_INPUTS,
+  nameOf,
+  STEREO,
+} from './catalogue';
 import type { RigEditor } from './editor';
 
 /** Node categories, in menu order. */
@@ -22,6 +35,7 @@ export const CATEGORY_NAMES = {
   amp: 'Amp',
   cab: 'Cabinet',
   utility: 'Utility',
+  analyzer: 'Analyzer',
   input: 'Input',
   output: 'Output',
 } as const;
@@ -74,7 +88,7 @@ export class Inspector {
       node
         ? [node.id, node.type, node.config]
         : lane
-          ? [lane.id, lane.jacks.map((j) => j.id)]
+          ? [lane.id, lane.jacks.map((j) => j.id), lane.cutOff, this.canBypassLane(lane)]
           : [selection.nodes.size, selection.lanes.size, selection.cable],
     );
     if (key !== this.built) {
@@ -105,8 +119,13 @@ export class Inspector {
     return [hint('Select a node, a lane or a cable to see its settings.')];
   }
 
-  private forLane({ id, jacks }: Lane): HTMLElement[] {
+  private canBypassLane(lane: Lane): boolean {
+    return hasFootswitch(this.editor.graph, this.editor.cat, lane);
+  }
+
+  private forLane(lane: Lane): HTMLElement[] {
     const { editor } = this;
+    const { id, jacks } = lane;
     const head = title('', 'Lane');
     const name = this.textField(
       MAX_LANE_NAME,
@@ -138,6 +157,28 @@ export class Inspector {
       pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
       out.push(pair);
     }
+    if (this.canBypassLane(lane)) {
+      const menu = select(
+        [
+          ['ring', 'Ring out'],
+          ['cut', 'Cut off'],
+        ],
+        lane.cutOff ? 'cut' : 'ring',
+        (v) => {
+          editor.setCutOff(id, v === 'cut');
+        },
+      );
+      menu.title =
+        'What echoes in the lane do when it is bypassed. Cut off, it also takes no computing time.';
+      out.push(field('When bypassed', menu));
+    }
+    const spare = button('REMOVE UNUSED JACKS', () => {
+      editor.removeSpareJacks(id);
+    });
+    spare.title = 'Remove the jacks that nothing is plugged into';
+    this.refresh.push((g) => {
+      spare.hidden = spareJacks(g, id).length === 0;
+    });
     const open = button('', () => {
       editor.toggleLane(id);
     });
@@ -164,11 +205,25 @@ export class Inspector {
       button('+ OUT', () => {
         editor.addJack(id, 'out');
       }),
+      spare,
       open,
       save,
       this.ungroupButton(),
     );
+    if (this.canBypassLane(lane)) actions.prepend(this.bypassButton(id, 'BYPASS'));
     return [...out, actions];
+  }
+
+  private bypassButton(id: string, label: string): HTMLButtonElement {
+    const b = button(label, () => {
+      this.editor.toggleBypass(id);
+    });
+    this.refresh.push((g) => {
+      const bypass = (g.nodes[id] ?? g.lanes[id])?.bypass === true;
+      b.setAttribute('aria-pressed', String(bypass));
+      b.classList.toggle('active', bypass);
+    });
+    return b;
   }
 
   /** A field for a name that must not be empty. */
@@ -231,6 +286,19 @@ export class Inspector {
       );
       out.push(field('Inputs', menu));
     }
+    if (canBeStereo(def)) {
+      const menu = select(
+        [
+          ['mono', 'Mono'],
+          ['stereo', 'Stereo'],
+        ],
+        n.config[STEREO] === true ? 'stereo' : 'mono',
+        (v) => {
+          this.editor.setConfig(n.id, STEREO, v === 'stereo');
+        },
+      );
+      out.push(field('Channels', menu));
+    }
     for (const p of activeParams(def, n.config)) {
       const look = lookOf(def.key, p);
       if (look.kind !== 'knob') continue;
@@ -258,17 +326,12 @@ export class Inspector {
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
     if (nam) out.push(...this.calibration(n.id, nam));
+    const about = ANALYZER_NOTES[n.type];
+    if (about !== undefined) out.push(hint(about));
     const actions = this.actions();
     if (canBypass(def)) {
-      const b = button('BYPASS', () => {
-        this.editor.toggleBypass(n.id);
-      });
-      this.refresh.push((g) => {
-        const bypass = g.nodes[n.id]?.bypass === true;
-        b.setAttribute('aria-pressed', String(bypass));
-        b.classList.toggle('active', bypass);
-      });
-      actions.prepend(b);
+      const label = def.category === 'analyzer' ? 'FREEZE' : 'BYPASS';
+      actions.prepend(this.bypassButton(n.id, label));
     }
     return [...out, actions];
   }
@@ -329,9 +392,16 @@ export class Inspector {
     );
     return [
       title('Cable', `${name(c.from)} → ${name(c.to)}`),
-      hint('ADD puts a node into this cable.'),
+      hint(`${this.signalIn(g, c)} Right-click it to put a node into it, double-click to unplug.`),
       actions,
     ];
+  }
+
+  private signalIn(g: Graph, c: Cable): string {
+    const { cat } = this.editor;
+    if (signalChannels(g, cat, c) === 1) return 'Mono.';
+    const toMono = g.nodes[c.to.id] && endInfo(g, cat, c.to)?.channels === 1;
+    return toMono ? 'Stereo, but goes into a mono jack: both sides become one.' : 'Stereo.';
   }
 
   /** What can be done with whatever nodes and lanes are selected. */
