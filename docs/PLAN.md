@@ -269,15 +269,16 @@ the file is added. The inspector has the model's levels and, for files that stat
 dBu, a Calibrate button that works them out from the audio interface's own level.
 
 Stereo: the guitar, amps, cabinets and NAM models are mono; what comes after them can be
-stereo. A delay, reverb, mixer, EQ, gate or A/B-Y is mono or stereo as its *Channels* setting
-says. A *Left/Right Split* takes a stereo signal apart into two mono ones, to play each side
-through nodes of its own, and a *Left/Right Join* makes two mono signals one in stereo. New
-delays, reverbs and mixers start in stereo, and so does a node that is put into a stereo cable;
-stored ones stay as they are, so old rigs sound the same. The Output is always stereo, and
-plays a mono cable on both sides. Stereo is drawn in pairs: a stereo jack has two
-sockets, a stereo cable two strands and two plugs (one where it goes into a mono jack, which
-makes both sides one; the inspector says so too). A lane's jacks look like the signal that goes
-through them. The amp view plays the default rig, which is mono.
+stereo. The overdrive is mono too, as it belongs in front of an amp; any other pedal, a mixer
+or an A/B-Y is mono or stereo as its *Channels* setting says. A *Left/Right Split* takes a
+stereo signal apart into two mono ones, to play each side through nodes of its own, and a
+*Left/Right Join* makes two mono signals one in stereo. New choruses, delays, reverbs and
+mixers start in stereo, and so does a node that is put into a stereo cable; stored ones stay as
+they are, so old rigs sound the same. The Output is always stereo, and plays a mono cable on
+both sides. Stereo is drawn in pairs: a stereo jack has two sockets, a stereo cable two strands
+and two plugs (one where it goes into a mono jack, which makes both sides one; the inspector
+says so too). A lane's jacks look like the signal that goes through them. The amp view plays
+the default rig, which is mono.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -304,17 +305,24 @@ master glide starts one cabinet latency, 32 samples, earlier).
   safety limiter per pair of channels, which turns both down together so that the stereo image
   stays put. Chunks end exactly at the bottom of the dip and all ramps tick
   per sample, so output stays independent of the host's block size.
-- **`klirr-rig`**: node types `input`, `gate`, `amp`, `cab`, `delay`, `reverb`, `eq`,
-  `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `lr_split`
-  (stereo to left and right), `lr_join` (left and right to stereo), `output`.
-  Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it;
-  parameters only change its sound. `catalogue_json()` exports the table for the web UI to
-  mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and cabinet are mono.
+- **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `amp`, `cab`,
+  `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
+  `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and right to
+  stereo), `output`. Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and
+  rebuilds it; parameters only change its sound. `catalogue_json()` exports the table for the
+  web UI to mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm).
+  Amp and cabinet are mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,
   `klirr_set_node_bypass`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
   `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
   `set_node_param` and `set_node_bypass` commands; the controller remembers the graph (with
   node changes) for the next start.
+- **Pedals** that only the rig has, each a stage of `klirr-dsp` with few knobs. The *overdrive*
+  adds a soft-clipped copy of the mids and highs to the clean signal, at 4× the rate like the
+  amp; its drive hardly changes the loudness. The *compressor* has one knob, sustain, for how
+  far down it reaches, with make-up gain to match. The *chorus* limits how far it bends the
+  pitch, so fast settings stay in tune, and is a vibrato with the mix all the way up. The
+  *tremolo* only ever turns down; in stereo it can pan instead.
 - **NAM nodes** (`nam:<model id>`) are not in the catalogue: the types depend on the models the
   host has put into the rig's `ModelStore`. A model runs at its own sample rate, through a
   resampler (`klirr_dsp::resample`) if the device's differs. Amps are brought to a common
@@ -534,6 +542,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   resampling when the device rate differs, levels from the file's metadata
 - [x] Stereo: two output channels on the web and the desktop, stereo nodes on the canvas, pan,
   a wide reverb, a ping-pong delay
+- [x] First pedals of its own: overdrive, compressor, chorus, tremolo
+- [ ] More pedals: phaser, flanger, distortion and fuzz, auto-wah, octaver
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until
   then only `?rig` opens it
 

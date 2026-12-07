@@ -54,6 +54,11 @@ const plain = (
   dflt: number,
   unit = '',
 ): ParamDef => ({ name, label, min, max, default: dflt, unit, stepped: false });
+/** One of two, 0 (to start with) or 1. */
+const choice = (name: string, label: string): ParamDef => ({
+  ...plain(name, label, 0, 1, 0),
+  stepped: true,
+});
 
 const tone = [
   own('bass_db', 'Bass', P.BassDb, 'dB'),
@@ -88,6 +93,33 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 128, h: 176 },
   },
   {
+    key: 'compressor',
+    label: 'Compressor',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      plain('sustain', 'Sustain', 0, 1, 0.5),
+      plain('attack_ms', 'Attack', 1, 50, 5, 'ms'),
+      plain('mix', 'Mix', 0, 1, 1),
+      plain('level_db', 'Level', -24, 24, 0, 'dB'),
+    ],
+    defaultConfig: { stereo: false },
+    size: { w: 288, h: 176 },
+  },
+  {
+    key: 'overdrive',
+    label: 'Overdrive',
+    category: 'pedal',
+    ports: () => inOut({}),
+    params: [
+      plain('drive', 'Drive', 0, 1, 0.5),
+      plain('tone', 'Tone', 0, 1, 0.5),
+      plain('level_db', 'Level', -24, 24, 0, 'dB'),
+    ],
+    defaultConfig: {},
+    size: { w: 224, h: 176 },
+  },
+  {
     key: 'amp',
     label: 'Amp',
     category: 'amp',
@@ -111,6 +143,34 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 160, h: 176 },
   },
   {
+    key: 'chorus',
+    label: 'Chorus',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      plain('rate_hz', 'Rate', 0.1, 10, 0.8, 'Hz'),
+      plain('depth', 'Depth', 0, 1, 0.5),
+      plain('mix', 'Mix', 0, 1, 0.5),
+    ],
+    defaultConfig: { stereo: false },
+    newConfig: { stereo: true },
+    size: { w: 224, h: 176 },
+  },
+  {
+    key: 'tremolo',
+    label: 'Tremolo',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      plain('rate_hz', 'Rate', 0.5, 15, 5, 'Hz'),
+      plain('depth', 'Depth', 0, 1, 0.5),
+      choice('wave', 'Wave'),
+      { ...choice('auto_pan', 'Sides'), when: isStereo },
+    ],
+    defaultConfig: { stereo: false },
+    size: (c) => ({ w: 192, h: isStereo(c) ? 240 : 208 }),
+  },
+  {
     key: 'delay',
     label: 'Delay',
     category: 'pedal',
@@ -119,7 +179,7 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
       own('time_ms', 'Time', P.DelayTimeMs, 'ms'),
       own('feedback', 'Feedback', P.DelayFeedback),
       plain('mix', 'Mix', 0, 1, 0.35),
-      { ...plain('ping_pong', 'Echoes', 0, 1, 0), stepped: true, when: isStereo },
+      { ...choice('ping_pong', 'Echoes'), when: isStereo },
     ],
     defaultConfig: { stereo: false },
     newConfig: { stereo: true },
@@ -293,11 +353,18 @@ export type Look =
 /** Shown from 0 to 10, as on an amp. */
 const dial = { kind: 'knob', format: fmt.dial, scale: 10 } as const;
 const pan: Look = { kind: 'knob', format: fmt.pan, scale: 100, bipolar: true };
-const bipolarDb: Look = { kind: 'knob', format: fmt.db, bipolar: true };
+const bipolarDb = { kind: 'knob', format: fmt.db, bipolar: true } as const;
 
 const LOOKS: Readonly<Record<string, Look>> = {
   'input.trim_db': bipolarDb,
   'gate.threshold_db': { kind: 'knob', format: fmt.gate, color: 'red' },
+  'compressor.sustain': { ...dial, color: 'red' },
+  'compressor.attack_ms': { kind: 'knob', format: fmt.time, color: 'red', taper: 'log' },
+  'compressor.mix': { ...dial, color: 'red' },
+  'compressor.level_db': { ...bipolarDb, color: 'red' },
+  'overdrive.drive': { ...dial, color: 'green' },
+  'overdrive.tone': { ...dial, color: 'green' },
+  'overdrive.level_db': { ...bipolarDb, color: 'green' },
   'amp.channel': { kind: 'buttons', names: CHANNEL_NAMES },
   'amp.gain': dial,
   'amp.master_db': { kind: 'knob', format: fmt.level },
@@ -305,6 +372,13 @@ const LOOKS: Readonly<Record<string, Look>> = {
   'amp.mid_db': bipolarDb,
   'amp.treble_db': bipolarDb,
   'cab.cabinet': { kind: 'menu', names: CABINET_NAMES },
+  'chorus.rate_hz': { kind: 'knob', format: fmt.rate, color: 'blue', taper: 'log' },
+  'chorus.depth': { ...dial, color: 'blue' },
+  'chorus.mix': { ...dial, color: 'blue' },
+  'tremolo.rate_hz': { kind: 'knob', format: fmt.rate, taper: 'log' },
+  'tremolo.depth': dial,
+  'tremolo.wave': { kind: 'buttons', names: ['Sine', 'Square'] },
+  'tremolo.auto_pan': { kind: 'buttons', names: ['Together', 'Auto-pan'] },
   'delay.time_ms': { kind: 'knob', format: fmt.time, color: 'blue', taper: 'log' },
   'delay.feedback': { ...dial, color: 'blue' },
   'delay.mix': { ...dial, color: 'blue' },

@@ -415,6 +415,70 @@ test('the rig plays in stereo', async ({ app: page }) => {
   for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
 });
 
+/** Furthest the left and right come apart in level while the test signal plays, in dB. */
+async function sideDifference(page: Page): Promise<number> {
+  return page.evaluate(async (duration) => {
+    const sides = window.__probes?.sides ?? [];
+    const buf = new Float32Array(2048);
+    let furthest = 0;
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      const [l = 0, r = 0] = sides.map((a) => {
+        a.getFloatTimeDomainData(buf);
+        return Math.sqrt(buf.reduce((sum, v) => sum + v * v, 0) / buf.length);
+      });
+      if (Math.max(l, r) > 0.01) {
+        const db = 20 * Math.log10(Math.max(l, 1e-6) / Math.max(r, 1e-6));
+        furthest = Math.max(furthest, Math.abs(db));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return furthest;
+  }, LOOP_MS);
+}
+
+test('the pedals play', async ({ app: page }) => {
+  await openRig(page);
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const addTo = async (cable: string, pedal: string) => {
+    for (const c of await page.locator('.rig-cable-hit').all()) {
+      await c.click({ force: true });
+      if ((await inspector.textContent())?.includes(cable)) break;
+    }
+    await expect(inspector).toContainText(cable);
+    await page.getByRole('button', { name: '+ ADD' }).click();
+    await page.getByRole('group', { name: 'Add a node' }).getByText(pedal).click();
+    await page.getByRole('button', { name: 'TIDY UP' }).click();
+    await expect(node(page, pedal)).not.toHaveClass(/is-unplugged/);
+  };
+  await addTo('Noise Gate Out → Amp In', 'Compressor');
+  await addTo('Compressor Out → Amp In', 'Overdrive');
+  await addTo('Reverb Out → Output In', 'Chorus');
+  await addTo('Chorus Out → Output In', 'Tremolo');
+
+  await engage(page);
+  const playing = await measure(page, LOOP_MS);
+  expect(playing.output.nonFinite).toBe(0);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+  expect(playing.output.maxPeak).toBeLessThanOrEqual(CEILING);
+
+  // After a stereo chorus the tremolo is in stereo too, so it can take turns between the sides.
+  await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
+  for (const [name, value] of [
+    ['Rate (Hz)', '2'],
+    ['Depth', '10'],
+  ] as const) {
+    await inspector.getByLabel(name).fill(value);
+    await inspector.getByLabel(name).press('Enter');
+  }
+  await page.waitForTimeout(300);
+  const together = await sideDifference(page);
+  await node(page, 'Tremolo').getByText('Auto-pan').click();
+  await page.waitForTimeout(300);
+  const inTurns = await sideDifference(page);
+  expect(inTurns).toBeGreaterThan(together + 6);
+});
+
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await openRig(page);
   // Into a cable: the node is plugged in on both sides.
@@ -914,13 +978,13 @@ test('the Add menu opens on the canvas, on a cable and where a cable is let go',
   await expect(rows.filter({ hasText: 'Output' })).toHaveCount(0);
   await expect(on).toContainText('Noise Gate');
   await page.keyboard.press('ArrowDown');
-  await expect(on).toContainText('Delay');
+  await expect(on).toContainText('Compressor');
   await page.mouse.wheel(0, 100);
-  await expect(on).toContainText('Reverb');
+  await expect(on).toContainText('Overdrive');
   await page.mouse.wheel(0, 100);
-  await expect(on).toContainText('EQ');
+  await expect(on).toContainText('Chorus');
   await page.keyboard.press('Enter');
-  await expect(node(page, 'EQ')).toBeVisible();
+  await expect(node(page, 'Chorus')).toBeVisible();
   await expect(cables).toHaveCount(6);
 });
 
