@@ -277,8 +277,16 @@ mixers start in stereo, and so does a node that is put into a stereo cable; stor
 they are, so old rigs sound the same. The Output is always stereo, and plays a mono cable on
 both sides. Stereo is drawn in pairs: a stereo jack has two sockets, a stereo cable two strands
 and two plugs (one where it goes into a mono jack, which makes both sides one; the inspector
-says so too). A lane's jacks look like the signal that goes through them. The amp view plays
-the default rig, which is mono.
+says so too). A lane's jacks look like the signal that goes through them; the output of one
+that can be bypassed is stereo if its input is, even with a mono amp in it, as that is what comes
+past it. The amp view plays the default rig, which is mono.
+
+Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
+*Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
+how strong each frequency is, with the recent peaks held, the frequency and note under the
+pointer, and a mark on mains hum. They become mono or stereo by themselves, as the cable into
+them is, so plugging one in never changes the sound. Where other nodes have a bypass they have
+*Freeze*, which keeps the picture while the sound goes on. One that is unplugged shows nothing.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -308,10 +316,10 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `amp`, `cab`,
   `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
   `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and right to
-  stereo), `output`. Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and
-  rebuilds it; parameters only change its sound. `catalogue_json()` exports the table for the
-  web UI to mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm).
-  Amp and cabinet are mono.
+  stereo), the analyzers `level` and `spectrum`, `output`. Configuration (`stereo`, `channel`,
+  `inputs`) changes a node's shape and rebuilds it; parameters only change its sound.
+  `catalogue_json()` exports the table for the web UI to mirror (`web/src/rig/catalogue.ts`; a
+  Vitest test checks it against the real wasm). Amp and cabinet are mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,
   `klirr_set_node_bypass`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
   `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
@@ -342,6 +350,11 @@ master glide starts one cabinet latency, 32 samples, earlier).
   the case that no node is bypassed; a bypass changes them with a 10 ms crossfade, in step with
   its own. The rig's latency stays that of its slowest path, also while an A/B-Y box plays only
   the faster one. A delay or a flipped polarity that is in a NAM capture itself stays.
+- **Analyzers** only copy what they hear into a ring; the window does the analysis and the
+  drawing (`web/src/rig/analyzers/`). `Rig::take_taps` hands the samples out in packets about 30
+  times a second: the worklet posts them to the page, and the desktop's audio thread puts them
+  into a lock-free ring, from which the controller sends them to the webview over a Tauri
+  channel of their own, as raw bytes. A packet that finds no room is lost, never waited for.
 - Known gaps: the input is one device channel, so the canvas does not offer device channels or a
   stereo input yet.
 
@@ -542,6 +555,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
   resampling when the device rate differs, levels from the file's metadata
 - [x] Stereo: two output channels on the web and the desktop, stereo nodes on the canvas, pan,
   a wide reverb, a ping-pong delay
+- [x] Analyzer nodes: level and spectrum
 - [x] First pedals of its own: overdrive, compressor, chorus, tremolo
 - [ ] More pedals: phaser, flanger, distortion and fuzz, auto-wah, octaver
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until

@@ -40,6 +40,7 @@ import {
   type Size,
 } from '../graph';
 import { el } from '../ui/knob';
+import type { Analyzers } from './analyzers';
 import type { RigEditor } from './editor';
 import { faceKey, NodeFace } from './face';
 import { LaneFace, laneKey, type LaneState } from './lane-face';
@@ -145,7 +146,10 @@ export class RigCanvas {
   /** Where the pointer was last, in the rig; null when it is not over the canvas. */
   private pointer: Point | null = null;
 
-  constructor(private readonly editor: RigEditor) {
+  constructor(
+    private readonly editor: RigEditor,
+    private readonly analyzers: Analyzers,
+  ) {
     this.element.setAttribute('role', 'region');
     this.element.setAttribute('aria-label', 'Rig canvas');
     this.box.hidden = true;
@@ -242,6 +246,7 @@ export class RigCanvas {
     const { graph: g, cat, selection } = this.editor;
     const live = liveNodes(g, cat);
     const off = bypassedLanes(g, cat);
+    this.analyzers.update(g);
     for (const [id, face] of this.faces) {
       const n = g.nodes[id];
       if (n && !isHidden(g, id) && faceKey(g, cat, n) === face.key) continue;
@@ -253,6 +258,7 @@ export class RigCanvas {
       let face = this.faces.get(n.id);
       if (!face) {
         face = new NodeFace(g, cat, n, {
+          picture: (node) => this.analyzers.view(node),
           onParam: (node, name, value) => {
             this.editor.setParam(node, name, value);
           },

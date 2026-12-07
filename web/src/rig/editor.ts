@@ -19,6 +19,7 @@ import {
   dropSpareJacks,
   edgesBetween,
   endInfo,
+  followSignals,
   groupWithRoom,
   History,
   isEmptySnippet,
@@ -770,7 +771,7 @@ export class RigEditor {
   // ── Changes ──────────────────────────────────────────────
 
   private commit(graph: Graph, key?: string): void {
-    const next = dropSpareJacks(graph);
+    const next = followSignals(dropSpareJacks(graph), this.cat);
     if (next === this.graph) return;
     this.history.push(next, key);
     this.changed();

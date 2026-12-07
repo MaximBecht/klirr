@@ -80,6 +80,29 @@ fn the_audio_thread_never_allocates() {
         cable.from.node = id.into();
         stereo.cables.push(cable);
     }
+    // And an analyzer listens to the output.
+    let mut analyzer = stereo.node_mut("split").unwrap().clone();
+    analyzer.id = "spectrum".into();
+    analyzer.node_type = "spectrum".into();
+    analyzer
+        .config
+        .insert("stereo".into(), klirr_graph::ConfigValue::Bool(true));
+    stereo.nodes.push(analyzer);
+    let end = |node: &str, port: &str| klirr_graph::Endpoint {
+        node: node.into(),
+        port: port.into(),
+    };
+    for c in &mut stereo.cables {
+        if c.to.node == "output" {
+            c.to.node = "spectrum".into();
+        }
+    }
+    stereo.cables.push(klirr_graph::Cable {
+        from: end("spectrum", "out"),
+        to: end("output", "in"),
+    });
+    let mut taps = vec![0; klirr_rig::TAP_BYTES];
+    let mut tapped = 0;
     let patch = control.compile(&stereo).unwrap();
     let pedals = pedals.map(|id| control.handle(id).unwrap());
     let nam = control.handle("gate").unwrap();
@@ -112,6 +135,7 @@ fn the_audio_thread_never_allocates() {
             rig.set_node_bypass(pedal, (k + j) % 12 < 6);
         }
         let _ = rig.take_meters();
+        tapped += rig.take_taps(&mut taps);
     }
     let retired = rig.take_retired();
     let stats = region.change();
@@ -122,5 +146,6 @@ fn the_audio_thread_never_allocates() {
         retired.is_some(),
         "the old graph came back to be freed here"
     );
+    assert!(tapped > 0, "the analyzer heard something");
     assert!(left.iter().chain(&right).all(|v| v.is_finite()));
 }

@@ -40,6 +40,11 @@ describe('formatting', () => {
     expect(fmt.db(-0.01)).toBe('0.0 dB');
     expect(fmt.db(-12)).toBe(`${MINUS}12.0 dB`);
     expect(fmt.level(-6.4)).toBe(`${MINUS}6 dB`);
+    expect(fmt.db1(-12.34)).toBe(`${MINUS}12.3`);
+    expect(fmt.db1(-0.01)).toBe('0.0');
+    expect(fmt.db1(-Infinity)).toBe('–');
+    expect(fmt.hertz(196.2)).toBe('196 Hz');
+    expect(fmt.hertz(999.6)).toBe('1.00 kHz');
     expect(fmt.gate(-96)).toBe('OFF');
     expect(fmt.gate(-70)).toBe(`${MINUS}70 dB`);
     expect(fmt.dial(0.65)).toBe('6.5');

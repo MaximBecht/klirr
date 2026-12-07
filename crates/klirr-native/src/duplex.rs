@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use klirr_dsp::{CustomIr, Param};
-use klirr_rig::{Handle, Patch, Rig};
+use klirr_rig::{Handle, Patch, Rig, TAP_BYTES};
 
 use crate::probe::{LoopbackProbe, ProbeResult};
 use crate::tone::TestTone;
@@ -173,6 +173,7 @@ pub struct Processor {
     input: rtrb::Consumer<f32>,
     commands: rtrb::Consumer<Command>,
     events: rtrb::Producer<Event>,
+    taps: rtrb::Producer<u8>,
     stats: Arc<Stats>,
     probe: LoopbackProbe,
     probing: bool,
@@ -180,6 +181,7 @@ pub struct Processor {
     scratch_in: Box<[f32]>,
     /// Left and right.
     scratch_out: [Box<[f32]>; 2],
+    scratch_taps: Box<[u8]>,
     /// Input has arrived at least once; underruns before that are just the start.
     started: bool,
     /// The first window since input started is over. Until then the streams are still
@@ -194,12 +196,14 @@ pub struct Processor {
 }
 
 impl Processor {
-    /// A processor reading from `input`, keeping at least `margin` frames of slack.
+    /// A processor reading from `input`, keeping at least `margin` frames of slack. What analyzer
+    /// nodes hear goes to `taps`, in whole packets (see [`Rig::take_taps`]).
     pub fn new(
         engine: Rig,
         input: rtrb::Consumer<f32>,
         commands: rtrb::Consumer<Command>,
         events: rtrb::Producer<Event>,
+        taps: rtrb::Producer<u8>,
         stats: Arc<Stats>,
         margin: usize,
     ) -> Self {
@@ -213,12 +217,14 @@ impl Processor {
             input,
             commands,
             events,
+            taps,
             stats,
             probe: LoopbackProbe::new(sample_rate),
             probing: false,
             tone: TestTone::new(sample_rate),
             scratch_in: vec![0.0; CHUNK].into_boxed_slice(),
             scratch_out: std::array::from_fn(|_| vec![0.0; CHUNK].into_boxed_slice()),
+            scratch_taps: vec![0; TAP_BYTES].into_boxed_slice(),
             started: false,
             settled: false,
             margin,
@@ -350,9 +356,19 @@ impl Processor {
             self.stats
                 .pitch_clarity
                 .store(clarity.to_bits(), Ordering::Relaxed);
+            self.send_taps();
         }
 
         self.advance_window(n);
+    }
+
+    /// Sends what the analyzer nodes heard, all at once, so that the other side never sees half a
+    /// packet. If that side is behind and it does not fit, it is lost.
+    fn send_taps(&mut self) {
+        let len = self.engine.take_taps(&mut self.scratch_taps);
+        if let Ok(chunk) = self.taps.write_chunk_uninit(len) {
+            chunk.fill_from_iter(self.scratch_taps[..len].iter().copied());
+        }
     }
 
     /// Sends replaced graphs back to be freed. The ring has room for every patch that can be
@@ -409,6 +425,7 @@ mod tests {
         input: rtrb::Producer<f32>,
         commands: rtrb::Producer<Command>,
         events: rtrb::Consumer<Event>,
+        taps: rtrb::Consumer<u8>,
         stats: Arc<Stats>,
         /// Output samples waiting to come back through the simulated cable.
         cable: std::collections::VecDeque<f32>,
@@ -421,12 +438,14 @@ mod tests {
             let (input, consumer) = rtrb::RingBuffer::new(SR);
             let (commands, command_rx) = rtrb::RingBuffer::new(4);
             let (event_tx, events) = rtrb::RingBuffer::new(4);
+            let (tap_tx, taps) = rtrb::RingBuffer::new(TAP_BYTES);
             let stats = Arc::new(Stats::default());
             let processor = Processor::new(
                 klirr_rig::Rig::with_channels(SR as f32, 1, 2).0,
                 consumer,
                 command_rx,
                 event_tx,
+                tap_tx,
                 stats.clone(),
                 margin,
             );
@@ -435,6 +454,7 @@ mod tests {
                 input,
                 commands,
                 events,
+                taps,
                 stats,
                 cable: std::iter::repeat_n(0.0, delay).collect(),
                 connected: true,
@@ -550,6 +570,35 @@ mod tests {
         }
         assert_eq!(rig.stats.underruns.load(Ordering::Relaxed), 1);
         assert_eq!(rig.stats.margin_frames.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn analyzers_are_heard_on_the_other_side() {
+        let mut rig = Rig::new(0, 300);
+        for _ in 0..SR / 128 {
+            rig.cycle(128, true);
+        }
+        assert_eq!(rig.taps.slots(), 0, "the default rig has none");
+
+        let mut control = klirr_rig::RigControl::new(SR as f32);
+        let mut description = klirr_rig::default_description();
+        control.compile(&description).unwrap();
+        // The gate makes way for an analyzer.
+        let node = description.node_mut("gate").unwrap();
+        node.node_type = "level".into();
+        node.params.clear();
+        let patch = control.compile(&description).unwrap();
+        rig.commands.push(Command::Patch(patch)).unwrap();
+        for _ in 0..SR / 128 {
+            rig.cycle(128, true);
+        }
+        let heard = rig.taps.slots();
+        // A second of samples, less what did not fit.
+        assert!(heard > SR * 2 && heard <= TAP_BYTES, "{heard}");
+        let chunk = rig.taps.read_chunk(16).unwrap();
+        let bytes: Vec<u8> = chunk.into_iter().collect();
+        assert_eq!(bytes[..4], 4_u32.to_le_bytes());
+        assert_eq!(&bytes[12..], b"gate");
     }
 
     #[test]

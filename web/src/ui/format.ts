@@ -21,6 +21,18 @@ export function level(v: number): string {
   return `${r < 0 ? MINUS + String(-r) : String(r)} dB`;
 }
 
+/** Decibels to a tenth without plus sign and unit, e.g. "−6.3"; a dash for silence. */
+export function db1(v: number): string {
+  if (v === -Infinity) return '–';
+  const s = Math.abs(v).toFixed(1);
+  return v < 0 && Number(s) !== 0 ? MINUS + s : s;
+}
+
+/** A frequency, e.g. "196 Hz" or "2.35 kHz". */
+export function hertz(hz: number): string {
+  return hz < 999.5 ? `${Math.round(hz)} Hz` : `${(hz / 1000).toFixed(2)} kHz`;
+}
+
 /** Noise-gate threshold: "OFF" at the minimum. */
 export function gate(v: number): string {
   return v <= GATE_OFF_DB + 0.5 ? 'OFF' : level(v);

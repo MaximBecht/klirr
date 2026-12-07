@@ -479,6 +479,61 @@ test('the pedals play', async ({ app: page }) => {
   expect(inTurns).toBeGreaterThan(together + 6);
 });
 
+/** Puts a node into the cable `index`. */
+async function addInto(page: Page, index: number, name: string): Promise<void> {
+  // In its middle, which is not the middle of its bounding box when it goes to another row.
+  const { x, y } = await page
+    .locator('.rig-cable-hit')
+    .nth(index)
+    .evaluate((e) => {
+      const path = e as unknown as SVGPathElement;
+      const middle = path.getPointAtLength(path.getTotalLength() / 2);
+      const { x, y } = middle.matrixTransform(path.getScreenCTM() ?? undefined);
+      return { x, y };
+    });
+  await page.mouse.click(x, y);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText(name, { exact: true }).click();
+  await expect(node(page, name)).toHaveCount(1);
+}
+
+test('analyzers show the signal, freeze, and leave the sound alone', async ({ app: page }) => {
+  await openRig(page);
+  await addInto(page, 0, 'Level'); // after the input
+  await addInto(page, 4, 'Spectrum'); // further on
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  const level = node(page, 'Level');
+  const spectrum = node(page, 'Spectrum');
+  const picture = (l: Locator) =>
+    l.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+
+  await engage(page);
+  // The input's peak, to the dB: the note is at -6 dB.
+  await expect(level.locator('.rig-readout')).toHaveText(/^PEAK −6\.\d {2}AVG −\d+\.\d$/);
+  // The note is an A, and so are its first harmonics but one.
+  await expect(spectrum.locator('.rig-readout')).toHaveText(/(110|220|330|440) Hz {2}[AE]\d/);
+  for (const n of [level, spectrum]) {
+    const before = await picture(n);
+    await expect.poll(() => picture(n)).not.toBe(before);
+  }
+
+  // Frozen, the picture stays, and the sound goes on.
+  await spectrum.getByRole('button', { name: 'Freeze' }).click();
+  await page.waitForTimeout(300);
+  const frozen = await picture(spectrum);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+  expect(await picture(spectrum)).toBe(frozen);
+  // Pointing at it reads a frequency.
+  await spectrum.locator('canvas').hover();
+  await expect(spectrum.locator('.rig-readout')).toHaveText(/^7\d\d Hz/);
+  await page.mouse.move(0, 0);
+
+  // Without a signal, a picture goes blank, but not the frozen one.
+  await page.locator('#stop').click();
+  await expect(level.locator('.rig-readout')).toHaveText('PEAK –  AVG –');
+  expect(await picture(spectrum)).toBe(frozen);
+});
+
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await openRig(page);
   // Into a cable: the node is plugged in on both sides.

@@ -18,6 +18,7 @@ import { el } from '../ui/knob';
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
 import {
+  ANALYZER_NOTES,
   canBeStereo,
   canBypass,
   lookOf,
@@ -34,6 +35,7 @@ export const CATEGORY_NAMES = {
   amp: 'Amp',
   cab: 'Cabinet',
   utility: 'Utility',
+  analyzer: 'Analyzer',
   input: 'Input',
   output: 'Output',
 } as const;
@@ -208,12 +210,12 @@ export class Inspector {
       save,
       this.ungroupButton(),
     );
-    if (this.canBypassLane(lane)) actions.prepend(this.bypassButton(id));
+    if (this.canBypassLane(lane)) actions.prepend(this.bypassButton(id, 'BYPASS'));
     return [...out, actions];
   }
 
-  private bypassButton(id: string): HTMLButtonElement {
-    const b = button('BYPASS', () => {
+  private bypassButton(id: string, label: string): HTMLButtonElement {
+    const b = button(label, () => {
       this.editor.toggleBypass(id);
     });
     this.refresh.push((g) => {
@@ -324,8 +326,13 @@ export class Inspector {
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
     if (nam) out.push(...this.calibration(n.id, nam));
+    const about = ANALYZER_NOTES[n.type];
+    if (about !== undefined) out.push(hint(about));
     const actions = this.actions();
-    if (canBypass(def)) actions.prepend(this.bypassButton(n.id));
+    if (canBypass(def)) {
+      const label = def.category === 'analyzer' ? 'FREEZE' : 'BYPASS';
+      actions.prepend(this.bypassButton(n.id, label));
+    }
     return [...out, actions];
   }
 

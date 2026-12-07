@@ -7,6 +7,7 @@ import type { FlatGraph } from '../graph';
 import type { NativeDiagnostics } from '../report';
 import { decodeIr } from './ir';
 import { NodeChanges } from './node-changes';
+import { parseTaps } from './taps';
 import type {
   AmpEngine,
   Devices,
@@ -16,6 +17,7 @@ import type {
   Measurement,
   Meters,
   StartOptions,
+  Tap,
 } from './types';
 
 /** An audio host (driver API) of the native side. */
@@ -106,6 +108,7 @@ function sentence(text: string): string {
 
 export class NativeEngine implements AmpEngine {
   onMeters: (m: Meters) => void = () => undefined;
+  onTaps: (taps: Tap[]) => void = () => undefined;
   onStateChange: (s: EngineState) => void = () => undefined;
   onDeviceLost: (message: string) => void = () => undefined;
   /**
@@ -250,6 +253,10 @@ export class NativeEngine implements AmpEngine {
     events.onmessage = (e) => {
       if (generation === this.generation) this.onEvent(e);
     };
+    const taps = new Channel<ArrayBuffer>();
+    taps.onmessage = (data) => {
+      if (generation === this.generation) this.onTaps(parseTaps(data));
+    };
     let started: Started;
     try {
       started = await invoke<Started>('start', {
@@ -263,6 +270,7 @@ export class NativeEngine implements AmpEngine {
           params: opts.params,
         },
         events,
+        taps,
       });
     } catch (err) {
       if (generation === this.generation) this.setState('stopped');

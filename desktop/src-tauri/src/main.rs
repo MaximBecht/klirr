@@ -25,7 +25,7 @@ use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 
-use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started};
+use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started, Taps};
 use config::{Config, Status, Store};
 use models::{Entry, Library};
 
@@ -199,8 +199,9 @@ fn start(
     audio: State<'_, Audio>,
     request: StartRequest,
     events: Channel<Event>,
+    taps: Taps,
 ) -> Result<Started, String> {
-    audio.start(request, events)
+    audio.start(request, events, taps)
 }
 
 #[tauri::command(async)]

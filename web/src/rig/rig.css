@@ -109,7 +109,8 @@
 .rig-node--output {
   background: linear-gradient(#1b2620, #151a18);
 }
-.rig-node--utility {
+.rig-node--utility,
+.rig-node--analyzer {
   background: linear-gradient(#1b2029, #15171c);
 }
 .rig-node:hover {
@@ -243,6 +244,30 @@
   box-shadow:
     inset 0 0 12px #000,
     0 0 0 2px #2a2a32;
+}
+/* Analyzers. */
+.rig-picture {
+  border-radius: 3px;
+  background: #08080a;
+}
+.rig-figures {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.rig-readout {
+  display: flex;
+  gap: 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text);
+  white-space: pre;
+}
+.rig-hum {
+  color: var(--red-glow);
 }
 .rig-footswitch {
   width: 22px;

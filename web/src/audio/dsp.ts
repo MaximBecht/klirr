@@ -16,6 +16,8 @@ interface KlirrExports {
   klirr_param_default(index: number): number;
   klirr_param_stepped(index: number): number;
   klirr_take_meters(): number;
+  klirr_take_taps(): number;
+  klirr_taps_ptr(): number;
   klirr_set_tuner(on: number, mute: number): void;
   klirr_latency_samples(): number;
   klirr_reset(): void;
@@ -221,6 +223,14 @@ export class KlirrDsp {
       pitchHz: m[4] ?? 0,
       pitchClarity: m[5] ?? 0,
     };
+  }
+
+  /** What analyzer nodes heard since the last call, for `parseTaps`; null if there is nothing. */
+  takeTaps(): ArrayBuffer | null {
+    const length = this.x.klirr_take_taps();
+    if (length === 0) return null;
+    const at = this.x.klirr_taps_ptr();
+    return this.x.memory.buffer.slice(at, at + length);
   }
 
   /** Switches the tuner; `mute` silences the output while it listens. */

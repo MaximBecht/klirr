@@ -5,8 +5,9 @@
 import type { FlatGraph } from '../graph';
 import type { Meters } from './dsp';
 import type { Measurement } from './probe';
+import type { Tap } from './taps';
 
-export type { Meters, Measurement };
+export type { Meters, Measurement, Tap };
 
 export type EngineState = 'stopped' | 'starting' | 'running';
 
@@ -63,6 +64,8 @@ export interface Dropouts {
 
 export interface AmpEngine {
   onMeters: (m: Meters) => void;
+  /** Called with what the rig's analyzer nodes heard, about 30 times a second. */
+  onTaps: (taps: Tap[]) => void;
   onStateChange: (s: EngineState) => void;
   /** Called when a device stops while running (unplugged, permission revoked). */
   onDeviceLost: (message: string) => void;
