@@ -17,6 +17,8 @@ const MAX_BEND: f32 = 0.05;
 const SPREAD: f32 = 0.25;
 const SWING_SMOOTH_MS: f32 = 100.0;
 const LEVEL_SMOOTH_MS: f32 = 20.0;
+/// How long the signal takes to fade into empty delay lines.
+const FADE_IN_MS: f32 = 5.0;
 
 /// How far the copy swings at full depth, in ms. Faster swings are smaller: at the same size
 /// they would bend the pitch further.
@@ -70,6 +72,10 @@ impl Line {
 pub struct Chorus {
     samples_per_ms: f32,
     lines: Vec<Line>,
+    /// How far the signal has faded into the lines since a reset (0 – 1). Without the fade, the
+    /// copy would start in the middle of a wave when the pedal is engaged: a click.
+    fade_in: f32,
+    fade_step: f32,
     lfo: Lfo,
     /// In samples.
     swing: Smoothed,
@@ -85,6 +91,8 @@ impl Chorus {
         let mut pedal = Self {
             samples_per_ms,
             lines: vec![Line::new(longest); channels],
+            fade_in: 0.0,
+            fade_step: 1.0 / (FADE_IN_MS * samples_per_ms),
             lfo: Lfo::new(1.0, sample_rate),
             swing: Smoothed::new(0.0, SWING_SMOOTH_MS, sample_rate),
             dry: Smoothed::new(1.0, LEVEL_SMOOTH_MS, sample_rate),
@@ -112,6 +120,7 @@ impl Chorus {
         for line in &mut self.lines {
             line.buf.fill(0.0);
         }
+        self.fade_in = 0.0;
         self.lfo.reset();
         for s in [&mut self.swing, &mut self.dry, &mut self.wet] {
             let t = s.target();
@@ -126,8 +135,11 @@ impl Chorus {
         let swing = self.swing.tick();
         let (dry, wet) = (self.dry.tick(), self.wet.tick());
         let centre = CENTRE_MS * self.samples_per_ms;
+        self.fade_in = (self.fade_in + self.fade_step).min(1.0);
+        // Without corners, and exactly 1 in the end.
+        let gain = self.fade_in * self.fade_in * (3.0 - 2.0 * self.fade_in);
         for (v, line) in x.iter_mut().zip(&mut self.lines) {
-            line.write(*v);
+            line.write(*v * gain);
             let copy = line.read(centre + swing * (TAU * phase).sin());
             *v = *v * dry + copy * wet;
             phase += SPREAD;

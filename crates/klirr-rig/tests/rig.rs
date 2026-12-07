@@ -412,6 +412,57 @@ fn bypass_is_click_free() {
     assert!(worst < steady * 2.0, "switching: {worst}, steady: {steady}");
 }
 
+/// Bypassed, a chorus forgets what it heard: its copy starts anew, wherever the wave is then.
+#[test]
+fn engaging_a_chorus_is_click_free() {
+    let chorus = |stereo: bool, mix: f32| {
+        let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+        let json = format!(
+            r#"{{
+                "nodes": [
+                    {{ "id": "i", "type": "input" }},
+                    {{ "id": "c", "type": "chorus", "config": {{ "stereo": {stereo} }},
+                       "params": {{ "depth": 1, "mix": {mix} }} }},
+                    {{ "id": "o", "type": "output" }}
+                ],
+                "cables": [
+                    {{ "from": {{ "node": "i", "port": "out" }}, "to": {{ "node": "c", "port": "in" }} }},
+                    {{ "from": {{ "node": "c", "port": "out" }}, "to": {{ "node": "o", "port": "in" }} }}
+                ]
+            }}"#
+        );
+        rig.install(control.compile_json(&json).unwrap());
+        rig.reset();
+        (rig, control)
+    };
+    let input = sine(220.0, 0.2, secs(0.4));
+    let (off, on) = (secs(0.2), secs(0.3));
+    for (stereo, mix) in [(false, 0.5), (false, 1.0), (true, 0.5), (true, 1.0)] {
+        // Eight places in the wave, which is 218 samples long.
+        for on in (0..8).map(|k| on + k * 27) {
+            let (mut rig, mut control) = chorus(stereo, mix);
+            let (mut l, mut r) = (vec![0.0; input.len()], vec![0.0; input.len()]);
+            for (part, bypass) in [(0..off, false), (off..on, true), (on..input.len(), false)] {
+                let h = control.set_bypass("c", bypass).unwrap();
+                assert!(rig.set_node_bypass(h, bypass));
+                rig.process_channels(
+                    &[&input[part.clone()]],
+                    &mut [&mut l[part.clone()], &mut r[part]],
+                );
+            }
+            for (side, y) in [("left", &l), ("right", &r)] {
+                // Switching it off sets the bar: that only fades.
+                let fade = max_second_diff(&y[secs(0.1)..on]);
+                let worst = max_second_diff(&y[on - 2..]);
+                assert!(
+                    worst < fade * 2.0,
+                    "{side}, stereo {stereo}, mix {mix}, at {on}: on {worst}, off {fade}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn never_produces_nan_or_inf() {
     let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
