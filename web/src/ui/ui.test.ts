@@ -45,6 +45,7 @@ describe('formatting', () => {
     expect(fmt.dial(0.65)).toBe('6.5');
     expect([-1, -0.004, 0.3].map(fmt.pan)).toEqual(['L 100', 'C', 'R 30']);
     expect(fmt.time(300)).toBe('300 ms');
+    expect([0.8, 1, 12.34].map(fmt.rate)).toEqual(['0.80 Hz', '1.0 Hz', '12.3 Hz']);
     expect(fmt.time(1250)).toBe('1.25 s');
     expect(fmt.peakDb(0)).toBe(-Infinity);
     expect(fmt.peakDb(1)).toBe(0);

@@ -5,13 +5,17 @@
 
 use klirr_dsp::amp::{AmpStage, DcBlocker};
 use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr};
+use klirr_dsp::chorus::Chorus;
+use klirr_dsp::compressor::Compressor;
 use klirr_dsp::delay::Delay;
 use klirr_dsp::gate::{Gate, OFF_DB};
 use klirr_dsp::limiter::Limiter;
+use klirr_dsp::overdrive::Overdrive;
 use klirr_dsp::resample::RateAdapter;
 use klirr_dsp::reverb::Reverb;
 use klirr_dsp::smooth::Smoothed;
 use klirr_dsp::tone::ToneStack;
+use klirr_dsp::tremolo::{Tremolo, Wave};
 use klirr_dsp::tuner::{Pitch, Tuner};
 use klirr_dsp::util::db_to_gain;
 use klirr_dsp::{Channel, ParamInfo};
@@ -39,6 +43,12 @@ pub(crate) fn build(
         NodeKind::Gate => Box::new(GateNode {
             gate: Gate::new(OFF_DB, sr),
         }),
+        NodeKind::Compressor => Box::new(PedalNode::new(Compressor::new(sr), kind, shape)),
+        NodeKind::Overdrive => Box::new(OverdriveNode {
+            pedal: Overdrive::new(sr),
+            values: [0.0; 3],
+            info: kind.params(shape),
+        }),
         NodeKind::Amp => Box::new(AmpNode::new(kind.params(shape), sr)),
         NodeKind::Cab => {
             let mut cabinet = CabinetStage::new(Cabinet::Combo1x12, sr);
@@ -50,6 +60,8 @@ pub(crate) fn build(
                 sample_rate: sr,
             })
         }
+        NodeKind::Chorus => Box::new(PedalNode::new(Chorus::new(ch, sr), kind, shape)),
+        NodeKind::Tremolo => Box::new(PedalNode::new(Tremolo::new(sr), kind, shape)),
         NodeKind::Delay => Box::new(DelayNode {
             delays: if shape.stereo {
                 Channels::Stereo([Delay::new(sr), Delay::new(sr)])
@@ -470,6 +482,129 @@ impl Processor for CabNode {
         if index == 0 && !value.is_nan() {
             self.cabinet
                 .select(Cabinet::from_value(value.clamp(0.0, 3.0)));
+        }
+    }
+}
+
+/// The overdrive pedal.
+pub struct OverdriveNode {
+    pedal: Overdrive,
+    /// Drive, tone, level (dB).
+    values: [f32; 3],
+    info: Vec<ParamInfo>,
+}
+
+impl Processor for OverdriveNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let pedal = std::slice::from_mut(&mut self.pedal);
+        per_channel(pedal, inputs, outputs, frames, Overdrive::process);
+    }
+
+    fn reset(&mut self) {
+        self.pedal.reset();
+    }
+
+    fn latency(&self) -> usize {
+        Overdrive::LATENCY
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        let Some(v) = sanitise(&self.info, index, value) else {
+            return;
+        };
+        self.values[index] = v;
+        let [drive, tone, level_db] = self.values;
+        self.pedal.set(drive, tone, level_db);
+    }
+}
+
+/// A pedal that plays all its channels at once: one, or left and right.
+trait Pedal: Send + 'static {
+    /// Processes one sample of each channel.
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N];
+    /// Sets the parameters, in the catalogue's order; those that are not there are 0.
+    fn set(&mut self, values: [f32; 4]);
+    fn reset(&mut self);
+}
+
+impl Pedal for Compressor {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [sustain, attack_ms, mix, level_db]: [f32; 4]) {
+        self.set(sustain, attack_ms, mix, level_db);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl Pedal for Chorus {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [rate_hz, depth, mix, _]: [f32; 4]) {
+        self.set(rate_hz, depth, mix);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl Pedal for Tremolo {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [rate_hz, depth, wave, auto_pan]: [f32; 4]) {
+        self.set(rate_hz, depth, Wave::from_value(wave), auto_pan > 0.5);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+/// The node of a [`Pedal`].
+struct PedalNode<P> {
+    pedal: P,
+    values: [f32; 4],
+    info: Vec<ParamInfo>,
+}
+
+impl<P> PedalNode<P> {
+    fn new(pedal: P, kind: NodeKind, shape: &Shape) -> Self {
+        Self {
+            pedal,
+            values: [0.0; 4],
+            info: kind.params(shape),
+        }
+    }
+}
+
+impl<P: Pedal> Processor for PedalNode<P> {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let pedal = &mut self.pedal;
+        if outputs.first().is_some_and(|o| o.channels() == 2) {
+            stereo(inputs, outputs, frames, |x| pedal.process(x));
+        } else {
+            let pedal = std::slice::from_mut(pedal);
+            per_channel(pedal, inputs, outputs, frames, |p, x| p.process([x])[0]);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.pedal.reset();
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(v) = sanitise(&self.info, index, value) {
+            self.values[index] = v;
+            self.pedal.set(self.values);
         }
     }
 }

@@ -62,7 +62,26 @@ fn the_audio_thread_never_allocates() {
             to: end(to),
         });
     }
+    // The other pedals come last.
+    let pedals = ["overdrive", "compressor", "chorus", "tremolo"];
+    for id in pedals {
+        let mut node = stereo.node_mut("reverb").unwrap().clone();
+        node.id = id.into();
+        node.node_type = id.into();
+        node.params.clear();
+        if id == "overdrive" {
+            node.config.clear(); // always mono
+        }
+        stereo.nodes.push(node);
+        let last = stereo.cables.iter_mut().find(|c| c.to.node == "output");
+        let last = last.unwrap();
+        let mut cable = last.clone();
+        last.to.node = id.into();
+        cable.from.node = id.into();
+        stereo.cables.push(cable);
+    }
     let patch = control.compile(&stereo).unwrap();
+    let pedals = pedals.map(|id| control.handle(id).unwrap());
     let nam = control.handle("gate").unwrap();
     let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
     let delay = control.handle("delay").unwrap();
@@ -86,6 +105,12 @@ fn the_audio_thread_never_allocates() {
         rig.set_node_bypass(delay, k % 4 == 0);
         rig.set_node_bypass(nam, k % 16 < 8); // long enough to finish its fade, which resets it
         rig.set_node_bypass(amp, k % 12 < 6); // realigns the lanes
+        for (j, pedal) in pedals.into_iter().enumerate() {
+            for index in 0..4 {
+                rig.set_node_param(pedal, index, (k % 2) as f32);
+            }
+            rig.set_node_bypass(pedal, (k + j) % 12 < 6);
+        }
         let _ = rig.take_meters();
     }
     let retired = rig.take_retired();
