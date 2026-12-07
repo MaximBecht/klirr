@@ -4,7 +4,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use crate::lfo::Lfo;
-use crate::smooth::Smoothed;
+use crate::smooth::{FadeIn, Smoothed};
 use crate::util::flush_denormal;
 
 /// How late the copy is in the middle of its swing.
@@ -17,6 +17,8 @@ const MAX_BEND: f32 = 0.05;
 const SPREAD: f32 = 0.25;
 const SWING_SMOOTH_MS: f32 = 100.0;
 const LEVEL_SMOOTH_MS: f32 = 20.0;
+/// How long the signal takes to fade into empty delay lines.
+const FADE_IN_MS: f32 = 5.0;
 
 /// How far the copy swings at full depth, in ms. Faster swings are smaller: at the same size
 /// they would bend the pitch further.
@@ -70,6 +72,7 @@ impl Line {
 pub struct Chorus {
     samples_per_ms: f32,
     lines: Vec<Line>,
+    fade_in: FadeIn,
     lfo: Lfo,
     /// In samples.
     swing: Smoothed,
@@ -85,6 +88,7 @@ impl Chorus {
         let mut pedal = Self {
             samples_per_ms,
             lines: vec![Line::new(longest); channels],
+            fade_in: FadeIn::new(FADE_IN_MS, sample_rate),
             lfo: Lfo::new(1.0, sample_rate),
             swing: Smoothed::new(0.0, SWING_SMOOTH_MS, sample_rate),
             dry: Smoothed::new(1.0, LEVEL_SMOOTH_MS, sample_rate),
@@ -112,6 +116,7 @@ impl Chorus {
         for line in &mut self.lines {
             line.buf.fill(0.0);
         }
+        self.fade_in.restart();
         self.lfo.reset();
         for s in [&mut self.swing, &mut self.dry, &mut self.wet] {
             let t = s.target();
@@ -126,8 +131,9 @@ impl Chorus {
         let swing = self.swing.tick();
         let (dry, wet) = (self.dry.tick(), self.wet.tick());
         let centre = CENTRE_MS * self.samples_per_ms;
+        let fade_in = self.fade_in.tick();
         for (v, line) in x.iter_mut().zip(&mut self.lines) {
-            line.write(*v);
+            line.write(*v * fade_in);
             let copy = line.read(centre + swing * (TAU * phase).sin());
             *v = *v * dry + copy * wet;
             phase += SPREAD;
