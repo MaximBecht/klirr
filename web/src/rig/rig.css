@@ -584,6 +584,20 @@
   stroke-opacity: 0.9;
 }
 
+/* Letting go of the cable here adds a node. */
+.rig-plus.is-hidden {
+  display: none;
+}
+.rig-plus-edge {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 6;
+}
+.rig-plus-core {
+  stroke: var(--c);
+  stroke-width: 3;
+}
+
 /* ── Inspector ─────────────────────────────────────────── */
 .rig-inspector {
   display: flex;
@@ -662,62 +676,133 @@ input.rig-jack-name {
 .rig-menu {
   inset: auto;
   margin: 0;
-  min-width: 160px;
-  max-width: min(360px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  padding: 6px;
-  background: var(--bg3);
+  width: min(290px, calc(100vw - 16px));
+  padding: 6px 6px 0;
+  background: #151519;
   border: 1px solid var(--border-hi);
-  border-radius: 4px;
+  border-radius: 5px;
   box-shadow: 0 12px 40px #000c;
   color: var(--text);
-}
-.rig-menu-head {
-  padding: 6px 10px 2px;
-  font-family: var(--font-mono);
-  font-size: 0.56rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-.rig-menu-item {
-  display: block;
-  width: 100%;
-  padding: 5px 10px;
-  border: none;
-  border-radius: 3px;
-  background: none;
-  text-align: left;
-  font-size: 0.85rem;
-  cursor: pointer;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  user-select: none;
 }
 .rig-menu-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  display: block;
   width: 100%;
-  padding: 5px 10px;
-  font-size: 0.8rem;
+  height: 28px;
+  padding: 0 8px 0 30px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: #0b0b0d
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238b8b9a' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5.8' cy='5.8' r='4.3'/%3E%3Cpath d='M9.2 9.2 13 13'/%3E%3C/svg%3E")
+    9px center no-repeat;
+  color: var(--text-hi);
+  caret-color: var(--amber-glow);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
 }
-.rig-menu > [hidden] {
+.rig-menu-search::placeholder {
+  color: var(--text-dim);
+}
+.rig-menu-search:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+/* Above and below the list, the arrows. */
+.rig-menu-frame {
+  position: relative;
+  padding: 14px 0;
+}
+.rig-menu-frame::before,
+.rig-menu-frame::after {
+  position: absolute;
+  left: calc(50% - 5px);
+  border: 5px solid transparent;
+  content: '';
+  opacity: 0;
+}
+.rig-menu-frame::before {
+  top: 0;
+  border-bottom-color: var(--text);
+}
+.rig-menu-frame::after {
+  bottom: 0;
+  border-top-color: var(--text);
+}
+.rig-menu-frame.has-above::before,
+.rig-menu-frame.has-below::after {
+  opacity: 1;
+}
+.rig-menu-list {
+  min-height: calc(3 * var(--row));
+  max-height: calc(var(--rows, 10) * var(--row));
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.rig-menu-list[hidden] {
   display: none;
 }
 .rig-menu-row {
   display: flex;
+  align-items: center;
+  height: var(--row);
+  border-radius: 3px;
+  cursor: pointer;
 }
-.rig-menu-item.rig-menu-forget {
-  flex: none;
-  width: auto;
-  color: var(--text-dim);
+.rig-menu-row.is-on {
+  background: #e8820a33;
 }
-.rig-menu-item:hover,
-.rig-menu-item:focus-visible {
-  background: #e8820a26;
+.rig-menu-entry {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rig-menu-category {
+  color: var(--metal);
+}
+.rig-menu-category::after {
+  margin: 0 3px 0 5px;
+  content: '▸' / '';
+  font-size: 0.7rem;
+}
+.rig-menu-name {
+  color: var(--text-hi);
+  font-weight: 500;
+}
+.rig-menu-row.is-on .rig-menu-name {
   color: var(--amber-glow);
+}
+/* Only where the highlight is. */
+.rig-menu-row:not(.is-on) .rig-menu-forget {
+  visibility: hidden;
+}
+.rig-menu-x {
+  height: var(--row);
+  padding: 0 9px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.rig-menu-x:hover,
+.rig-menu-x:focus-visible {
   outline: none;
+  background: var(--red-dim);
+  color: var(--red-glow);
+}
+.rig-menu-empty:not([hidden]) {
+  display: grid;
+  place-items: center;
+  height: calc(3 * var(--row));
+  font-size: 0.85rem;
+  color: var(--metal);
 }
 
 @media (prefers-reduced-motion: reduce) {

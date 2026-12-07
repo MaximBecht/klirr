@@ -352,7 +352,7 @@ export class Inspector {
     );
     return [
       title('Cable', `${name(c.from)} → ${name(c.to)}`),
-      hint(`${this.signalIn(g, c)} ADD puts a node into this cable.`),
+      hint(`${this.signalIn(g, c)} Right-click it to put a node into it, double-click to unplug.`),
       actions,
     ];
   }

@@ -5,6 +5,7 @@ import {
   graphFromDocument,
   graphToDocument,
   isMissing,
+  jackPosition,
   nodeSize,
   signalChannels,
   type FlatGraph,
@@ -152,6 +153,85 @@ describe('nodes', () => {
     editor.switchType(mix, 'split');
     expect(messages).toEqual(['One cable came out: its jack is gone.']);
     expect(editor.graph.nodes[mix]?.type).toBe('split');
+  });
+});
+
+describe('adding to a cable in the hand', () => {
+  const out = { id: 'reverb', port: 'out' };
+  const into = { id: 'output', port: 'in' };
+  beforeEach(() => {
+    editor.disconnect(cableBetween('reverb', 'output'));
+  });
+
+  it('plugs the node in, with its jack where the cable ends, in one step', () => {
+    const before = editor.graph;
+    const id = editor.addNode('eq', { x: 803, y: 405 }, out) ?? '';
+    expect(cableBetween('reverb', id)).not.toBe('');
+    expect(jackPosition(editor.graph, cat, { id, port: 'in' })).toEqual({ x: 800, y: 400 });
+    editor.undo();
+    expect(editor.graph).toBe(before);
+  });
+
+  it('goes the other way from an input', () => {
+    const id = editor.addNode('mix', { x: 320, y: 400 }, into) ?? '';
+    expect(cableBetween(id, 'output')).not.toBe('');
+    expect(jackPosition(editor.graph, cat, { id, port: 'out' })).toEqual({ x: 320, y: 400 });
+  });
+
+  it('leaves the selected cable alone', () => {
+    const selected = cableBetween('amp', 'cab');
+    editor.selectCable(selected);
+    const id = editor.addNode('eq', { x: 800, y: 400 }, out) ?? '';
+    expect(cableBetween('amp', 'cab')).toBe(selected);
+    expect(cableBetween('reverb', id)).not.toBe('');
+  });
+
+  it('is stereo after a stereo node, but not because it goes before one', () => {
+    editor.setConfig('reverb', 'stereo', true);
+    const after = editor.addNode('eq', { x: 800, y: 400 }, out) ?? '';
+    expect(editor.graph.nodes[after]?.config.stereo).toBe(true);
+    const before = editor.addNode('eq', { x: 800, y: 800 }, into) ?? '';
+    expect(editor.graph.nodes[before]?.config.stereo).toBe(false);
+  });
+
+  it('works for new and for saved lanes', () => {
+    const lane = editor.addLane({ x: 800, y: 400 }, out) ?? '';
+    expect(cableBetween('reverb', lane)).not.toBe('');
+    expect(jackPosition(editor.graph, cat, { id: lane, port: 'in' })).toEqual({ x: 800, y: 400 });
+    const stored = editor.storedLane(lane);
+    editor.undo();
+    expect(editor.addStoredLane(stored, { x: 320, y: 400 }, into)).toBe(true);
+    const [saved = ''] = editor.selection.lanes;
+    expect(cableBetween(saved, 'output')).not.toBe('');
+  });
+
+  it('stays in the lane the cable is in', () => {
+    editor.selectItems(['gate', 'amp']);
+    const lane = editor.group() ?? '';
+    const r = editor.graph.lanes[lane];
+    if (!r) throw new Error();
+    const inside = { x: r.x + 4, y: r.y + r.h - 4 };
+    expect(editor.canReach(out, inside)).toBe(false);
+    expect(editor.canReach({ id: 'amp', port: 'out' }, inside)).toBe(true);
+    expect(editor.canReach({ id: 'amp', port: 'out' }, { x: r.x, y: r.y + r.h + 99 })).toBe(false);
+  });
+
+  it('knows what fits', () => {
+    const fitting = (plug: typeof out | null) =>
+      ['input', 'eq', 'split', 'output'].filter((t) => editor.fitsNode(t, plug));
+    expect(fitting(null)).toEqual(['input', 'eq', 'split', 'output']);
+    expect(fitting(out)).toEqual(['eq', 'split', 'output']);
+    expect(fitting(into)).toEqual(['input', 'eq', 'split']);
+    editor.selectCable(cableBetween('amp', 'cab'));
+    expect(fitting(null)).toEqual(['eq', 'split']);
+    expect(editor.fitsLane(null)).toBe(true);
+    // A saved lane whose only jack takes signal.
+    editor.selectItems(['output']);
+    const lane = editor.addLane({ x: 0, y: 900 }) ?? '';
+    editor.removeJack(lane, 'out');
+    const stored = editor.storedLane(lane);
+    expect(editor.fitsLane(out, stored)).toBe(true);
+    expect(editor.fitsLane(into, stored)).toBe(false);
   });
 });
 
