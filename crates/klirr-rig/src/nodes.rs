@@ -89,6 +89,8 @@ pub(crate) fn build(
                 .collect(),
             info: kind.params(shape),
         }),
+        NodeKind::LeftRightSplit => Box::new(LeftRightSplitNode),
+        NodeKind::LeftRightJoin => Box::new(LeftRightJoinNode),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
         NodeKind::Nam => unreachable!("built from its model"),
     }
@@ -682,6 +684,36 @@ impl Processor for MixNode {
             pan.set_target(v);
         }
     }
+}
+
+/// Takes a stereo signal apart: its left side to the first output, its right to the second.
+pub struct LeftRightSplitNode;
+
+impl Processor for LeftRightSplitNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(input) = inputs.first() else { return };
+        for (side, output) in outputs.iter_mut().enumerate() {
+            output.channel_mut(0)[..frames].copy_from_slice(&input.channel(side)[..frames]);
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// Makes a stereo signal: the first input plays on the left, the second on the right.
+pub struct LeftRightJoinNode;
+
+impl Processor for LeftRightJoinNode {
+    fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
+        let Some(output) = outputs.first_mut() else {
+            return;
+        };
+        for (side, input) in inputs.iter().enumerate() {
+            output.channel_mut(side)[..frames].copy_from_slice(&input.channel(0)[..frames]);
+        }
+    }
+
+    fn reset(&mut self) {}
 }
 
 /// The device output, always a pair of channels (a mono cable plays on both): level and peak
