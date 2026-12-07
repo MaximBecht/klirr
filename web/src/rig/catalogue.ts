@@ -307,6 +307,20 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 304, h: 224 },
   },
   {
+    key: 'compare',
+    label: 'Compare',
+    category: 'analyzer',
+    ports: (c) => [
+      port('in', 'in', 'A', channels(c)),
+      port('in2', 'in', 'B', channels(c)),
+      port('out', 'out', 'Out', channels(c)),
+    ],
+    params: [],
+    defaultConfig: { stereo: false },
+    followsSignal: STEREO,
+    size: { w: 384, h: 240 },
+  },
+  {
     key: 'output',
     label: 'Output',
     category: 'output',
@@ -457,6 +471,8 @@ export const ANALYZER_NOTES: Readonly<Record<string, string>> = {
     'How strong each frequency is; the grey line holds the peaks. Point at the graph to read it.',
   stereo:
     'Left against right. A signal that is the same on both sides is an upright line, one on one side only leans to that side, and one that cancels out in mono lies flat.',
+  compare:
+    'A, which plays on, against B, which is not heard from here: split a cable with an A/B-Y to get both. Point at the graph to read it. If A is flipped, A and B cancel each other when they are mixed.',
 };
 
 // ── The default rig ────────────────────────────────────────

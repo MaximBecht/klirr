@@ -14,10 +14,13 @@ pub const TAP_BYTES: usize = 256 * 1024;
 /// Bytes of a packet before the node's id.
 const HEADER: usize = 12;
 
-/// An analyzer: what comes in goes out again, sample for sample.
+/// An analyzer: what comes in goes out again, sample for sample. It may have more inputs, which it
+/// only listens to.
 pub struct AnalyzerNode {
-    /// A ring of [`KEPT`] samples for each channel.
+    /// A ring of [`KEPT`] samples for each channel: those of the first input, then the next.
     heard: Vec<Vec<f32>>,
+    /// Channels of each input.
+    channels: usize,
     /// Where the next sample goes.
     pos: usize,
     /// Samples not taken yet.
@@ -25,9 +28,10 @@ pub struct AnalyzerNode {
 }
 
 impl AnalyzerNode {
-    pub(crate) fn new(channels: usize) -> Self {
+    pub(crate) fn new(inputs: usize, channels: usize) -> Self {
         Self {
-            heard: vec![vec![0.0; KEPT]; channels],
+            heard: vec![vec![0.0; KEPT]; inputs * channels],
+            channels,
             pos: 0,
             len: 0,
         }
@@ -66,13 +70,17 @@ impl Processor for AnalyzerNode {
         let (Some(input), Some(output)) = (inputs.first(), outputs.first_mut()) else {
             return;
         };
+        for ch in 0..self.channels {
+            output.channel_mut(ch)[..frames].copy_from_slice(&input.channel(ch)[..frames]);
+        }
         let pos = self.pos;
-        for (ch, ring) in self.heard.iter_mut().enumerate() {
-            let x = &input.channel(ch)[..frames];
-            output.channel_mut(ch)[..frames].copy_from_slice(x);
-            let fit = frames.min(KEPT - pos);
-            ring[pos..pos + fit].copy_from_slice(&x[..fit]);
-            ring[..frames - fit].copy_from_slice(&x[fit..]);
+        let fit = frames.min(KEPT - pos);
+        for (rings, input) in self.heard.chunks_mut(self.channels).zip(inputs) {
+            for (ch, ring) in rings.iter_mut().enumerate() {
+                let x = &input.channel(ch)[..frames];
+                ring[pos..pos + fit].copy_from_slice(&x[..fit]);
+                ring[..frames - fit].copy_from_slice(&x[fit..]);
+            }
         }
         self.pos = (pos + frames) % KEPT;
         self.len = (self.len + frames).min(KEPT);

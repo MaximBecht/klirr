@@ -542,7 +542,8 @@ impl Rig {
     /// There is one packet for each analyzer that heard something, so not for one that is
     /// bypassed. A packet is a multiple of 4 bytes long, all little-endian: three `u32`s (the
     /// length of the node's id in bytes, the channels, the samples per channel), the id as UTF-8
-    /// and zeros up to a multiple of 4 bytes, and the samples as `f32`s, channel by channel.
+    /// and zeros up to a multiple of 4 bytes, and the samples as `f32`s, channel by channel. An
+    /// analyzer with two inputs has the channels of the first, then as many of the second.
     pub fn take_taps(&mut self, out: &mut [u8]) -> usize {
         let mut len = 0;
         for (id, _, p) in self.executor.nodes_mut() {

@@ -41,7 +41,7 @@ export interface NodeTypeDef {
    */
   routes?: readonly (readonly [string, string])[];
   /**
-   * Config flag that is true while the signal that comes in is stereo, and false while it is mono:
+   * Config flag that is true while a signal that comes in is stereo, and false while all are mono:
    * the editor sees to it. For a type that must not change the signal.
    */
   followsSignal?: string;

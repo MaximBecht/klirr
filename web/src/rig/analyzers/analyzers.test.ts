@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CompareAnalysis } from './compare';
 import { HISTORY_S, LevelAnalysis, STEPS } from './level';
 import { FLOOR_DB, levelBetween, SpectrumAnalysis } from './spectrum';
 import { StereoAnalysis } from './stereo';
@@ -216,5 +217,152 @@ describe('stereo', () => {
     a.hear([Float32Array.of(NaN, 0.5), Float32Array.of(0.5, Infinity)]);
     feed(a, [tone, tone]);
     expect(a.reading?.likeness).toBeGreaterThan(0.99);
+  });
+});
+
+describe('compare', () => {
+  /** Notes as a string plays them: noise that goes round a delay, which takes off its highs. */
+  function plucks(...notes: number[]): Float32Array {
+    let seed = 1;
+    const noise = () => (seed = (seed * 16807) % 2147483647) / 1073741823.5 - 1;
+    return Float32Array.from(
+      notes.flatMap((hz) => {
+        const string = Array.from({ length: Math.round(SR / hz) }, noise);
+        return Array.from({ length: SR / 2 }, (_, i) => {
+          const at = i % string.length;
+          const v = string[at] ?? 0;
+          string[at] = 0.498 * (v + (string[(at + 1) % string.length] ?? 0));
+          return 0.2 * v;
+        });
+      }),
+    );
+  }
+  const riff = plucks(110, 131, 147, 165, 110, 196);
+  const later = (x: Float32Array, by: number) => x.map((_, i) => x[i - by] ?? 0);
+  const compared = (...channels: Float32Array[]) => {
+    const a = new CompareAnalysis(SR);
+    feed(a, channels);
+    return a;
+  };
+
+  it('finds no difference where there is none', () => {
+    for (const c of [compared(riff, riff), compared(riff, riff, riff, riff)]) {
+      expect(c.level).toBeCloseTo(0, 5);
+      expect(c.offset).toEqual({ seconds: 0, flipped: false });
+      expect(c.silent).toBeNull();
+      expect(c.a.level(440)).toBe(c.b.level(440));
+    }
+  });
+
+  it('finds the louder one', () => {
+    const half = riff.map((v) => v / 2);
+    expect(compared(riff, half).level).toBeCloseTo(6.02, 1);
+    expect(compared(half, riff).level).toBeCloseTo(-6.02, 1);
+    expect(compared(half, riff, riff, riff).level).toBeCloseTo(10 * Math.log10(1.25 / 2), 1);
+  });
+
+  it('finds a difference in tone', () => {
+    const tones = (high: number) =>
+      sines(2, [
+        [200, 0.1],
+        [2000, high],
+      ]);
+    const c = compared(tones(0.1), tones(0.01));
+    expect(c.a.level(200)).toBeCloseTo(-20, 0);
+    expect(c.a.level(2000)).toBeCloseTo(-20, 0);
+    expect(c.b.level(200)).toBeCloseTo(-20, 0);
+    expect(c.b.level(2000)).toBeCloseTo(-40, 0);
+    expect(c.b.level(700)).toBeLessThan(-80);
+  });
+
+  it('finds an offset and flipped polarity, also after distortion', () => {
+    const distorted = riff.map((v) => Math.tanh(20 * v));
+    for (const x of [riff, distorted]) {
+      for (const by of [0, 1, 24, 480]) {
+        for (const flipped of [false, true]) {
+          const a = later(
+            x.map((v) => (flipped ? -v : v)),
+            by,
+          );
+          const { offset } = compared(a, riff);
+          expect(offset?.flipped).toBe(flipped);
+          expect((offset?.seconds ?? NaN) * SR).toBeCloseTo(by, 5);
+        }
+      }
+      expect((compared(x, later(riff, 96)).offset?.seconds ?? 0) * SR).toBeCloseTo(-96, 5);
+    }
+  });
+
+  it('finds them in stereo, also on one side only', () => {
+    const silence = new Float32Array(riff.length);
+    const flipped = later(
+      riff.map((v) => -v),
+      48,
+    );
+    for (const a of [
+      [flipped, flipped],
+      [flipped, silence],
+      [silence, flipped],
+    ]) {
+      expect(compared(...a, riff, riff).offset).toEqual({ seconds: 0.001, flipped: true });
+    }
+  });
+
+  it('does not guess', () => {
+    // A flipped sine wave is the same as one that is late, unless one hears it start.
+    const sine = sines(2, [[440, 0.1]]).map((v, i) => v * Math.min(1, i / SR) ** 2);
+    expect(compared(sine, later(sine, 30)).offset).toBeNull();
+    // Without highs, a distorted note could be either.
+    const dark = sines(
+      2,
+      [1, 0.6, 0.4, 0.25, 0.15, 0.1].map((v, k): [number, number] => [110 * (k + 1), 0.2 * v]),
+    ).map((v, i) => v * Math.exp(-i / SR / 0.35));
+    const tight = dark.map((v, i) => Math.tanh(20 * (v - (dark[i - 60] ?? 0))));
+    expect(compared(tight, dark).offset).toBeNull();
+    const negative = dark.map((v) => -v);
+    expect(compared(negative, dark).offset).toEqual({ seconds: 0, flipped: true });
+    // Nothing in common.
+    expect(compared(riff, plucks(117, 139, 156, 175, 117, 208).reverse()).offset).toBeNull();
+  });
+
+  it('notices that a signal is missing', () => {
+    const silence = new Float32Array(riff.length);
+    const none = compared(silence, silence);
+    expect([none.level, none.silent, none.offset]).toEqual([null, null, null]);
+    expect([compared(riff, silence).silent, compared(riff, silence).level]).toEqual(['B', null]);
+    expect(compared(silence, riff).silent).toBe('A');
+    const c = compared(silence, riff);
+    feed(c, [riff, riff]);
+    expect(c.silent).toBeNull();
+    feed(c, [riff, silence]);
+    expect(c.silent).toBe('B');
+  });
+
+  it('keeps its findings in a pause', () => {
+    const c = compared(
+      riff.map((v) => -v / 2),
+      riff,
+    );
+    const { level, offset } = c;
+    feed(c, [new Float32Array(5 * SR), new Float32Array(5 * SR)]);
+    expect(c.level).toBeCloseTo(level ?? 0, 1);
+    expect(c.offset).toEqual(offset);
+  });
+
+  it('works at any sample rate', () => {
+    for (const sr of [44100, 96000, 192000]) {
+      const c = new CompareAnalysis(sr);
+      feed(c, [riff.map((v) => -v), riff]);
+      expect(c.offset).toEqual({ seconds: 0, flipped: true });
+    }
+  });
+
+  it('takes no harm from broken samples', () => {
+    const c = new CompareAnalysis(SR);
+    c.hear([Float32Array.of(NaN, 1, 0), Float32Array.of(0, Infinity, 0)]);
+    c.hear([]);
+    feed(c, [riff, riff]);
+    expect(c.offset).toEqual({ seconds: 0, flipped: false });
+    expect(c.level).toBeCloseTo(0, 0);
   });
 });

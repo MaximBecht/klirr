@@ -554,6 +554,33 @@ test('the stereo analyzer finds the louder side', async ({ app: page }) => {
   await expect(readout).toHaveText('LEFT ONLY−3.0 dB IN MONO', { timeout: 15_000 });
 });
 
+test('compare shows what is different', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Input Out → Noise Gate In', 'A/B-Y');
+  await addTo(page, 'A/B-Y A → Noise Gate In', 'Compare');
+  const compare = node(page, 'Compare');
+  const readout = compare.locator('.rig-readout');
+  await engage(page);
+  await expect(readout).toHaveText('NO SIGNAL AT B');
+  const b = compare.locator('[data-port="in2"]');
+  const boxB = node(page, 'A/B-Y').locator('[data-port="out_b"]');
+  await drag(page, boxB, b);
+  await expect(readout).toHaveText('SAME LEVELIN TIME', { timeout: 15_000 });
+
+  // Behind the amp and the cabinet, what they do.
+  await node(page, 'Amp').getByText('Crunch').click();
+  await compare.locator('.rig-title').click();
+  await page.keyboard.press('Delete');
+  const boxA = node(page, 'A/B-Y').locator('[data-port="out_a"]');
+  await drag(page, boxA, jackOf(page, 'Noise Gate', 'in'));
+  await addTo(page, 'Cabinet Out → Delay In', 'Compare');
+  await drag(page, boxB, b);
+  await expect(readout).toHaveText(/^A \d+\.\d dB (LOUDER|QUIETER)/, { timeout: 15_000 });
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+  await compare.locator('canvas').hover();
+  await expect(readout).toHaveText(/^7\d\d Hz {2}A \d+\.\d dB (LOUDER|QUIETER)$/);
+});
+
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await openRig(page);
   // Into a cable: the node is plugged in on both sides.

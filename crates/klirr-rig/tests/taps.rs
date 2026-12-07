@@ -148,3 +148,81 @@ fn a_bypassed_analyzer_hears_nothing_and_plays_on() {
     render(&mut rig, &x);
     assert_eq!(take(&mut rig)[0].1, [x]);
 }
+
+/// The input goes through `nodes` to the first jack of a compare node, and past them to its second.
+fn comparison(config: &str, node: &str) -> (Rig, RigControl) {
+    let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
+    let json = format!(
+        r#"{{
+            "nodes": [
+                {{ "id": "i", "type": "input" }},
+                {{ "id": "s", "type": "split" }},
+                {node},
+                {{ "id": "c", "type": "compare", "config": {config} }},
+                {{ "id": "o", "type": "output" }}
+            ],
+            "cables": [
+                {{ "from": {{ "node": "i", "port": "out" }}, "to": {{ "node": "s", "port": "in" }} }},
+                {{ "from": {{ "node": "s", "port": "out_a" }}, "to": {{ "node": "n", "port": "in" }} }},
+                {{ "from": {{ "node": "n", "port": "out" }}, "to": {{ "node": "c", "port": "in" }} }},
+                {{ "from": {{ "node": "s", "port": "out_b" }}, "to": {{ "node": "c", "port": "in2" }} }},
+                {{ "from": {{ "node": "c", "port": "out" }}, "to": {{ "node": "o", "port": "in" }} }}
+            ]
+        }}"#
+    );
+    rig.install(control.compile_json(&json).unwrap());
+    rig.reset();
+    (rig, control)
+}
+
+#[test]
+fn compare_plays_only_the_first_of_the_signals_it_hears() {
+    let x = tone(4800);
+    let amp = r#"{ "id": "n", "type": "amp" }"#;
+    let (mut plain, _) = chain(&[("n", "amp", "{}")]);
+    let expected = render(&mut plain, &x);
+    for config in ["{}", r#"{ "stereo": true }"#] {
+        let (mut rig, mut control) = comparison(config, amp);
+        assert_eq!(rig.latency_samples(), plain.latency_samples());
+        assert_eq!(render(&mut rig, &x), expected);
+        // Frozen, too.
+        let c = control.set_bypass("c", true).unwrap();
+        rig.set_node_bypass(c, true);
+        rig.reset();
+        assert_eq!(render(&mut rig, &x), expected);
+    }
+}
+
+#[test]
+fn compare_hears_both_signals_at_the_same_time() {
+    let x = tone(1000);
+    let eq = r#"{ "id": "n", "type": "eq", "bypass": true }"#;
+    for (config, channels) in [("{}", 2), (r#"{ "stereo": true }"#, 4)] {
+        let (mut rig, _) = comparison(config, eq);
+        render(&mut rig, &x);
+        assert_eq!(
+            take(&mut rig),
+            [("c".to_owned(), vec![x.clone(); channels])]
+        );
+    }
+    // Through an amp one is late, and the other waits for it.
+    let (mut rig, _) = comparison("{}", r#"{ "id": "n", "type": "amp" }"#);
+    let late = rig.latency_samples();
+    assert!(late > 0);
+    render(&mut rig, &x);
+    let heard = take(&mut rig);
+    let [a, b] = &heard[0].1[..] else {
+        panic!("{} channels", heard[0].1.len())
+    };
+    assert_eq!(b[..late], vec![0.0; late]);
+    assert_eq!(b[late..], x[..1000 - late]);
+    assert_ne!(a, b);
+}
+
+#[test]
+fn compare_with_nothing_to_compare_hears_silence() {
+    let (mut rig, _) = chain(&[("c", "compare", "{}")]);
+    let x = tone(100);
+    render(&mut rig, &x);
+    assert_eq!(take(&mut rig)[0].1, [x, vec![0.0; 100]]);
+}

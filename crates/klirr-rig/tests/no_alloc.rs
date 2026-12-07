@@ -82,8 +82,8 @@ fn the_audio_thread_never_allocates() {
     }
     // And an analyzer listens to the output.
     let mut analyzer = stereo.node_mut("split").unwrap().clone();
-    analyzer.id = "spectrum".into();
-    analyzer.node_type = "spectrum".into();
+    analyzer.id = "compare".into();
+    analyzer.node_type = "compare".into();
     analyzer
         .config
         .insert("stereo".into(), klirr_graph::ConfigValue::Bool(true));
@@ -94,11 +94,11 @@ fn the_audio_thread_never_allocates() {
     };
     for c in &mut stereo.cables {
         if c.to.node == "output" {
-            c.to.node = "spectrum".into();
+            c.to.node = "compare".into();
         }
     }
     stereo.cables.push(klirr_graph::Cable {
-        from: end("spectrum", "out"),
+        from: end("compare", "out"),
         to: end("output", "in"),
     });
     let mut taps = vec![0; klirr_rig::TAP_BYTES];

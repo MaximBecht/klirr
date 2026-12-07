@@ -22,6 +22,8 @@ export const COLOR = {
   alert: '#ff6060',
   track: '#ffffff0d',
   dots: '#ff9d2099',
+  second: '#5aabff',
+  secondArea: '#5aabff55',
 } as const;
 
 export type XY = readonly [x: number, y: number];
@@ -96,17 +98,17 @@ export abstract class AnalyzerView<A extends Analysis = Analysis> {
 }
 
 /** Where a picture's scale goes from and to, in dB. */
-interface Range {
+export interface Range {
   top: number;
   bottom: number;
 }
 
-function yOf(db: number, { top, bottom }: Range, h: number): number {
+export function yOf(db: number, { top, bottom }: Range, h: number): number {
   return ((top - Math.min(top, Math.max(bottom, db))) / (top - bottom)) * h;
 }
 
 /** The lines across, every 20 dB, and what they stand for. */
-function drawScale(c: CanvasRenderingContext2D, w: number, h: number, range: Range): void {
+export function drawScale(c: CanvasRenderingContext2D, w: number, h: number, range: Range): void {
   c.font = LABEL_FONT;
   c.textAlign = 'left';
   for (let db = 0; db > range.bottom; db -= 20) {
@@ -178,9 +180,9 @@ export class LevelView extends AnalyzerView<LevelAnalysis> {
   }
 }
 
-// ── Spectrum ───────────────────────────────────────────────
+// ── By frequency ───────────────────────────────────────────
 
-const SPECTRUM_RANGE: Range = { top: 0, bottom: -100 };
+export const SPECTRUM_RANGE: Range = { top: 0, bottom: -100 };
 const MIN_HZ = 30;
 const MAX_HZ = 18_000;
 const MARKS: readonly (readonly [hz: number, label: string])[] = [
@@ -188,21 +190,14 @@ const MARKS: readonly (readonly [hz: number, label: string])[] = [
   [1000, '1k'],
   [10_000, '10k'],
 ];
-/** Nothing quieter counts as the strongest frequency, in dB. */
-const QUIET_DB = -80;
-/** Multiples of the mains frequency that are marked when there is hum. */
-const HUM_LINES = 6;
 
-export class SpectrumView extends AnalyzerView<SpectrumAnalysis> {
+/** A picture with the frequencies from left to right. */
+export abstract class FrequencyView<A extends Analysis> extends AnalyzerView<A> {
   /** Where the pointer is on the picture; null when it is elsewhere. */
-  private pointerX: number | null = null;
-  private readonly figures = el('span');
-  private readonly humNote = el('span', 'rig-alert');
+  protected pointerX: number | null = null;
 
-  constructor(size: Size) {
-    super('Spectrum: how strong each frequency is', size, (rate) => new SpectrumAnalysis(rate));
-    this.humNote.title = 'Electrical hum from the mains, picked up by the guitar or its cable';
-    this.readout.append(this.figures, this.humNote);
+  constructor(label: string, size: Size, analyse: (sampleRate: number) => A) {
+    super(label, size, analyse);
     this.picture.addEventListener('pointermove', (e) => {
       // The rig may be zoomed.
       const r = this.picture.getBoundingClientRect();
@@ -215,12 +210,58 @@ export class SpectrumView extends AnalyzerView<SpectrumAnalysis> {
     });
   }
 
-  private x(hz: number): number {
+  protected x(hz: number): number {
     return (Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ)) * this.size.w;
   }
 
-  private hz(x: number): number {
+  protected hz(x: number): number {
     return MIN_HZ * (MAX_HZ / MIN_HZ) ** (x / this.size.w);
+  }
+
+  /** A curve, from the level in dB at each place. */
+  protected curve(level: (x: number) => number): XY[] {
+    const { w, h } = this.size;
+    return Array.from({ length: w + 1 }, (_, x): XY => [x, yOf(level(x), SPECTRUM_RANGE, h)]);
+  }
+
+  /** A line from top to bottom. */
+  protected upright(c: CanvasRenderingContext2D, color: string, x: number): void {
+    stroke(c, color, [
+      [x, 0],
+      [x, this.size.h],
+    ]);
+  }
+
+  /** The scales, and the pointer's line. */
+  protected paintScales(c: CanvasRenderingContext2D): void {
+    const { w, h } = this.size;
+    drawScale(c, w, h, SPECTRUM_RANGE);
+    c.textAlign = 'center';
+    for (const [hz, label] of MARKS) {
+      const x = Math.round(this.x(hz)) + 0.5;
+      this.upright(c, COLOR.grid, x);
+      c.fillStyle = COLOR.label;
+      c.fillText(label, x, h - 3);
+    }
+    if (this.pointerX !== null) this.upright(c, COLOR.pointer, this.pointerX);
+  }
+}
+
+// ── Spectrum ───────────────────────────────────────────────
+
+/** Nothing quieter counts as the strongest frequency, in dB. */
+const QUIET_DB = -80;
+/** Multiples of the mains frequency that are marked when there is hum. */
+const HUM_LINES = 6;
+
+export class SpectrumView extends FrequencyView<SpectrumAnalysis> {
+  private readonly figures = el('span');
+  private readonly humNote = el('span', 'rig-alert');
+
+  constructor(size: Size) {
+    super('Spectrum: how strong each frequency is', size, (rate) => new SpectrumAnalysis(rate));
+    this.humNote.title = 'Electrical hum from the mains, picked up by the guitar or its cable';
+    this.readout.append(this.figures, this.humNote);
   }
 
   /** The level of a curve around the place `x` of the picture, in dB. */
@@ -229,40 +270,24 @@ export class SpectrumView extends AnalyzerView<SpectrumAnalysis> {
   }
 
   protected paint(c: CanvasRenderingContext2D): void {
-    const { w, h } = this.size;
-    const upright = (color: string, x: number) => {
-      stroke(c, color, [
-        [x, 0],
-        [x, h],
-      ]);
-    };
     const a = this.analysis;
     if (a) {
       a.update();
-      const line = (curve: Float32Array) =>
-        Array.from({ length: w + 1 }, (_, x): XY => [
-          x,
-          yOf(this.levelAt(a, curve, x), SPECTRUM_RANGE, h),
-        ]);
-      stroke(c, COLOR.held, line(a.held));
-      const now = line(a.curve);
-      fillBelow(c, COLOR.area, now, h);
+      stroke(
+        c,
+        COLOR.held,
+        this.curve((x) => this.levelAt(a, a.held, x)),
+      );
+      const now = this.curve((x) => this.levelAt(a, a.curve, x));
+      fillBelow(c, COLOR.area, now, this.size.h);
       stroke(c, COLOR.line, now);
       if (a.hum !== null) {
         c.setLineDash([2, 3]);
-        for (let k = 1; k <= HUM_LINES; k++) upright(COLOR.alert, this.x(k * a.hum));
+        for (let k = 1; k <= HUM_LINES; k++) this.upright(c, COLOR.alert, this.x(k * a.hum));
         c.setLineDash([]);
       }
     }
-    drawScale(c, w, h, SPECTRUM_RANGE);
-    c.textAlign = 'center';
-    for (const [hz, label] of MARKS) {
-      const x = Math.round(this.x(hz)) + 0.5;
-      upright(COLOR.grid, x);
-      c.fillStyle = COLOR.label;
-      c.fillText(label, x, h - 3);
-    }
-    if (this.pointerX !== null) upright(COLOR.pointer, this.pointerX);
+    this.paintScales(c);
   }
 
   protected read(): void {
