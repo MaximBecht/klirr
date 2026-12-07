@@ -3,6 +3,7 @@
 import type { Tap } from '../../audio/types';
 import type { Graph, GraphNode } from '../../graph';
 import { CompareView } from './compare-view';
+import { OscilloscopeView } from './oscilloscope-view';
 import { StereoView } from './stereo-view';
 import { LevelView, SpectrumView, type AnalyzerView } from './view';
 
@@ -14,6 +15,7 @@ const VIEWS: Readonly<Record<string, () => AnalyzerView>> = {
   spectrum: () => new SpectrumView({ w: 304, h: 144 }),
   stereo: () => new StereoView({ w: 272, h: 144 }),
   compare: () => new CompareView({ w: 336, h: 160 }),
+  oscilloscope: () => new OscilloscopeView({ w: 304, h: 144 }),
 };
 
 interface Entry {

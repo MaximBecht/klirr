@@ -321,6 +321,16 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 384, h: 240 },
   },
   {
+    key: 'oscilloscope',
+    label: 'Oscilloscope',
+    category: 'analyzer',
+    ports: inOut,
+    params: [],
+    defaultConfig: { stereo: false },
+    followsSignal: STEREO,
+    size: { w: 336, h: 224 },
+  },
+  {
     key: 'output',
     label: 'Output',
     category: 'output',
@@ -473,6 +483,8 @@ export const ANALYZER_NOTES: Readonly<Record<string, string>> = {
     'Left against right. A signal that is the same on both sides is an upright line, one on one side only leans to that side, and one that cancels out in mono lies flat.',
   compare:
     'A, which plays on, against B, which is not heard from here: split a cable with an A/B-Y to get both. Point at the graph to read it. If A is flipped, A and B cancel each other when they are mixed.',
+  oscilloscope:
+    'The shape of the wave, a few at a time. The more an amp distorts, the flatter its tops are cut off.',
 };
 
 // ── The default rig ────────────────────────────────────────

@@ -131,6 +131,25 @@ export function stroke(c: CanvasRenderingContext2D, color: string, points: reado
   c.stroke();
 }
 
+/** Which of two lines is which, in the top right corner of a picture `w` wide. */
+export function paintKey(
+  c: CanvasRenderingContext2D,
+  w: number,
+  [first, second]: readonly [string, string],
+): void {
+  c.font = LABEL_FONT;
+  c.textAlign = 'left';
+  for (const [name, color, x] of [
+    [first, COLOR.line, w - 48],
+    [second, COLOR.second, w - 24],
+  ] as const) {
+    c.fillStyle = color;
+    c.fillRect(x, 7, 8, 2);
+    c.fillStyle = COLOR.label;
+    c.fillText(name, x + 11, 11);
+  }
+}
+
 /** Fills the area below a line. */
 function fillBelow(c: CanvasRenderingContext2D, color: string, points: readonly XY[], h: number) {
   const first = points[0];

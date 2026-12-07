@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CompareAnalysis } from './compare';
 import { HISTORY_S, LevelAnalysis, STEPS } from './level';
+import { OscilloscopeAnalysis, waveLength } from './oscilloscope';
 import { FLOOR_DB, levelBetween, SpectrumAnalysis } from './spectrum';
 import { StereoAnalysis } from './stereo';
 
@@ -364,5 +365,100 @@ describe('compare', () => {
     feed(c, [riff, riff]);
     expect(c.offset).toEqual({ seconds: 0, flipped: false });
     expect(c.level).toBeCloseTo(0, 0);
+  });
+});
+
+describe('oscilloscope', () => {
+  /** The picture after each piece of the signal. */
+  const pictures = (channels: Float32Array[], sr = SR) => {
+    const a = new OscilloscopeAnalysis(sr);
+    const traces: Float32Array[][] = [];
+    feed(a, channels, () => {
+      a.update();
+      traces.push([...a.trace]);
+    });
+    return { a, traces };
+  };
+  const furthest = (a: Float32Array, b: Float32Array) =>
+    a.reduce((max, v, i) => Math.max(max, Math.abs(v - (b[i] ?? NaN))), 0);
+
+  it('finds the length of a wave, at any sample rate', () => {
+    for (const sr of [44100, 48000, 96000, 192000]) {
+      for (const hz of [82.4, 110, 196, 440, 880]) {
+        const wave = [1, 2, 3, 4].map((k): [number, number] => [hz * k, 0.1 / k]);
+        const found = waveLength(sines(1, wave, sr), sr) ?? NaN;
+        expect(Math.abs(found * hz - 1), `${hz} Hz at ${sr}`).toBeLessThan(0.1);
+      }
+    }
+    expect(waveLength(new Float32Array(SR), SR)).toBeNull();
+  });
+
+  it('shows a few waves', () => {
+    for (const [hz, span] of [
+      [82.4, 0.04],
+      [110, 0.02],
+      [220, 0.01],
+      [440, 0.005],
+      [1200, 0.005],
+    ] as const) {
+      const { a } = pictures([sines(1, [[hz, 0.2]])]);
+      expect(a.span, `${hz} Hz`).toBe(span);
+      expect(a.trace[0]).toHaveLength(span * SR);
+    }
+  });
+
+  it('stands still', () => {
+    // With waves that come up through the middle several times, and not in step with the pieces.
+    const waves: [number, number][][] = [
+      [[110.3, 0.5]],
+      [
+        [98.7, 0.2],
+        [3 * 98.7, 0.3],
+        [4 * 98.7, 0.2],
+      ],
+      [
+        [82.4, 0.05],
+        [2 * 82.4, 0.4],
+        [5 * 82.4, 0.3],
+      ],
+    ];
+    for (const wave of waves) {
+      const { traces } = pictures([sines(2, wave)]);
+      const last = traces.slice(-30).map(([left]) => left ?? new Float32Array());
+      last.slice(1).forEach((trace, i) => {
+        // It moves by less than a sample.
+        expect(furthest(trace, last[i] ?? trace)).toBeLessThan(0.1);
+        expect(Math.abs(trace[0] ?? 1)).toBeLessThan(0.1);
+        expect(trace[2]).toBeGreaterThan(0);
+      });
+    }
+  });
+
+  it('shows both sides at the same time', () => {
+    const left = sines(1, [[220, 0.1]]);
+    const { a } = pictures([left, left.map((v) => -2 * v)]);
+    const [l, r] = a.trace;
+    expect(a.trace).toHaveLength(2);
+    l?.forEach((v, i) => {
+      expect(r?.[i]).toBeCloseTo(-2 * v, 5);
+    });
+    expect(a.peak).toBeCloseTo(0.2, 1);
+  });
+
+  it('keeps its picture while nothing comes', () => {
+    const { a } = pictures([sines(1, [[220, 0.1]])]);
+    const { trace } = a;
+    a.update();
+    expect(a.trace).toBe(trace);
+  });
+
+  it('takes silence and broken samples', () => {
+    const { a } = pictures([new Float32Array(SR)]);
+    expect(a.trace[0]?.every((v) => v === 0)).toBe(true);
+    expect(a.top).toBeGreaterThan(0);
+    a.hear([Float32Array.of(NaN, Infinity, 0.5)]);
+    a.update();
+    expect(a.peak).toBe(0.5);
+    expect(a.trace[0]?.every((v) => Number.isFinite(v))).toBe(true);
   });
 });

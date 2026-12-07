@@ -104,7 +104,7 @@ pub(crate) fn build(
         }),
         NodeKind::LeftRightSplit => Box::new(LeftRightSplitNode),
         NodeKind::LeftRightJoin => Box::new(LeftRightJoinNode),
-        NodeKind::Level | NodeKind::Spectrum | NodeKind::Stereo => {
+        NodeKind::Level | NodeKind::Spectrum | NodeKind::Stereo | NodeKind::Oscilloscope => {
             Box::new(AnalyzerNode::new(1, ch))
         }
         NodeKind::Compare => Box::new(AnalyzerNode::new(2, ch)),

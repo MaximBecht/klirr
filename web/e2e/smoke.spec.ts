@@ -581,6 +581,21 @@ test('compare shows what is different', async ({ app: page }) => {
   await expect(readout).toHaveText(/^7\d\d Hz {2}A \d+\.\d dB (LOUDER|QUIETER)$/);
 });
 
+test('the oscilloscope shows the wave', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Amp Out → Cabinet In', 'Oscilloscope');
+  const scope = node(page, 'Oscilloscope');
+  await engage(page);
+  // Two waves of the note, an A with 110 Hz, take 18 ms.
+  await expect(scope.locator('.rig-readout')).toHaveText(/^PEAK −?\d+\.\d20 ms$/);
+
+  // Switched for another analyzer, it stays in its cable.
+  await scope.locator('.rig-title').click();
+  await page.getByRole('group', { name: 'Selection' }).getByLabel('Model').selectOption('Level');
+  await expect(scope).toHaveCount(0);
+  await expect(node(page, 'Level').locator('.rig-readout')).toHaveText(/^PEAK −?\d+\.\d/);
+});
+
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await openRig(page);
   // Into a cable: the node is plugged in on both sides.
@@ -1102,9 +1117,11 @@ test('the Add menu stays inside a low window, and scrolls', async ({ app: page }
   expect(box.y + box.height).toBeLessThanOrEqual(320);
   await expect(frame).toHaveClass(/has-below/);
   await expect(frame).not.toHaveClass(/has-above/);
-  const last = menu.getByRole('row').last();
+  const rows = menu.getByRole('row');
+  const last = rows.last();
   await expect(last).not.toBeInViewport();
-  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
+  const presses = (await rows.count()) - 1;
+  for (let i = 0; i < presses; i++) await page.keyboard.press('ArrowDown');
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(last).toHaveClass(/is-on/);
   await expect(frame).toHaveClass(/has-above/);

@@ -288,9 +288,10 @@ pointer, and a mark on mains hum. *Stereo* has the left side drawn against the r
 them is louder, and how much of the sound is lost when both are played as one. *Compare* has a
 second input, for a signal that it only listens to, usually from an A/B-Y. It draws the
 frequencies of both, and shows how much louder, how much later and whether upside down the first
-one is. They become mono or stereo by themselves, as the cables into them are, so plugging one in
-never changes the sound. Where other nodes have a bypass they have *Freeze*, which keeps the
-picture while the sound goes on. One that is unplugged shows nothing.
+one is. *Oscilloscope* has the shape of the wave. They become mono or stereo by themselves, as the
+cables into them are, so plugging one in never changes the sound. Where other nodes have a bypass
+they have *Freeze*, which keeps the picture while the sound goes on. One that is unplugged shows
+nothing.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -320,9 +321,9 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `amp`, `cab`,
   `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
   `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and right to
-  stereo), the analyzers `level`, `spectrum`, `stereo` and `compare`, `output`. Configuration
-  (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it; parameters only change
-  its sound. `catalogue_json()` exports the table for the web UI to mirror
+  stereo), the analyzers `level`, `spectrum`, `stereo`, `compare` and `oscilloscope`, `output`.
+  Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it; parameters
+  only change its sound. `catalogue_json()` exports the table for the web UI to mirror
   (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and cabinet are
   mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,

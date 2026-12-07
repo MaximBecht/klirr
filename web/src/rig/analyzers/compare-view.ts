@@ -4,7 +4,7 @@ import type { Size } from '../../graph';
 import { db1, hertz } from '../../ui/format';
 import { el } from '../../ui/knob';
 import { CompareAnalysis, type Offset } from './compare';
-import { COLOR, FrequencyView, LABEL_FONT, stroke, type XY } from './view';
+import { COLOR, FrequencyView, paintKey, stroke, type XY } from './view';
 
 /** An offset that nobody hears, in ms. */
 const IN_TIME_MS = 0.03;
@@ -31,7 +31,7 @@ export class CompareView extends FrequencyView<CompareAnalysis> {
       if (a) stroke(c, COLOR.line, a);
     }
     this.paintScales(c);
-    this.paintKey(c);
+    paintKey(c, this.size.w, ['A', 'B']);
   }
 
   /** Fills the space between the curves, in the colour of the louder one. */
@@ -41,21 +41,6 @@ export class CompareView extends FrequencyView<CompareAnalysis> {
       c.fillStyle = ya < yb ? COLOR.area : COLOR.secondArea;
       c.fillRect(x, Math.min(ya, yb), 1, Math.abs(ya - yb));
     });
-  }
-
-  /** Which curve is which. */
-  private paintKey(c: CanvasRenderingContext2D): void {
-    c.font = LABEL_FONT;
-    c.textAlign = 'left';
-    for (const [name, color, x] of [
-      ['A', COLOR.line, this.size.w - 48],
-      ['B', COLOR.second, this.size.w - 24],
-    ] as const) {
-      c.fillStyle = color;
-      c.fillRect(x, 7, 8, 2);
-      c.fillStyle = COLOR.label;
-      c.fillText(name, x + 11, 11);
-    }
   }
 
   protected read(): void {

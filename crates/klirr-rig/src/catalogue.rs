@@ -56,6 +56,8 @@ pub enum NodeKind {
     Stereo,
     /// Analyzer: what one signal, which plays on, has over another.
     Compare,
+    /// Analyzer: the shape of the wave.
+    Oscilloscope,
     /// Device output: level, meter.
     Output,
     /// Neural Amp Modeler model. Not one node type but one for each model ([`NAM_PREFIX`] then
@@ -196,7 +198,7 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Input,
         Self::Gate,
         Self::Compressor,
@@ -216,6 +218,7 @@ impl NodeKind {
         Self::Spectrum,
         Self::Stereo,
         Self::Compare,
+        Self::Oscilloscope,
         Self::Output,
     ];
 
@@ -241,6 +244,7 @@ impl NodeKind {
             Self::Spectrum => "spectrum",
             Self::Stereo => "stereo",
             Self::Compare => "compare",
+            Self::Oscilloscope => "oscilloscope",
             Self::Output => "output",
             Self::Nam => "nam",
         }
@@ -273,6 +277,7 @@ impl NodeKind {
             Self::Spectrum => "Spectrum",
             Self::Stereo => "Stereo",
             Self::Compare => "Compare",
+            Self::Oscilloscope => "Oscilloscope",
             Self::Output => "Output",
             Self::Nam => "NAM Model",
         }
@@ -296,7 +301,9 @@ impl NodeKind {
             Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
                 Category::Utility
             }
-            Self::Level | Self::Spectrum | Self::Stereo | Self::Compare => Category::Analyzer,
+            Self::Level | Self::Spectrum | Self::Stereo | Self::Compare | Self::Oscilloscope => {
+                Category::Analyzer
+            }
         }
     }
 
@@ -317,7 +324,8 @@ impl NodeKind {
             | Self::Level
             | Self::Spectrum
             | Self::Stereo
-            | Self::Compare => &[STEREO],
+            | Self::Compare
+            | Self::Oscilloscope => &[STEREO],
             Self::Overdrive
             | Self::Amp
             | Self::Cab
@@ -409,7 +417,8 @@ impl NodeKind {
             | Self::Eq
             | Self::Level
             | Self::Spectrum
-            | Self::Stereo => {
+            | Self::Stereo
+            | Self::Oscilloscope => {
                 vec![PortSpec::input("in", ch), PortSpec::output("out", ch)]
             }
             Self::Compare => vec![
@@ -520,7 +529,8 @@ impl NodeKind {
             | Self::Level
             | Self::Spectrum
             | Self::Stereo
-            | Self::Compare => Vec::new(),
+            | Self::Compare
+            | Self::Oscilloscope => Vec::new(),
             Self::Output => vec![level("level_db", 0.0)],
             Self::Nam => vec![
                 plain("input_db", -24.0, 24.0, 0.0, "dB"),
