@@ -5,11 +5,22 @@ import { FLOOR_DB, levelBetween, SpectrumAnalysis } from './spectrum';
 const SR = 48000;
 const db = (linear: number) => 20 * Math.log10(linear);
 
-/** Sine waves, as [frequency, amplitude]. */
+/** Sine waves, as [frequency, amplitude]. Each turns a pointer round, far faster than `Math.sin`. */
 function sines(seconds: number, waves: [hz: number, amplitude: number][], sr = SR): Float32Array {
-  return Float32Array.from({ length: seconds * sr }, (_, i) =>
-    waves.reduce((sum, [hz, a]) => sum + a * Math.sin((2 * Math.PI * hz * i) / sr), 0),
-  );
+  const out = new Float64Array(seconds * sr);
+  for (const [hz, amplitude] of waves) {
+    const step = (2 * Math.PI * hz) / sr;
+    const [cos, sin] = [Math.cos(step), Math.sin(step)];
+    let x = amplitude;
+    let y = 0;
+    for (let i = 0; i < out.length; i++) {
+      out[i] = (out[i] ?? 0) + y;
+      const next = x * cos - y * sin;
+      y = x * sin + y * cos;
+      x = next;
+    }
+  }
+  return Float32Array.from(out);
 }
 
 /** Feeds samples in pieces, as they come from the engine. */
@@ -129,15 +140,23 @@ describe('spectrum', () => {
     }
   });
 
-  it('takes no note or chord for hum', () => {
-    const harmonics = (hz: number) =>
-      Array.from({ length: 12 }, (_, k): [number, number] => [hz * (k + 1), 0.05 / (k + 1)]);
-    // Every note from a low B to the open high E, and each with the fifth above it.
-    for (let midi = 35; midi <= 64; midi++) {
-      const hz = 440 * 2 ** ((midi - 69) / 12);
-      expect(analysed([sines(2, harmonics(hz))]).hum, `note ${midi}`).toBeNull();
-      const fifth = hz * 2 ** (7 / 12);
-      const chord = [...harmonics(hz), ...harmonics(fifth)];
+  const harmonics = (hz: number) =>
+    Array.from({ length: 12 }, (_, k): [number, number] => [hz * (k + 1), 0.05 / (k + 1)]);
+  /** Every note from a low B to the open high E, as its number in MIDI. */
+  const notes = Array.from({ length: 30 }, (_, i) => 35 + i);
+  const pitch = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+
+  it('takes no note for hum', () => {
+    for (const midi of notes) {
+      const note = harmonics(pitch(midi));
+      expect(analysed([sines(2, note)]).hum, `note ${midi}`).toBeNull();
+    }
+  });
+
+  it('takes no chord for hum', () => {
+    for (const midi of notes) {
+      // With the fifth above it.
+      const chord = [...harmonics(pitch(midi)), ...harmonics(pitch(midi + 7))];
       expect(analysed([sines(2, chord)]).hum, `chord ${midi}`).toBeNull();
     }
   });
