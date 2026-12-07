@@ -13,6 +13,7 @@ import {
   jackPosition,
   liveNodes,
   MAX_LANE_DEPTH,
+  signalChannels,
   type Point,
 } from '../graph';
 import { CABINET_CUSTOM, defaults } from '../params';
@@ -565,27 +566,82 @@ describe('the footswitch', () => {
     expect(liveNodes(editor.graph, cat).has('cab')).toBe(true);
   });
 
-  it('keeps stereo in stereo through analyzers behind it', () => {
-    const add = (type: string, before: string) => {
-      const cable = cableAt(editor.graph, { id: before, port: 'in' });
-      editor.selectCable(cable?.id ?? '');
+  describe('of a lane that is mono, with a stereo signal into it', () => {
+    let overdrive: string;
+    const add = (type: string, before = 'output') => {
+      editor.selectCable(cableAt(editor.graph, { id: before, port: 'in' })?.id ?? '');
       const id = editor.addNode(type, { x: 0, y: 0 });
       if (id === null) throw new Error(messages.join());
       return id;
     };
-    editor.setConfig('reverb', 'stereo', true);
-    const overdrive = add('overdrive', 'output'); // mono
-    const spectrum = add('spectrum', 'output');
-    const level = add('level', spectrum);
-    const stereo = () => [level, spectrum].map((id) => sent(id)?.config.stereo);
-    expect(stereo()).toEqual([false, false]);
-    // Now the stereo signal can go past the overdrive.
-    const lane = group(overdrive);
-    expect(stereo()).toEqual([true, true]);
-    editor.toggleBypass(lane);
-    expect(stereo()).toEqual([true, true]);
-    editor.setConfig('reverb', 'stereo', false);
-    expect(stereo()).toEqual([false, false]);
+    const isStereo = (id: string) => sent(id)?.config.stereo;
+    /** What the cable into a node is drawn as. */
+    const into = (id: string) => {
+      const cable = cableAt(editor.graph, { id, port: 'in' });
+      return cable && signalChannels(editor.graph, cat, cable);
+    };
+
+    beforeEach(() => {
+      editor.setConfig('reverb', 'stereo', true);
+      overdrive = add('overdrive');
+    });
+
+    it('keeps it in stereo through analyzers behind it', () => {
+      const spectrum = add('spectrum');
+      const level = add('level', spectrum);
+      const stereo = () => [level, spectrum].map(isStereo);
+      expect(stereo()).toEqual([false, false]);
+      // Now the stereo signal can go past the overdrive.
+      const lane = group(overdrive);
+      expect(stereo()).toEqual([true, true]);
+      editor.toggleBypass(lane);
+      expect(stereo()).toEqual([true, true]);
+      editor.setConfig('reverb', 'stereo', false);
+      expect(stereo()).toEqual([false, false]);
+    });
+
+    it('keeps it in stereo through what is put behind it', () => {
+      expect(into('output')).toBe(1);
+      const lane = group(overdrive);
+      for (const bypass of [false, true]) {
+        expect(editor.graph.lanes[lane]?.bypass).toBe(bypass);
+        expect(into('output')).toBe(2);
+        for (const type of ['eq', 'compressor', 'tremolo']) {
+          expect(isStereo(add(type))).toBe(true);
+          editor.undo();
+        }
+        editor.toggleBypass(lane);
+      }
+      // Also when it has a cable only after that.
+      editor.disconnect(cableInto('output'));
+      const out = editor.graph.lanes[lane]?.jacks.find((jack) => jack.dir === 'out')?.id ?? '';
+      const from = { id: lane, port: out };
+      const eq = editor.addNode('eq', { x: 2000, y: 0 }, from) ?? '';
+      expect(editor.graph.nodes[eq]?.config.stereo).toBe(true);
+    });
+
+    it('keeps it in stereo through more lanes', () => {
+      const inner = group(overdrive);
+      editor.selectItems([inner]);
+      const outer = editor.group() ?? '';
+      const second = group(add('overdrive'));
+      expect(into('output')).toBe(2);
+      for (const lane of [inner, outer, second]) {
+        expect([isStereo(`${lane}/split`), isStereo(`${lane}/join`)]).toEqual([true, true]);
+      }
+      editor.setConfig('reverb', 'stereo', false);
+      expect(into('output')).toBe(1);
+      for (const lane of [inner, outer, second]) {
+        expect([isStereo(`${lane}/split`), isStereo(`${lane}/join`)]).toEqual([false, false]);
+      }
+    });
+
+    it('is mono behind one that has none', () => {
+      const lane = group(overdrive);
+      editor.addJack(lane, 'out');
+      expect(can(lane)).toBe(false);
+      expect(into('output')).toBe(1);
+    });
   });
 
   it('keeps stereo in stereo', () => {

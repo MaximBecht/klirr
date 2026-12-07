@@ -6,24 +6,17 @@
 import type { Catalogue } from './catalogue';
 import {
   cableAt,
-  channelsFrom,
+  endInfo,
   endVertex,
   laneContents,
   laneDepth,
   laneWithin,
   reaches,
+  sameEnd,
   signalAdjacency,
 } from './model';
 import { filterRecord, mapRecord } from './ops';
-import type { End, Graph, GraphNode, Lane } from './types';
-
-/** The nodes of a footswitch, the cable into the first, and what goes from the lane to the second. */
-interface Added {
-  split: string;
-  join: string;
-  feed: string;
-  output: End;
-}
+import type { Cable, Channels, End, Graph, GraphNode, Lane } from './types';
 
 /**
  * Whether a lane can be bypassed: there are nodes in it, and one way in and one way out, so that
@@ -57,6 +50,37 @@ function waysOf(g: Graph, cat: Catalogue, lane: Lane): { input: End; output: End
   return { input: { id: lane.id, port: input.id }, output: { id: lane.id, port: output.id } };
 }
 
+/** Whether a cable carries a mono or a stereo signal. */
+export function signalChannels(g: Graph, cat: Catalogue, cable: Cable): Channels {
+  return channelsFrom(g, cat, cable.from);
+}
+
+/**
+ * Whether the jack `end` gives a mono or a stereo signal: what the node gives that it comes from.
+ * What comes out of a lane with a footswitch is stereo if it is either through the lane or past
+ * it, whether or not the lane is bypassed.
+ */
+export function channelsFrom(g: Graph, cat: Catalogue, end: End): Channels {
+  const cables = Object.values(g.cables);
+  const ends = [end];
+  const seen = new Set<string>();
+  /** Goes on where the cable into a jack comes from. */
+  const follow = (jack: End) => {
+    const feeding = cables.find((c) => sameEnd(c.to, jack));
+    if (feeding) ends.push(feeding.from);
+  };
+  for (let e = ends.pop(); e; e = ends.pop()) {
+    if (g.nodes[e.id] && endInfo(g, cat, e)?.channels === 2) return 2;
+    const lane = g.lanes[e.id];
+    if (!lane || seen.has(endVertex(e))) continue;
+    seen.add(endVertex(e));
+    follow(e.inner ? { id: e.id, port: e.port } : { ...e, inner: true });
+    const ways = waysOf(g, cat, lane);
+    if (ways && sameEnd(ways.output, e)) follow(ways.input);
+  }
+  return 1;
+}
+
 /**
  * The graph with the nodes that switch its lanes. A lane that lets nothing through gets none
  * while it is on, so what comes after it is seen to be unplugged.
@@ -67,8 +91,8 @@ export function withFootswitches(g: Graph, cat: Catalogue): Graph {
   const { split, join, config } = laneSwitch;
   const nodes = { ...g.nodes };
   const cables = { ...g.cables };
-  const added: Added[] = [];
   const cut: string[] = [];
+  let any = false;
 
   // Where the signal goes. It ends at nodes of types that are missing.
   const known = filterRecord(g.nodes, (n) => cat.get(n.type) !== undefined);
@@ -85,16 +109,21 @@ export function withFootswitches(g: Graph, cat: Catalogue): Graph {
     else if (!reaches(flow, from, to)) continue;
 
     const ids = { split: `${lane.id}/split`, join: `${lane.id}/join` };
-    const hidden = { lane: lane.parent, y: lane.y, config: config(false), bypass: false };
+    const hidden = (end: End) => ({
+      lane: lane.parent,
+      y: lane.y,
+      config: config(channelsFrom(g, cat, end) === 2),
+      bypass: false,
+    });
     nodes[ids.split] = {
-      ...hidden,
+      ...hidden(before.from),
       id: ids.split,
       type: split.type,
       x: lane.x,
       params: split.params(!lane.bypass),
     };
     nodes[ids.join] = {
-      ...hidden,
+      ...hidden(ways.output),
       id: ids.join,
       type: join.type,
       x: lane.x + lane.w,
@@ -109,45 +138,18 @@ export function withFootswitches(g: Graph, cat: Catalogue): Graph {
     plug(`${lane.id}/in`, { id: ids.split, port: split.lane }, ways.input);
     plug(`${lane.id}/out`, ways.output, { id: ids.join, port: join.lane });
     plug(`${lane.id}/past`, { id: ids.split, port: split.past }, { id: ids.join, port: join.past });
-    added.push({ ...ids, feed: before.id, output: ways.output });
+    any = true;
     if (lane.bypass && lane.cutOff) cut.push(lane.id);
   }
-  if (added.length === 0) return g;
+  if (!any) return g;
 
   // A bypassed node is reset, and costs no time. Splitters and mixers hold no echoes, and have
   // to go on passing the signal until it goes past the lane.
   const isCut = (n: GraphNode) =>
     cut.some((l) => laneWithin(g, n.lane, l)) && cat.get(n.type)?.category !== 'utility';
-  const switched = {
+  return {
     ...g,
     nodes: mapRecord(nodes, (n) => (isCut(n) && !n.bypass ? { ...n, bypass: true } : n)),
     cables,
   };
-  return inStereo(switched, cat, added);
-}
-
-/** Makes the nodes of footswitches stereo where either way is. */
-function inStereo(g: Graph, cat: Catalogue, added: readonly Added[]): Graph {
-  const stereoConfig = cat.laneSwitch?.config(true) ?? {};
-  const stereo = new Set<string>();
-  let next = g;
-  const widen = (id: string) => {
-    const node = next.nodes[id];
-    if (!node || stereo.has(id)) return false;
-    stereo.add(id);
-    next = { ...next, nodes: { ...next.nodes, [id]: { ...node, config: stereoConfig } } };
-    return true;
-  };
-  // What comes out of one may go into others: until nothing changes any more.
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const { split, join, feed, output } of added) {
-      const from = next.cables[feed]?.from;
-      if (from && channelsFrom(next, cat, from) === 2) changed = widen(split) || changed;
-      if (stereo.has(split) || channelsFrom(next, cat, output) === 2) {
-        changed = widen(join) || changed;
-      }
-    }
-  }
-  return next;
 }

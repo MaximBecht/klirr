@@ -4,8 +4,8 @@
 // lanes become nodes (see footswitch.ts).
 
 import { activeParams, type Catalogue } from './catalogue';
-import { withFootswitches } from './footswitch';
-import { signalChannels, sourceOf } from './model';
+import { signalChannels, withFootswitches } from './footswitch';
+import { sourceOf } from './model';
 import type { Config, Graph, GraphNode } from './types';
 
 /** A node as the engine gets it. */
@@ -29,28 +29,23 @@ export interface FlatGraph {
   cables: FlatCable[];
 }
 
-/**
- * Makes the nodes mono or stereo that go by the signal that comes in (`followsSignal`). Behind a
- * lane with a footswitch, that is stereo if it is either through the lane or past it.
- */
+/** Makes the nodes mono or stereo that go by the signal that comes in (`followsSignal`). */
 export function followSignals(g: Graph, cat: Catalogue): Graph {
   const followers = Object.values(g.nodes).flatMap(({ id, type }) => {
     const key = cat.get(type)?.followsSignal;
     const cable = Object.values(g.cables).find((c) => c.to.id === id);
     return key !== undefined && cable ? [{ id, key, cable }] : [];
   });
+  const cables = Object.values(g.cables);
   let out = g;
   // One may feed the next: each round gets at least one more right.
   for (let round = 0; round < followers.length; round++) {
     const before = out;
-    const switched = withFootswitches(out, cat);
-    const cables = Object.values(switched.cables);
     for (const { id, key, cable } of followers) {
       const node = out.nodes[id];
-      const feed = switched.cables[cable.id] ?? cable;
+      const stereo = signalChannels(out, cat, cable) === 2;
       // Plugged into a lane that nothing comes into, it stays as it is.
-      if (!node || !switched.nodes[sourceOf(switched, feed.from, cables).id]) continue;
-      const stereo = signalChannels(switched, cat, feed) === 2;
+      if (!node || (!stereo && !out.nodes[sourceOf(out, cable.from, cables).id])) continue;
       if (node.config[key] === stereo) continue;
       const config = { ...node.config, [key]: stereo };
       out = { ...out, nodes: { ...out.nodes, [id]: { ...node, config } } };

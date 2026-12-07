@@ -277,8 +277,9 @@ mixers start in stereo, and so does a node that is put into a stereo cable; stor
 they are, so old rigs sound the same. The Output is always stereo, and plays a mono cable on
 both sides. Stereo is drawn in pairs: a stereo jack has two sockets, a stereo cable two strands
 and two plugs (one where it goes into a mono jack, which makes both sides one; the inspector
-says so too). A lane's jacks look like the signal that goes through them. The amp view plays
-the default rig, which is mono.
+says so too). A lane's jacks look like the signal that goes through them; the output of one
+that can be bypassed is stereo if its input is, even with a mono amp in it, as that is what comes
+past it. The amp view plays the default rig, which is mono.
 
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
 *Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
