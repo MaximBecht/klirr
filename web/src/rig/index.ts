@@ -3,6 +3,7 @@
 import './rig.css';
 
 import {
+  endInfo,
   graphFromDocument,
   graphToDocument,
   GRID,
@@ -10,6 +11,7 @@ import {
   isHidden,
   isMissing,
   itemRect,
+  type End,
   type Graph,
   type GraphDocument,
   type Point,
@@ -18,6 +20,7 @@ import {
 import { NAM_PREFIX, type ModelInfo, type ModelLibrary } from '../models/types';
 import { CABINET_CUSTOM } from '../params';
 import { el } from '../ui/knob';
+import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { RigCanvas } from './canvas';
 import {
   defaultRig,
@@ -50,15 +53,15 @@ export interface RigOptions {
 export type Opened = 'ok' | 'no-model' | 'no-ir' | 'broken';
 
 const SAVE_MS = 300;
-/** With more models than this, the menu has a search field. */
-const SEARCH_FROM = 8;
+
+const CATEGORIES = Object.keys(CATEGORY_NAMES) as (keyof typeof CATEGORY_NAMES)[];
 
 export class Rig {
   readonly element = el('section', 'rig');
   private readonly cat = rigCatalogue();
   private readonly editor: RigEditor;
   private readonly canvas: RigCanvas;
-  private readonly menu = el('div', 'rig-menu');
+  private readonly menu = new AddMenu();
   private readonly library: LaneLibrary;
   private readonly modelLibrary: ModelLibrary;
   /** The NAM models in the library, as last listed. */
@@ -67,8 +70,6 @@ export class Rig {
   private readonly link: RigLink;
   private readonly filePicker = el('input');
   private readonly say: RigOptions['say'];
-  /** Where the menu adds a node; null for the middle of the view. */
-  private addAt: Point | null = null;
   /** Whether an impulse response is loaded. */
   private hasIr = false;
   /** Brings the view up to date with the editor and the saved lanes. */
@@ -132,7 +133,7 @@ export class Rig {
     zoomIn.setAttribute('aria-label', 'Zoom in');
     const add = button('+ ADD', () => {
       const r = add.getBoundingClientRect();
-      this.openMenu(null, { x: r.left, y: r.bottom + 4 });
+      this.openMenu({ x: r.left, y: r.bottom + 4 }, null, null, add);
     });
     const toolbar = el('div', 'rig-toolbar');
     toolbar.setAttribute('role', 'group');
@@ -158,9 +159,9 @@ export class Rig {
         this.canvas.fit();
       }),
     );
-    this.menu.popover = 'auto';
-    this.menu.setAttribute('role', 'group');
-    this.menu.setAttribute('aria-label', 'Add a node');
+    this.menu.onClose = () => {
+      this.canvas.letGo();
+    };
     this.element.setAttribute('aria-label', 'Rig');
     const picker = this.filePicker;
     picker.type = 'file';
@@ -173,7 +174,7 @@ export class Rig {
       picker.value = '';
       void this.addModels(files);
     });
-    this.element.append(toolbar, this.canvas.element, inspector.element, this.menu, picker);
+    this.element.append(toolbar, this.canvas.element, inspector.element, this.menu.element, picker);
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let known = editor.graph;
@@ -200,8 +201,11 @@ export class Rig {
       say('This uses a custom IR: load one in the Cabinet menu.');
       return withoutCustomIr(g);
     };
-    this.canvas.onAdd = (at, screen) => {
-      this.openMenu(at, screen);
+    this.canvas.onAdd = (at, screen, plug) => {
+      // Beside the end of a cable, on the side it runs to.
+      const role = plug && endInfo(editor.graph, editor.cat, plug)?.role;
+      const side = role === 'sink' ? 'left' : 'right';
+      this.openMenu(plug ? { ...screen, side } : screen, at, plug);
     };
     this.refresh();
     // A rig with models waits for the list of them: it would be cut off where they are.
@@ -286,36 +290,6 @@ export class Rig {
     this.say(`NAM model deleted: ${model.name}`);
   }
 
-  /** The NAM models' part of the menu. */
-  private buildModelMenu(): void {
-    this.menu.append(
-      menuHead('NAM models'),
-      this.menuAction('Load a file…', () => {
-        this.filePicker.click();
-      }),
-    );
-    const { folder } = this.modelLibrary;
-    if (!folder) return;
-    const open = this.menuAction('Open the folder', () => {
-      folder.open().catch((err: unknown) => {
-        this.say(messageOf(err), true);
-      });
-    });
-    open.title = folder.path();
-    const choose = this.menuAction('Choose another folder…', () => {
-      void (async () => {
-        try {
-          if (!(await folder.choose())) return;
-          await this.listModels();
-          this.say(`NAM models: ${this.models.length} in ${folder.path()}`);
-        } catch (err) {
-          this.say(messageOf(err), true);
-        }
-      })();
-    });
-    this.menu.append(open, choose);
-  }
-
   /**
    * An impulse response was loaded: the selected cabinets play it, or all of them if none is
    * selected.
@@ -361,138 +335,142 @@ export class Rig {
 
   // ── The menu of nodes to add ─────────────────────────────
 
-  /** Fills the menu: the node types, and the lanes saved by now. */
-  private buildMenu(): void {
-    this.menu.replaceChildren();
-    if (this.models.length > SEARCH_FROM) this.menu.append(this.searchField());
-    for (const [category, name] of Object.entries(CATEGORY_NAMES)) {
-      const types = this.cat.all().filter((d) => d.category === category);
-      if (types.length === 0) continue;
-      this.menu.append(menuHead(name));
-      for (const d of types) {
-        const item = this.menuItem(d.label, (at) => {
-          this.editor.addNode(d.key, at);
-        });
-        const model = this.models.find((m) => NAM_PREFIX + m.id === d.key);
-        if (!model) {
-          this.menu.append(item);
-          continue;
-        }
-        item.title = `${model.name}: ${describe(model)}`;
-        const row = el('div', 'rig-menu-row');
-        row.append(item);
-        if (this.modelLibrary.remove) {
-          row.append(
-            this.forgetButton(`NAM model ${model.name}`, () => {
-              row.remove();
-              void this.removeModel(model);
-            }),
-          );
-        }
-        this.menu.append(row);
-      }
-    }
-    this.buildModelMenu();
-    this.menu.append(
-      menuHead('Lanes'),
-      this.menuItem('New lane', (at) => {
-        this.editor.addLane(at);
-      }),
+  /**
+   * Opens the menu at a point of the window, to add something at `at` in the rig (or where there
+   * is room). `plug` is the jack of the new cable in the user's hand, if there is one. What does
+   * not fit that cable, or else the selected one, is left out.
+   */
+  private openMenu(
+    place: MenuPlace,
+    at: Point | null,
+    plug: End | null = null,
+    opener?: HTMLElement,
+  ): void {
+    const spot = () => at ?? this.freeSpot();
+    const entries = [
+      ...this.nodeEntries(plug, spot),
+      ...this.laneEntries(plug, spot),
+      ...(plug ? [] : this.fileEntries()),
+      ...this.modelEntries(plug, spot),
+    ];
+    const onCable = plug !== null || this.editor.selection.cable !== null;
+    const none = onCable ? 'Nothing that fits the cable' : 'Nothing found';
+    this.menu.open(entries, place, { none, opener });
+  }
+
+  /** The built-in nodes. */
+  private nodeEntries(plug: End | null, spot: () => Point): MenuEntry[] {
+    return CATEGORIES.flatMap((category) =>
+      this.cat
+        .inCategory(category)
+        .filter((d) => !isNam(d.key) && this.editor.fitsNode(d.key, plug))
+        .map((d) => ({
+          category: CATEGORY_NAMES[category],
+          name: d.label,
+          run: () => {
+            this.editor.addNode(d.key, spot(), plug);
+          },
+        })),
     );
-    for (const saved of this.library.list()) {
-      const row = el('div', 'rig-menu-row');
-      const add = this.menuItem(saved.name, (at) => {
-        if (!this.editor.addStoredLane(saved.lane, at)) {
-          this.say(`Could not add ${saved.name}: there is no usable lane in it.`, true);
-        }
+  }
+
+  /** An empty lane, and the ones saved by now. */
+  private laneEntries(plug: End | null, spot: () => Point): MenuEntry[] {
+    const { editor, library } = this;
+    const entries: MenuEntry[] = [];
+    if (editor.fitsLane(plug)) {
+      entries.push({
+        category: 'Lane',
+        name: 'New lane',
+        run: () => {
+          editor.addLane(spot(), plug);
+        },
       });
-      const forget = this.forgetButton(`saved lane ${saved.name}`, () => {
-        this.library.remove(saved.name);
-        row.remove();
-        this.refresh();
-      });
-      row.append(add, forget);
-      this.menu.append(row);
     }
+    for (const { name, lane } of library.list()) {
+      if (!editor.fitsLane(plug, lane)) continue;
+      entries.push({
+        category: 'Lane',
+        name,
+        run: () => {
+          if (!editor.addStoredLane(lane, spot(), plug)) {
+            this.say(`Could not add ${name}: there is no usable lane in it.`, true);
+          }
+        },
+        forget: {
+          what: `saved lane ${name}`,
+          run: () => {
+            library.remove(name);
+            this.refresh();
+          },
+        },
+      });
+    }
+    return entries;
   }
 
-  private menuItem(text: string, add: (at: Point) => void): HTMLButtonElement {
-    return this.menuAction(text, () => {
-      add(this.addAt ?? this.freeSpot());
-    });
+  /** The NAM models in the library. */
+  private modelEntries(plug: End | null, spot: () => Point): MenuEntry[] {
+    const { editor, cat } = this;
+    return CATEGORIES.flatMap((category) =>
+      this.models
+        .filter((m) => {
+          const key = NAM_PREFIX + m.id;
+          return cat.get(key)?.category === category && editor.fitsNode(key, plug);
+        })
+        .map((m): MenuEntry => ({
+          category: `NAM ${CATEGORY_NAMES[category]}`,
+          name: m.name,
+          title: `${m.name}: ${describe(m)}`,
+          run: () => {
+            editor.addNode(NAM_PREFIX + m.id, spot(), plug);
+          },
+          ...(this.modelLibrary.remove && {
+            forget: { what: `NAM model ${m.name}`, run: () => void this.removeModel(m) },
+          }),
+        })),
+    );
   }
 
-  private menuAction(text: string, act: () => void): HTMLButtonElement {
-    const item = el('button', 'rig-menu-item');
-    item.type = 'button';
-    item.textContent = text;
-    item.addEventListener('click', () => {
-      this.menu.hidePopover();
-      act();
-    });
-    return item;
-  }
-
-  /** Narrows the menu down to what has the typed text in its name. Enter takes the first. */
-  private searchField(): HTMLInputElement {
-    const search = el('input', 'text-input rig-menu-search');
-    search.type = 'search';
-    search.placeholder = 'Search';
-    search.setAttribute('aria-label', 'Search the menu');
-    search.addEventListener('input', () => {
-      const text = search.value.trim().toLowerCase();
-      for (const e of this.menu.children) {
-        if (!(e instanceof HTMLElement) || e === search) continue;
-        const name = e.querySelector('button') ?? e;
-        const found = !e.classList.contains('rig-menu-head') && has(name, text);
-        e.hidden = text !== '' && !found;
-      }
-    });
-    search.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      const items = [...this.menu.querySelectorAll<HTMLElement>('.rig-menu-item')];
-      items.find((i) => i.offsetParent !== null)?.click();
-    });
-    return search;
-  }
-
-  /** Deletes something (`what` it is, with its name), on the second click. */
-  private forgetButton(what: string, forget: () => void): HTMLButtonElement {
-    const b = el('button', 'rig-menu-item rig-menu-forget');
-    b.type = 'button';
-    let armed = false;
-    const arm = (on: boolean) => {
-      armed = on;
-      b.textContent = on ? 'SURE?' : '×';
-      b.setAttribute('aria-label', `${on ? 'Really delete' : 'Delete'} ${what}`);
+  /** What brings NAM models into the library. */
+  private fileEntries(): MenuEntry[] {
+    const category = 'NAM';
+    const load: MenuEntry = {
+      category,
+      name: 'Load a file…',
+      run: () => {
+        this.filePicker.click();
+      },
     };
-    arm(false);
-    b.title = `Delete ${what}`;
-    b.addEventListener('blur', () => {
-      arm(false);
-    });
-    b.addEventListener('click', () => {
-      if (!armed) {
-        arm(true);
-        return;
-      }
-      forget();
-      this.menu.querySelector('button')?.focus();
-    });
-    return b;
-  }
-
-  private openMenu(at: Point | null, screen: Point): void {
-    this.addAt = at;
-    this.buildMenu();
-    this.menu.showPopover();
-    const { width, height } = this.menu.getBoundingClientRect();
-    const fit = (v: number, size: number, room: number) =>
-      Math.max(8, Math.min(v, room - size - 8));
-    this.menu.style.left = `${fit(screen.x, width, window.innerWidth)}px`;
-    this.menu.style.top = `${fit(screen.y, height, window.innerHeight)}px`;
-    this.menu.querySelector<HTMLElement>('input, button')?.focus();
+    const { folder } = this.modelLibrary;
+    // With a cable selected, the model goes into it; the folder is for another time.
+    if (!folder || this.editor.selection.cable !== null) return [load];
+    const open: MenuEntry = {
+      category,
+      name: 'Open the folder',
+      title: folder.path(),
+      run: () => {
+        folder.open().catch((err: unknown) => {
+          this.say(messageOf(err), true);
+        });
+      },
+    };
+    const choose: MenuEntry = {
+      category,
+      name: 'Choose another folder…',
+      run: () => {
+        void (async () => {
+          try {
+            if (!(await folder.choose())) return;
+            await this.listModels();
+            this.say(`NAM models: ${this.models.length} in ${folder.path()}`);
+          } catch (err) {
+            this.say(messageOf(err), true);
+          }
+        })();
+      },
+    };
+    return [load, open, choose];
   }
 
   /** A place for a node near the middle of the view, below whatever is there. */
@@ -517,14 +495,4 @@ export class Rig {
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function has(e: HTMLElement, text: string): boolean {
-  return e.textContent.toLowerCase().includes(text);
-}
-
-function menuHead(text: string): HTMLElement {
-  const head = el('div', 'rig-menu-head');
-  head.textContent = text;
-  return head;
 }

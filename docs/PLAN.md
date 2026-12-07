@@ -234,6 +234,11 @@ from the amp's presets: the amp cannot show a rig, and neither it nor an older K
 damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
 default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
 
+The Add menu opens with a right click: on the canvas, or on a cable, to put a node into it. It
+also opens where a new cable is let go, and the node is then plugged in. It lists what fits
+there, as category and name, and a search finds either. A double click on a cable, or a plug
+dragged out of its jack, unplugs.
+
 Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
 Add menu has an empty one, with a cable right through it. What is dragged goes into the lane
 under the pointer; cables that would then cross the lane's edge come out. An open lane grows

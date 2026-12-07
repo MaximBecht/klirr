@@ -48,6 +48,10 @@ const FIT_MARGIN = 40;
 const MAGNET = 30;
 /** Pointer travel that makes a press a drag, in pixels. */
 const DRAG_START = 4;
+/** How near to a cable counts as on it, in pixels. */
+const NEAR = 10;
+/** How far the plus sign is from the end of the cable, in pixels. */
+const PLUS_GAP = 16;
 const CABLE_COLORS = 5;
 /** How long a cable swings after it was plugged in, in seconds. */
 const SWING_S = 0.9;
@@ -95,8 +99,11 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 export class RigCanvas {
   readonly element = el('div', 'rig-canvas');
-  /** Called to add a node at a point: in the rig, and where that is on the screen. */
-  onAdd: (at: Point, screen: Point) => void = () => undefined;
+  /**
+   * Called to add a node at a point: in the rig, and where that is on the screen. A new cable
+   * that the user let go of there waits for it, from the jack `plug`, until `letGo`.
+   */
+  onAdd: (at: Point, screen: Point, plug: End | null) => void = () => undefined;
   onZoom: (zoom: number) => void = () => undefined;
 
   private readonly world = el('div', 'rig-world');
@@ -104,12 +111,18 @@ export class RigCanvas {
   private readonly cableLayer = svg('svg', 'rig-cables');
   private readonly handLayer = svg('svg', 'rig-cables rig-cables--hand is-hidden');
   private readonly handPaths: SVGPathElement[];
+  /** At the end of the cable in the user's hand, where letting go of it adds a node. */
+  private readonly plus = svg('g', 'rig-plus');
   private readonly backLayer = el('div', 'rig-layer');
   private readonly frontLayer = el('div', 'rig-layer');
   private readonly faces = new Map<string, NodeFace>();
   private readonly lanes = new Map<string, LaneFace>();
   private readonly cables = new Map<string, CableView>();
   private drag: Drag | null = null;
+  /** The new cable that waits for a node to be added to its end. */
+  private waiting: CableDrag | null = null;
+  /** Whether the right button, going down, meant something else than to add a node. */
+  private rightUsed = false;
   private dragCount = 0;
   private pan: Point = { x: 0, y: 0 };
   private zoom = 1;
@@ -126,6 +139,12 @@ export class RigCanvas {
     this.element.setAttribute('aria-label', 'Rig canvas');
     this.box.hidden = true;
     this.handPaths = cablePaths(this.handLayer);
+    for (const name of ['edge', 'core']) {
+      const arms = svg('path', `rig-plus-${name}`);
+      arms.setAttribute('d', 'M-7 0H7M0 -7V7');
+      this.plus.append(arms);
+    }
+    this.handLayer.append(this.plus);
     this.world.append(this.backLayer, this.cableLayer, this.frontLayer);
     this.element.append(this.world, this.handLayer, this.box);
     this.bindPointer();
@@ -379,15 +398,16 @@ export class RigCanvas {
 
   /** The cable in the user's hand, and the jacks it can go to. */
   private renderHand(): void {
-    const drag = this.drag?.kind === 'cable' && this.drag.moved ? this.drag : null;
-    this.element.classList.toggle('is-patching', drag !== null);
+    const held = this.drag?.kind === 'cable' && this.drag.moved ? this.drag : null;
+    const drag = held ?? this.waiting;
+    this.element.classList.toggle('is-patching', held !== null);
     this.handLayer.classList.toggle('is-hidden', !drag);
     for (const jack of this.allJacks()) jack.classList.remove('is-candidate', 'is-target');
     if (!drag) return;
     const { graph: g, cat } = this.editor;
     const from = jackPosition(g, cat, drag.fixed);
     if (!from) return;
-    for (const { end } of visibleJacks(g, cat)) {
+    for (const { end } of held ? visibleJacks(g, cat) : []) {
       if (this.editor.canConnect(drag.fixed, end, drag.pulled)) {
         this.jack(end)?.classList.add('is-candidate');
       }
@@ -406,6 +426,14 @@ export class RigCanvas {
     const stereo = source !== undefined && channelsFrom(g, cat, source) === 2;
     this.handLayer.classList.toggle('is-stereo', stereo);
     for (const p of this.handPaths) p.setAttribute('d', d);
+
+    const adds = drag === this.waiting || this.dropOf(drag) === 'add';
+    this.plus.classList.toggle('is-hidden', !adds);
+    const beyond = (isSource ? PLUS_GAP : -PLUS_GAP) / this.zoom;
+    this.plus.setAttribute(
+      'transform',
+      `translate(${to.x + beyond} ${to.y}) scale(${1 / this.zoom})`,
+    );
   }
 
   private jack(end: End): HTMLButtonElement | undefined {
@@ -444,8 +472,15 @@ export class RigCanvas {
       if (ev.target instanceof Element && ev.target.closest('button')) return;
       const p = this.toWorld(this.local(ev));
       const lane = this.laneBarAt(p);
-      if (lane !== null) this.editor.toggleLane(lane);
-      else if (this.isBackground(p)) this.onAdd(p, { x: ev.clientX, y: ev.clientY });
+      const cable = this.cableOf(ev.target, p);
+      if (cable !== null) this.editor.disconnect(cable);
+      else if (lane !== null) this.editor.toggleLane(lane);
+      else if (this.isBackground(p)) this.onAdd(p, { x: ev.clientX, y: ev.clientY }, null);
+    });
+    e.addEventListener('contextmenu', (ev) => {
+      if (isField(ev.target)) return;
+      ev.preventDefault();
+      this.onRightClick(ev);
     });
     // A jack pressed from the keyboard (or by assistive technology).
     e.addEventListener('click', (ev) => {
@@ -491,22 +526,50 @@ export class RigCanvas {
     return lane && (lane.collapsed || p.y < lane.y + LANE_HEADER) ? lane.id : null;
   }
 
-  /** Whether there is nothing at `p`, or only the inside of an open lane. */
+  /** Whether there is nothing at `p`, or only a cable or the inside of an open lane. */
   private isBackground(p: Point): boolean {
     const { graph: g, cat } = this.editor;
-    const near = 10 / this.zoom;
     if (itemAt(g, cat, p)?.kind === 'node' || this.laneBarAt(p) !== null) return false;
-    return !jackAt(g, cat, p, 2 * near) && !cableNear(g, cat, p, near);
+    return !jackAt(g, cat, p, (2 * NEAR) / this.zoom);
+  }
+
+  /** The cable an event is on, or just beside, at `p`. */
+  private cableOf(target: EventTarget | null, p: Point): string | null {
+    const on = target instanceof Element && target.closest<SVGElement>('.rig-cable');
+    if (on && on.dataset.cable !== undefined) return on.dataset.cable;
+    const { graph: g, cat } = this.editor;
+    return this.isBackground(p) ? cableNear(g, cat, p, NEAR / this.zoom) : null;
+  }
+
+  /** Adds a node: into the cable that is there, or on the empty canvas. */
+  private onRightClick(e: MouseEvent): void {
+    const { drag } = this;
+    if (this.rightUsed) return;
+    // Where the left button (with Ctrl, on a Mac) or a long touch means the right one.
+    if (drag?.kind === 'box' || (drag?.kind === 'pan' && !drag.moved)) this.cancelDrag();
+    else if (drag) return;
+    const p = this.toWorld(this.local(e));
+    const cable = this.cableOf(e.target, p);
+    if (cable !== null) this.editor.selectCable(cable);
+    else if (this.isBackground(p)) this.editor.clearSelection();
+    else return;
+    this.onAdd(p, { x: e.clientX, y: e.clientY }, null);
   }
 
   private onDown(e: PointerEvent): void {
     const at = this.local(e);
+    this.rightUsed = false;
     if (this.drag?.kind === 'cable' && this.drag.loose) {
-      // The second click of click-to-plug.
+      // The second click of click-to-plug. With the right button, the cable goes away.
       e.preventDefault();
-      this.drag.at = this.toWorld(at);
-      this.aim(this.drag);
-      this.dropCable(this.drag);
+      if (e.button === 2) {
+        this.rightUsed = true;
+        this.cancelDrag();
+        return;
+      }
+      const drag = { ...this.drag, at: this.toWorld(at), loose: false };
+      this.aim(drag);
+      this.begin(e, drag);
       return;
     }
     if (this.drag) return;
@@ -641,7 +704,7 @@ export class RigCanvas {
         } else if (!drag.adding) this.editor.selectItems([drag.lead]);
         break;
       case 'cable':
-        if (drag.moved) this.dropCable(drag);
+        if (drag.moved) this.dropCable(drag, { x: e.clientX, y: e.clientY });
         else if (drag.pulled !== null) this.editor.selectCable(drag.pulled);
         else this.hold(drag);
         break;
@@ -705,14 +768,42 @@ export class RigCanvas {
     );
   }
 
-  private dropCable(drag: CableDrag): void {
-    this.drag = null;
+  /** What letting go of a cable does: plugs it in, takes it out, adds a node, or nothing. */
+  private dropOf(drag: CableDrag): End | 'unplug' | 'add' | 'out-of-reach' | null {
     const { graph: g, cat } = this.editor;
     // On a jack it cannot go to, the editor says why, and everything stays as it was.
     const on = drag.target ?? jackAt(g, cat, drag.at, MAGNET / 2 / this.zoom);
-    if (on && !sameEnd(on, drag.fixed)) this.editor.connect(drag.fixed, on, drag.pulled);
-    else if (drag.pulled !== null && !on) this.editor.disconnect(drag.pulled);
+    if (on) return sameEnd(on, drag.fixed) ? null : on;
+    if (drag.pulled !== null) return 'unplug';
+    const empty = itemAt(g, cat, drag.at)?.kind !== 'node' && this.laneBarAt(drag.at) === null;
+    if (!empty) return null;
+    return this.editor.canReach(drag.fixed, drag.at) ? 'add' : 'out-of-reach';
+  }
+
+  /** `screen` is where that is in the window, if it was with a pointer. */
+  private dropCable(drag: CableDrag, screen?: Point): void {
+    this.drag = null;
+    const drop = this.dropOf(drag);
+    if (drop === 'unplug') {
+      if (drag.pulled !== null) this.editor.disconnect(drag.pulled);
+    } else if (drop === 'add') {
+      if (screen) {
+        this.waiting = drag;
+        this.onAdd(drag.at, screen, drag.fixed);
+      }
+    } else if (drop === 'out-of-reach') {
+      this.editor.refuse('scope');
+    } else if (drop) {
+      this.editor.connect(drag.fixed, drop, drag.pulled);
+    }
     this.render();
+  }
+
+  /** Drops the cable that waits for a node. */
+  letGo(): void {
+    if (!this.waiting) return;
+    this.waiting = null;
+    this.renderHand();
   }
 
   private cancelDrag(): void {

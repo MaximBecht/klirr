@@ -676,13 +676,14 @@ test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }
   await other.locator('.rig-cable').first().locator('.rig-cable-hit').click({ force: true });
   await other.getByRole('button', { name: '+ ADD' }).click();
   const menu = other.getByRole('group', { name: 'Add a node' });
-  await menu.getByRole('button', { name: 'Front', exact: true }).click();
+  await menu.getByRole('row', { name: 'Lane Front' }).click();
   await expect(lane(other, 'Front')).toHaveCount(1);
   await expect(other.locator('.rig-node.is-unplugged')).toHaveCount(0);
   await expect(other.locator('.rig-cable')).toHaveCount(10);
 
   // Deleted from the library, it stays in the rig.
   await other.getByRole('button', { name: '+ ADD' }).click();
+  await menu.getByRole('row', { name: 'Lane Front' }).hover();
   await menu.getByRole('button', { name: 'Delete saved lane Front' }).click();
   await menu.getByRole('button', { name: 'Really delete saved lane Front' }).click();
   await expect(menu.getByText('Front')).toHaveCount(0);
@@ -724,6 +725,111 @@ test('the browser never gets Ctrl+G, which would open its search', async ({ app:
   await page.keyboard.press('Control+g');
   await expect(lanes).toHaveCount(1);
   expect(await leaked()).toBe(0);
+});
+
+test('the Add menu opens on the canvas, on a cable and where a cable is let go', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  const menu = page.getByRole('group', { name: 'Add a node' });
+  const field = menu.getByRole('combobox');
+  const rows = menu.getByRole('row');
+  const on = menu.locator('.rig-menu-row.is-on');
+  const cables = page.locator('.rig-cable');
+  const plus = page.locator('.rig-plus');
+  const output = node(page, 'Output');
+  const box = await output.boundingBox();
+  const canvas = await page.locator('.rig-canvas').boundingBox();
+  if (!box || !canvas) throw new Error('not on the page');
+  const empty = { x: box.x + box.width + 80, y: box.y + 40 };
+
+  // A double click unplugs a cable; a plug dragged out of its jack does too, with no menu.
+  await cables.nth(4).locator('.rig-cable-hit').dblclick({ force: true });
+  await expect(cables).toHaveCount(5);
+  await expect(output).toHaveClass(/is-unplugged/);
+  await page.keyboard.press('Control+z');
+  await drag(page, jackOf(page, 'Output', 'in'), output, 120);
+  await expect(cables).toHaveCount(5);
+  await expect(menu).toBeHidden();
+
+  // A new cable has a plus where letting go of it opens the menu. A click beside the menu
+  // drops the cable.
+  const out = await jackOf(page, 'Reverb', 'out').boundingBox();
+  if (!out) throw new Error('not on the page');
+  const pull = async () => {
+    await page.mouse.move(out.x + out.width / 2, out.y + out.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    await expect(plus).toBeHidden(); // on a node
+    await page.mouse.move(empty.x, empty.y, { steps: 4 });
+    await expect(plus).toBeVisible();
+    await page.mouse.up();
+    await expect(field).toBeFocused();
+    await expect(plus).toBeVisible();
+  };
+  await pull();
+  await expect(rows.filter({ hasText: 'Output' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'Input' })).toHaveCount(0); // nothing to plug into
+  await page.mouse.click(canvas.x + 20, canvas.y + canvas.height - 20);
+  await expect(menu).toBeHidden();
+  await expect(plus).toBeHidden();
+  await expect(cables).toHaveCount(5);
+
+  // Chosen with the keyboard, the node is plugged in, in one step.
+  await pull();
+  await field.fill('ped eq');
+  await expect(rows).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(node(page, 'EQ')).toBeVisible();
+  await expect(cables).toHaveCount(6);
+  await page.keyboard.press('Control+z');
+  await expect(node(page, 'EQ')).toHaveCount(0);
+  await expect(cables).toHaveCount(5);
+
+  // On the empty canvas, with the right button: everything is there.
+  await page.mouse.click(empty.x, empty.y, { button: 'right' });
+  await expect(rows.filter({ hasText: 'Input' })).toHaveCount(1);
+  await field.fill('zzz');
+  await expect(rows).toHaveCount(0);
+  await expect(menu.getByRole('status')).toHaveText('Nothing found');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+
+  // On a cable: into it. The highlight moves with the arrow keys and the wheel.
+  await cables.first().locator('.rig-cable-hit').click({ button: 'right', force: true });
+  await expect(rows.filter({ hasText: 'Output' })).toHaveCount(0);
+  await expect(on).toContainText('Noise Gate');
+  await page.keyboard.press('ArrowDown');
+  await expect(on).toContainText('Delay');
+  await page.mouse.wheel(0, 100);
+  await expect(on).toContainText('Reverb');
+  await page.mouse.wheel(0, 100);
+  await expect(on).toContainText('EQ');
+  await page.keyboard.press('Enter');
+  await expect(node(page, 'EQ')).toBeVisible();
+  await expect(cables).toHaveCount(6);
+});
+
+test('the Add menu stays inside a low window, and scrolls', async ({ app: page }) => {
+  await page.setViewportSize({ width: 1280, height: 320 });
+  await openRig(page);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  const menu = page.getByRole('group', { name: 'Add a node' });
+  const frame = menu.locator('.rig-menu-frame');
+  const box = await menu.boundingBox();
+  if (!box) throw new Error('not on the page');
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(320);
+  await expect(frame).toHaveClass(/has-below/);
+  await expect(frame).not.toHaveClass(/has-above/);
+  const last = menu.getByRole('row').last();
+  await expect(last).not.toBeInViewport();
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(last).toHaveClass(/is-on/);
+  await expect(frame).toHaveClass(/has-above/);
+  await expect(frame).not.toHaveClass(/has-below/);
 });
 
 /** A made-up NAM model (no capture of any gear) that plays its input `gain` times as loud. */
@@ -817,6 +923,7 @@ test('NAM models are loaded, played and kept', async ({ app: page }) => {
 
   // Deleted, it leaves a gap in the rig, which says what was there.
   await add.click();
+  await menu.getByRole('combobox').fill('nam loud');
   await menu.getByRole('button', { name: 'Delete NAM model Loud Amp' }).click();
   await menu.getByRole('button', { name: 'Really delete NAM model Loud Amp' }).click();
   await expect(status).toHaveText('NAM model deleted: Loud Amp');
