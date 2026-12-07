@@ -233,6 +233,7 @@ fn thread_main(
     messages: &mpsc::Sender<Message>,
     core: &mpsc::Receiver<Core>,
 ) {
+    // Never closed again: that takes unsafe code, and only lets Windows unload the COM library.
     if wasapi::initialize_mta().is_err() {
         let _ = messages.send(Message::Failed("could not initialise COM".to_owned()));
         return;
@@ -253,8 +254,6 @@ fn thread_main(
         // Nobody listens once the streams run; then the error shows as a stalled stream.
         let _ = messages.send(Message::Failed(e));
     }
-    // Every COM object of this thread lived in the closure and is released by now.
-    wasapi::deinitialize();
 }
 
 /// The HRESULT inside a WASAPI error, if it carries one.
@@ -718,7 +717,8 @@ impl FillTarget {
     }
 }
 
-/// Runs `f` on a new thread with COM set up the way this module needs it.
+/// Runs `f` on a new thread with COM set up the way this module needs it (and left so, as in
+/// `thread_main`).
 fn on_com_thread<T: Send + 'static, E: std::fmt::Display>(
     f: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, Box<dyn Error>> {
@@ -726,9 +726,7 @@ fn on_com_thread<T: Send + 'static, E: std::fmt::Display>(
         if wasapi::initialize_mta().is_err() {
             return Err("could not initialise COM".to_owned());
         }
-        let result = f().map_err(|e| e.to_string());
-        wasapi::deinitialize();
-        result
+        f().map_err(|e| e.to_string())
     });
     match thread.join() {
         Ok(result) => Ok(result?),
