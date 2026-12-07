@@ -13,7 +13,7 @@ publish = false
 # The same asio-sys cpal uses (`links = "asio"` allows only one): its library holds the
 # ASIO SDK, whose `ASIOControlPanel` this crate calls.
 asio-sys = { version = "0.4", optional = true }
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_UI_WindowsAndMessaging",
