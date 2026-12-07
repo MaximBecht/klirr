@@ -46,6 +46,7 @@ fn rig(nodes: &[String], cables: &[String]) -> Rig {
     );
     rig.install(control.compile_json(&json).unwrap());
     rig.reset();
+    render(&mut rig, &vec![0.0; secs(0.01)]); // delays and reverbs are past fading in
     rig
 }
 
