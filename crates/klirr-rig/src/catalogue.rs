@@ -52,6 +52,8 @@ pub enum NodeKind {
     Level,
     /// Analyzer: the frequencies in the signal.
     Spectrum,
+    /// Analyzer: how the left and right side differ.
+    Stereo,
     /// Device output: level, meter.
     Output,
     /// Neural Amp Modeler model. Not one node type but one for each model ([`NAM_PREFIX`] then
@@ -192,7 +194,7 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Input,
         Self::Gate,
         Self::Compressor,
@@ -210,6 +212,7 @@ impl NodeKind {
         Self::LeftRightJoin,
         Self::Level,
         Self::Spectrum,
+        Self::Stereo,
         Self::Output,
     ];
 
@@ -233,6 +236,7 @@ impl NodeKind {
             Self::LeftRightJoin => "lr_join",
             Self::Level => "level",
             Self::Spectrum => "spectrum",
+            Self::Stereo => "stereo",
             Self::Output => "output",
             Self::Nam => "nam",
         }
@@ -263,6 +267,7 @@ impl NodeKind {
             Self::LeftRightJoin => "Left/Right Join",
             Self::Level => "Level",
             Self::Spectrum => "Spectrum",
+            Self::Stereo => "Stereo",
             Self::Output => "Output",
             Self::Nam => "NAM Model",
         }
@@ -286,7 +291,7 @@ impl NodeKind {
             Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
                 Category::Utility
             }
-            Self::Level | Self::Spectrum => Category::Analyzer,
+            Self::Level | Self::Spectrum | Self::Stereo => Category::Analyzer,
         }
     }
 
@@ -305,7 +310,8 @@ impl NodeKind {
             | Self::Eq
             | Self::Split
             | Self::Level
-            | Self::Spectrum => &[STEREO],
+            | Self::Spectrum
+            | Self::Stereo => &[STEREO],
             Self::Overdrive
             | Self::Amp
             | Self::Cab
@@ -396,7 +402,8 @@ impl NodeKind {
             | Self::Reverb
             | Self::Eq
             | Self::Level
-            | Self::Spectrum => {
+            | Self::Spectrum
+            | Self::Stereo => {
                 vec![PortSpec::input("in", ch), PortSpec::output("out", ch)]
             }
             Self::Split => vec![
@@ -497,7 +504,11 @@ impl NodeKind {
                         .map(|name| plain(name, -1.0, 1.0, 0.0, "")),
                 )
                 .collect(),
-            Self::LeftRightSplit | Self::LeftRightJoin | Self::Level | Self::Spectrum => Vec::new(),
+            Self::LeftRightSplit
+            | Self::LeftRightJoin
+            | Self::Level
+            | Self::Spectrum
+            | Self::Stereo => Vec::new(),
             Self::Output => vec![level("level_db", 0.0)],
             Self::Nam => vec![
                 plain("input_db", -24.0, 24.0, 0.0, "dB"),

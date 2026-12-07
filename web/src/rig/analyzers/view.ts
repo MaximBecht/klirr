@@ -9,9 +9,9 @@ import { FLOOR_DB, levelBetween, SpectrumAnalysis } from './spectrum';
 
 /** How often the figures below a picture change, in ms: more often could not be read. */
 const READOUT_MS = 150;
-const LABEL_FONT = '8px "Share Tech Mono", monospace';
+export const LABEL_FONT = '8px "Share Tech Mono", monospace';
 
-const COLOR = {
+export const COLOR = {
   grid: '#ffffff14',
   strong: '#ffffff38',
   label: '#8a8a98',
@@ -19,22 +19,33 @@ const COLOR = {
   line: '#ff9d20',
   held: '#8b8b9a',
   pointer: '#f0f0fa',
-  hum: '#ff6060',
+  alert: '#ff6060',
   track: '#ffffff0d',
+  dots: '#ff9d2099',
 } as const;
 
-type XY = readonly [x: number, y: number];
+export type XY = readonly [x: number, y: number];
 
-export abstract class AnalyzerView {
+/** What works out what a picture shows. */
+export interface Analysis {
+  /** Takes samples in, channel by channel. */
+  hear: (channels: readonly Float32Array[]) => void;
+}
+
+export abstract class AnalyzerView<A extends Analysis = Analysis> {
   readonly picture = el('canvas', 'rig-picture');
   /** The figures below the picture. */
   readonly readout = el('span', 'rig-readout');
   private readonly ctx = this.picture.getContext('2d');
   private readoutAt = -Infinity;
+  /** Null as long as there is no signal. */
+  protected analysis: A | null = null;
+  private sampleRate = 0;
 
   constructor(
     label: string,
     protected readonly size: Size,
+    private readonly analyse: (sampleRate: number) => A,
   ) {
     // Sharp also when the rig is zoomed in.
     const scale = 2 * Math.max(1, window.devicePixelRatio);
@@ -49,9 +60,19 @@ export abstract class AnalyzerView {
   }
 
   /** Takes samples in, channel by channel. */
-  abstract hear(channels: readonly Float32Array[], sampleRate: number): void;
+  hear(channels: readonly Float32Array[], sampleRate: number): void {
+    if (!this.analysis || sampleRate !== this.sampleRate) {
+      this.analysis = this.analyse(sampleRate);
+      this.sampleRate = sampleRate;
+    }
+    this.analysis.hear(channels);
+  }
+
   /** Forgets everything: there is no signal any more. */
-  abstract clear(): void;
+  clear(): void {
+    this.analysis = null;
+  }
+
   protected abstract paint(c: CanvasRenderingContext2D): void;
   /** Fills in the figures. */
   protected abstract read(): void;
@@ -100,7 +121,7 @@ function drawScale(c: CanvasRenderingContext2D, w: number, h: number, range: Ran
   }
 }
 
-function stroke(c: CanvasRenderingContext2D, color: string, points: readonly XY[]): void {
+export function stroke(c: CanvasRenderingContext2D, color: string, points: readonly XY[]): void {
   c.strokeStyle = color;
   c.lineWidth = 1;
   c.beginPath();
@@ -125,24 +146,9 @@ const LEVEL_RANGE: Range = { top: 12, bottom: -60 };
 const BAR_W = 7;
 const BAR_GAP = 3;
 
-export class LevelView extends AnalyzerView {
-  private analysis: LevelAnalysis | null = null;
-  private sampleRate = 0;
-
+export class LevelView extends AnalyzerView<LevelAnalysis> {
   constructor(size: Size) {
-    super(`Level over the last ${HISTORY_S} seconds`, size);
-  }
-
-  hear(channels: readonly Float32Array[], sampleRate: number): void {
-    if (!this.analysis || sampleRate !== this.sampleRate) {
-      this.analysis = new LevelAnalysis(sampleRate);
-      this.sampleRate = sampleRate;
-    }
-    this.analysis.hear(channels);
-  }
-
-  clear(): void {
-    this.analysis = null;
+    super(`Level over the last ${HISTORY_S} seconds`, size, (rate) => new LevelAnalysis(rate));
   }
 
   protected paint(c: CanvasRenderingContext2D): void {
@@ -187,16 +193,14 @@ const QUIET_DB = -80;
 /** Multiples of the mains frequency that are marked when there is hum. */
 const HUM_LINES = 6;
 
-export class SpectrumView extends AnalyzerView {
-  private analysis: SpectrumAnalysis | null = null;
-  private sampleRate = 0;
+export class SpectrumView extends AnalyzerView<SpectrumAnalysis> {
   /** Where the pointer is on the picture; null when it is elsewhere. */
   private pointerX: number | null = null;
   private readonly figures = el('span');
-  private readonly humNote = el('span', 'rig-hum');
+  private readonly humNote = el('span', 'rig-alert');
 
   constructor(size: Size) {
-    super('Spectrum: how strong each frequency is', size);
+    super('Spectrum: how strong each frequency is', size, (rate) => new SpectrumAnalysis(rate));
     this.humNote.title = 'Electrical hum from the mains, picked up by the guitar or its cable';
     this.readout.append(this.figures, this.humNote);
     this.picture.addEventListener('pointermove', (e) => {
@@ -209,18 +213,6 @@ export class SpectrumView extends AnalyzerView {
       this.pointerX = null;
       this.redraw();
     });
-  }
-
-  hear(channels: readonly Float32Array[], sampleRate: number): void {
-    if (!this.analysis || sampleRate !== this.sampleRate) {
-      this.analysis = new SpectrumAnalysis(sampleRate);
-      this.sampleRate = sampleRate;
-    }
-    this.analysis.hear(channels);
-  }
-
-  clear(): void {
-    this.analysis = null;
   }
 
   private x(hz: number): number {
@@ -258,7 +250,7 @@ export class SpectrumView extends AnalyzerView {
       stroke(c, COLOR.line, now);
       if (a.hum !== null) {
         c.setLineDash([2, 3]);
-        for (let k = 1; k <= HUM_LINES; k++) upright(COLOR.hum, this.x(k * a.hum));
+        for (let k = 1; k <= HUM_LINES; k++) upright(COLOR.alert, this.x(k * a.hum));
         c.setLineDash([]);
       }
     }

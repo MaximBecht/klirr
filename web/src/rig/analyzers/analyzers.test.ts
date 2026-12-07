@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HISTORY_S, LevelAnalysis, STEPS } from './level';
 import { FLOOR_DB, levelBetween, SpectrumAnalysis } from './spectrum';
+import { StereoAnalysis } from './stereo';
 
 const SR = 48000;
 const db = (linear: number) => 20 * Math.log10(linear);
@@ -159,5 +160,61 @@ describe('spectrum', () => {
       const chord = [...harmonics(pitch(midi)), ...harmonics(pitch(midi + 7))];
       expect(analysed([sines(2, chord)]).hum, `chord ${midi}`).toBeNull();
     }
+  });
+});
+
+describe('stereo', () => {
+  const reading = (...channels: Float32Array[]) => {
+    const a = new StereoAnalysis(SR);
+    feed(a, channels);
+    return a.reading;
+  };
+  const tone = sines(3, [[220, 0.2]]);
+  const scaled = (by: number) => tone.map((v) => v * by);
+
+  it('tells the same on both sides from what cancels out', () => {
+    for (const same of [reading(tone, tone), reading(tone)]) {
+      expect(same?.likeness).toBeCloseTo(1, 5);
+      expect(same?.balance).toBeCloseTo(0, 5);
+      expect(same?.mono).toBeCloseTo(0, 5);
+    }
+    const opposite = reading(tone, scaled(-1));
+    expect(opposite?.likeness).toBeCloseTo(-1, 5);
+    expect(opposite?.mono).toBeLessThan(-60);
+    const different = reading(tone, sines(3, [[311, 0.2]]));
+    expect(different?.likeness).toBeCloseTo(0, 1);
+    expect(different?.mono).toBeCloseTo(-3, 0);
+  });
+
+  it('finds the louder side', () => {
+    expect(reading(tone, scaled(0.5))?.balance).toBeCloseTo(-6.02, 1);
+    expect(reading(scaled(0.1), tone)?.balance).toBeCloseTo(20, 1);
+    const left = reading(tone, scaled(0));
+    expect(left?.balance).toBe(-Infinity);
+    expect(left?.likeness).toBe(0);
+    expect(left?.mono).toBeCloseTo(-3.01, 1);
+  });
+
+  it('has nothing to say about silence', () => {
+    expect(reading(new Float32Array(SR), new Float32Array(SR))).toBeNull();
+    expect(reading(tone.map((v) => v * 1e-5))).toBeNull();
+  });
+
+  it('keeps the last of the signal for the picture, at any sample rate', () => {
+    for (const sr of [44100, 48000, 96000, 192000]) {
+      const a = new StereoAnalysis(sr);
+      feed(a, [new Float32Array(sr).fill(0.5), new Float32Array(sr).fill(-0.25)]);
+      expect(a.trace.map((t) => t.every((v) => v === t[0]))).toEqual([true, true]);
+      expect(a.trace.map((t) => t[0])).toEqual([0.5, -0.25]);
+      expect(a.trace[0].length).toBeLessThan(2500);
+      expect(a.peak).toBeCloseTo(0.5, 1);
+    }
+  });
+
+  it('takes no harm from broken samples', () => {
+    const a = new StereoAnalysis(SR);
+    a.hear([Float32Array.of(NaN, 0.5), Float32Array.of(0.5, Infinity)]);
+    feed(a, [tone, tone]);
+    expect(a.reading?.likeness).toBeGreaterThan(0.99);
   });
 });

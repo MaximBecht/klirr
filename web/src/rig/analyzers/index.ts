@@ -2,6 +2,7 @@
 
 import type { Tap } from '../../audio/types';
 import type { Graph, GraphNode } from '../../graph';
+import { StereoView } from './stereo-view';
 import { LevelView, SpectrumView, type AnalyzerView } from './view';
 
 /** After this long without a signal, a picture goes blank, in ms. */
@@ -10,6 +11,7 @@ const SILENT_MS = 1000;
 const VIEWS: Readonly<Record<string, () => AnalyzerView>> = {
   level: () => new LevelView({ w: 208, h: 112 }),
   spectrum: () => new SpectrumView({ w: 304, h: 144 }),
+  stereo: () => new StereoView({ w: 272, h: 144 }),
 };
 
 interface Entry {

@@ -437,24 +437,27 @@ async function sideDifference(page: Page): Promise<number> {
   }, LOOP_MS);
 }
 
+/** Puts a node into the cable that goes by the name `cable`, and tidies up. */
+async function addTo(page: Page, cable: string, name: string): Promise<void> {
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  for (const c of await page.locator('.rig-cable-hit').all()) {
+    await c.click({ force: true });
+    if ((await inspector.textContent())?.includes(cable)) break;
+  }
+  await expect(inspector).toContainText(cable);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText(name, { exact: true }).click();
+  await page.getByRole('button', { name: 'TIDY UP' }).click();
+  await expect(node(page, name)).not.toHaveClass(/is-unplugged/);
+}
+
 test('the pedals play', async ({ app: page }) => {
   await openRig(page);
   const inspector = page.getByRole('group', { name: 'Selection' });
-  const addTo = async (cable: string, pedal: string) => {
-    for (const c of await page.locator('.rig-cable-hit').all()) {
-      await c.click({ force: true });
-      if ((await inspector.textContent())?.includes(cable)) break;
-    }
-    await expect(inspector).toContainText(cable);
-    await page.getByRole('button', { name: '+ ADD' }).click();
-    await page.getByRole('group', { name: 'Add a node' }).getByText(pedal).click();
-    await page.getByRole('button', { name: 'TIDY UP' }).click();
-    await expect(node(page, pedal)).not.toHaveClass(/is-unplugged/);
-  };
-  await addTo('Noise Gate Out → Amp In', 'Compressor');
-  await addTo('Compressor Out → Amp In', 'Overdrive');
-  await addTo('Reverb Out → Output In', 'Chorus');
-  await addTo('Chorus Out → Output In', 'Tremolo');
+  await addTo(page, 'Noise Gate Out → Amp In', 'Compressor');
+  await addTo(page, 'Compressor Out → Amp In', 'Overdrive');
+  await addTo(page, 'Reverb Out → Output In', 'Chorus');
+  await addTo(page, 'Chorus Out → Output In', 'Tremolo');
 
   await engage(page);
   const playing = await measure(page, LOOP_MS);
@@ -532,6 +535,23 @@ test('analyzers show the signal, freeze, and leave the sound alone', async ({ ap
   await page.locator('#stop').click();
   await expect(level.locator('.rig-readout')).toHaveText('PEAK –  AVG –');
   expect(await picture(spectrum)).toBe(frozen);
+});
+
+test('the stereo analyzer finds the louder side', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Reverb Out → Output In', 'Mixer');
+  await addTo(page, 'Mixer Out → Output In', 'Stereo');
+  const readout = node(page, 'Stereo').locator('.rig-readout');
+  await engage(page);
+  await expect(readout).toHaveText('CENTERED0.0 dB IN MONO');
+  await node(page, 'Mixer').locator('.rig-title').click();
+  const pan = page.getByRole('group', { name: 'Selection' }).getByLabel('Pan 1');
+  await pan.fill('-50');
+  await pan.press('Enter');
+  await expect(readout).toHaveText(/^LEFT 6\.\d dB LOUDER−0\.\d dB IN MONO$/);
+  await pan.fill('-100');
+  await pan.press('Enter');
+  await expect(readout).toHaveText('LEFT ONLY−3.0 dB IN MONO', { timeout: 15_000 });
 });
 
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {

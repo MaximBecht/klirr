@@ -104,7 +104,7 @@ pub(crate) fn build(
         }),
         NodeKind::LeftRightSplit => Box::new(LeftRightSplitNode),
         NodeKind::LeftRightJoin => Box::new(LeftRightJoinNode),
-        NodeKind::Level | NodeKind::Spectrum => Box::new(AnalyzerNode::new(ch)),
+        NodeKind::Level | NodeKind::Spectrum | NodeKind::Stereo => Box::new(AnalyzerNode::new(ch)),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
         NodeKind::Nam => unreachable!("built from its model"),
     }

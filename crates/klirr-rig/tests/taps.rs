@@ -80,6 +80,7 @@ fn analyzers_leave_the_sound_as_it_is() {
         ("level", "level", "{}"),
         ("d", "reverb", stereo),
         ("spectrum", "spectrum", stereo),
+        ("stereo", "stereo", stereo),
     ]);
     assert_eq!(plain.latency_samples(), watched.latency_samples());
     let x = tone(9600);

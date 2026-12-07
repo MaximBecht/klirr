@@ -266,7 +266,7 @@
   color: var(--text);
   white-space: pre;
 }
-.rig-hum {
+.rig-alert {
   color: var(--red-glow);
 }
 .rig-footswitch {

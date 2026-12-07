@@ -284,9 +284,11 @@ past it. The amp view plays the default rig, which is mono.
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
 *Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
 how strong each frequency is, with the recent peaks held, the frequency and note under the
-pointer, and a mark on mains hum. They become mono or stereo by themselves, as the cable into
-them is, so plugging one in never changes the sound. Where other nodes have a bypass they have
-*Freeze*, which keeps the picture while the sound goes on. One that is unplugged shows nothing.
+pointer, and a mark on mains hum. *Stereo* has the left side drawn against the right, which of
+them is louder, and how much of the sound is lost when both are played as one. They become mono
+or stereo by themselves, as the cable into them is, so plugging one in never changes the sound.
+Where other nodes have a bypass they have *Freeze*, which keeps the picture while the sound goes
+on. One that is unplugged shows nothing.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
@@ -316,8 +318,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `amp`, `cab`,
   `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
   `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and right to
-  stereo), the analyzers `level` and `spectrum`, `output`. Configuration (`stereo`, `channel`,
-  `inputs`) changes a node's shape and rebuilds it; parameters only change its sound.
+  stereo), the analyzers `level`, `spectrum` and `stereo`, `output`. Configuration (`stereo`,
+  `channel`, `inputs`) changes a node's shape and rebuilds it; parameters only change its sound.
   `catalogue_json()` exports the table for the web UI to mirror (`web/src/rig/catalogue.ts`; a
   Vitest test checks it against the real wasm). Amp and cabinet are mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,

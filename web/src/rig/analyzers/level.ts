@@ -1,5 +1,7 @@
 // What the Level analyzer shows: how loud the signal is now, and was lately.
 
+import { finite } from './samples';
+
 /** How far back the graph goes, in seconds. */
 export const HISTORY_S = 10;
 /** The steps it goes back in. */
@@ -68,8 +70,4 @@ export class LevelAnalysis {
     this.stepPeak = 0;
     this.stepFrames -= this.framesPerStep;
   }
-}
-
-function finite(v: number | undefined): number {
-  return v !== undefined && Number.isFinite(v) ? v : 0;
 }
