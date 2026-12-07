@@ -49,6 +49,7 @@ fn rig(lane: &[(&str, &str)], switched: bool) -> (Rig, RigControl) {
     );
     rig.install(control.compile_json(&json).unwrap());
     rig.reset();
+    render(&mut rig, &vec![0.0; ms(10)]); // delays are past fading in
     (rig, control)
 }
 

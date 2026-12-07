@@ -79,6 +79,36 @@ impl Smoothed {
     }
 }
 
+/// A gain that rises from 0 to 1 once, for what goes into an empty delay line. Without it, the
+/// line would start to give it back in the middle of a wave: a click.
+#[derive(Clone, Debug)]
+pub struct FadeIn {
+    position: f32,
+    step: f32,
+}
+
+impl FadeIn {
+    /// Creates a fade that is about to start and takes `time_ms`.
+    pub fn new(time_ms: f32, sample_rate: f32) -> Self {
+        Self {
+            position: 0.0,
+            step: 1.0 / (time_ms / 1000.0 * sample_rate).max(1.0),
+        }
+    }
+
+    /// Starts again from 0.
+    pub fn restart(&mut self) {
+        self.position = 0.0;
+    }
+
+    /// Advances one sample and returns the gain: without corners, and exactly 1 in the end.
+    #[inline]
+    pub fn tick(&mut self) -> f32 {
+        self.position = (self.position + self.step).min(1.0);
+        self.position * self.position * (3.0 - 2.0 * self.position)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +124,22 @@ mod tests {
         }
         assert!(s.is_settled());
         assert_eq!(s.value(), 1.0);
+    }
+
+    #[test]
+    fn fades_in_to_exactly_one() {
+        let mut fade = FadeIn::new(5.0, 48_000.0);
+        for _ in 0..2 {
+            let mut last = 0.0;
+            for _ in 0..239 {
+                let gain = fade.tick();
+                assert!(gain > last && gain - last < 0.007, "{last}, {gain}");
+                last = gain;
+            }
+            fade.tick();
+            assert_eq!([fade.tick(), fade.tick()], [1.0, 1.0]);
+            fade.restart();
+        }
     }
 
     #[test]
