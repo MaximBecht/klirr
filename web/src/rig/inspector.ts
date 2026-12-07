@@ -3,6 +3,7 @@
 import {
   activeParams,
   endInfo,
+  hasFootswitch,
   MAX_JACK_LABEL,
   MAX_LANE_NAME,
   signalChannels,
@@ -87,7 +88,7 @@ export class Inspector {
       node
         ? [node.id, node.type, node.config]
         : lane
-          ? [lane.id, lane.jacks.map((j) => j.id)]
+          ? [lane.id, lane.jacks.map((j) => j.id), lane.cutOff, this.canBypassLane(lane)]
           : [selection.nodes.size, selection.lanes.size, selection.cable],
     );
     if (key !== this.built) {
@@ -118,8 +119,13 @@ export class Inspector {
     return [hint('Select a node, a lane or a cable to see its settings.')];
   }
 
-  private forLane({ id, jacks }: Lane): HTMLElement[] {
+  private canBypassLane(lane: Lane): boolean {
+    return hasFootswitch(this.editor.graph, this.editor.cat, lane);
+  }
+
+  private forLane(lane: Lane): HTMLElement[] {
     const { editor } = this;
+    const { id, jacks } = lane;
     const head = title('', 'Lane');
     const name = this.textField(
       MAX_LANE_NAME,
@@ -150,6 +156,21 @@ export class Inspector {
       const pair = el('div', 'rig-jack-field');
       pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
       out.push(pair);
+    }
+    if (this.canBypassLane(lane)) {
+      const menu = select(
+        [
+          ['ring', 'Ring out'],
+          ['cut', 'Cut off'],
+        ],
+        lane.cutOff ? 'cut' : 'ring',
+        (v) => {
+          editor.setCutOff(id, v === 'cut');
+        },
+      );
+      menu.title =
+        'What echoes in the lane do when it is bypassed. Cut off, it also takes no computing time.';
+      out.push(field('When bypassed', menu));
     }
     const spare = button('REMOVE UNUSED JACKS', () => {
       editor.removeSpareJacks(id);
@@ -189,7 +210,20 @@ export class Inspector {
       save,
       this.ungroupButton(),
     );
+    if (this.canBypassLane(lane)) actions.prepend(this.bypassButton(id, 'BYPASS'));
     return [...out, actions];
+  }
+
+  private bypassButton(id: string, label: string): HTMLButtonElement {
+    const b = button(label, () => {
+      this.editor.toggleBypass(id);
+    });
+    this.refresh.push((g) => {
+      const bypass = (g.nodes[id] ?? g.lanes[id])?.bypass === true;
+      b.setAttribute('aria-pressed', String(bypass));
+      b.classList.toggle('active', bypass);
+    });
+    return b;
   }
 
   /** A field for a name that must not be empty. */
@@ -296,15 +330,8 @@ export class Inspector {
     if (about !== undefined) out.push(hint(about));
     const actions = this.actions();
     if (canBypass(def)) {
-      const b = button(def.category === 'analyzer' ? 'FREEZE' : 'BYPASS', () => {
-        this.editor.toggleBypass(n.id);
-      });
-      this.refresh.push((g) => {
-        const bypass = g.nodes[n.id]?.bypass === true;
-        b.setAttribute('aria-pressed', String(bypass));
-        b.classList.toggle('active', bypass);
-      });
-      actions.prepend(b);
+      const label = def.category === 'analyzer' ? 'FREEZE' : 'BYPASS';
+      actions.prepend(this.bypassButton(n.id, label));
     }
     return [...out, actions];
   }

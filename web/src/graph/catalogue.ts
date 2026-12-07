@@ -66,10 +66,30 @@ export function activeParams(def: NodeTypeDef, config: Config): ParamDef[] {
   return def.params.filter((p) => p.when?.(config) ?? true);
 }
 
+/** The node types that switch a lane on and off in the engine (see footswitch.ts). */
+export interface LaneSwitch {
+  /** Sends what comes into the lane through it or past it: the type, its jacks, its position. */
+  split: {
+    type: string;
+    input: string;
+    lane: string;
+    past: string;
+    params: (on: boolean) => Readonly<Record<string, number>>;
+  };
+  /** Brings both ways together again. */
+  join: { type: string; lane: string; past: string; output: string };
+  /** The config that makes either mono or stereo. */
+  config: (stereo: boolean) => Config;
+}
+
 export class Catalogue {
   private readonly types = new Map<string, NodeTypeDef>();
 
-  constructor(defs: readonly NodeTypeDef[] = []) {
+  constructor(
+    defs: readonly NodeTypeDef[] = [],
+    /** Without it, no lane has a footswitch. */
+    readonly laneSwitch: LaneSwitch | null = null,
+  ) {
     for (const d of defs) this.register(d);
   }
 

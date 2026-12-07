@@ -54,6 +54,11 @@ export function time(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
+/** A slow rate, e.g. "0.80 Hz" or "5.0 Hz". */
+export function rate(hz: number): string {
+  return `${hz.toFixed(hz < 1 ? 2 : 1)} Hz`;
+}
+
 /** A linear peak level as dBFS for display (−∞ for silence). */
 export function peakDb(linear: number): number {
   return linear > 0 ? 20 * Math.log10(linear) : -Infinity;

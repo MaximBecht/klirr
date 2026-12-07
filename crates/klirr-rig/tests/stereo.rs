@@ -203,6 +203,58 @@ fn ping_pong_dies_out_and_switches_without_a_click() {
     assert!(peak(&l[end..]).max(peak(&r[end..])) < 1e-3);
 }
 
+/// A mono guitar comes out of a stereo chorus wide, and out of a mono one in the middle.
+#[test]
+fn a_stereo_chorus_is_wide() {
+    let input = noise(secs(1.0));
+    let params = r#"{ "depth": 1 }"#;
+    let [l, r] = render(
+        &mut chain(&[("c", "chorus", r#"{ "stereo": true }"#, params)]),
+        &input,
+    );
+    let side: Vec<f32> = l.iter().zip(&r).map(|(l, r)| l - r).collect();
+    assert!(energy(&side) > 0.1 * energy(&l));
+    let balance = energy(&l) / energy(&r);
+    assert!((0.7..1.4).contains(&balance), "balance {balance}");
+    let [mono, same] = render(&mut chain(&[("c", "chorus", "{}", params)]), &input);
+    assert!(mono == same);
+    assert!(l == mono, "the left side is the mono chorus");
+}
+
+#[test]
+fn a_stereo_tremolo_can_take_turns_between_the_sides() {
+    let tremolo = |auto_pan: u32| {
+        let params =
+            format!(r#"{{ "rate_hz": 2, "depth": 1, "wave": 1, "auto_pan": {auto_pan} }}"#);
+        chain(&[("t", "tremolo", r#"{ "stereo": true }"#, &params)])
+    };
+    let input = noise(secs(1.0));
+    let [l, r] = render(&mut tremolo(0), &input);
+    assert!(l == r, "together");
+    // At 2 Hz the sides swap after 125 ms, and then every 250 ms.
+    let [l, r] = render(&mut tremolo(1), &input);
+    for (at, loud, quiet) in [(0.25, &r, &l), (0.5, &l, &r), (0.75, &r, &l)] {
+        let part = secs(at - 0.1)..secs(at + 0.1);
+        assert!(energy(&loud[part.clone()]) > 1.0, "{at} s");
+        assert!(energy(&quiet[part]) < 1e-6, "{at} s");
+    }
+}
+
+#[test]
+fn a_stereo_compressor_turns_both_sides_down_together() {
+    let mut rig = chain(&[
+        ("m", "mix", r#"{ "stereo": true }"#, r#"{ "pan": 0.75 }"#),
+        (
+            "c",
+            "compressor",
+            r#"{ "stereo": true }"#,
+            r#"{ "sustain": 1 }"#,
+        ),
+    ]);
+    let [l, r] = render(&mut rig, &noise(secs(0.5)));
+    assert!(l.iter().zip(&r).all(|(l, r)| (l - r * 0.25).abs() < 1e-5));
+}
+
 #[test]
 fn pan_moves_an_input_and_never_makes_it_louder() {
     let panned = |pan: f32| {

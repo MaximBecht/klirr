@@ -1,13 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  bypassedLanes,
   cableAt,
+  Catalogue,
   emptyGraph,
   flatten,
   graphFromDocument,
   graphToDocument,
+  hasFootswitch,
   intersects,
   itemRect,
   jackPosition,
+  liveNodes,
   MAX_LANE_DEPTH,
   type Point,
 } from '../graph';
@@ -20,15 +24,19 @@ import {
   saveLane,
   storeLanes,
 } from '../presets';
-import { defaultRig, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
+import { defaultRig, RIG_TYPES, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
+import { RigLink } from './link';
 
 const cat = rigCatalogue();
 let editor: RigEditor;
 let messages: string[];
 
+/** The nodes the user put in, as the engine gets them: without those that switch lanes. */
+const unswitched = new Catalogue(RIG_TYPES);
+const flat = (e = editor) => flatten(e.graph, unswitched);
 /** The rig as it sounds: the nodes by type, in signal order. */
-const heard = (e = editor) => flatten(e.graph, cat).nodes.map((n) => n.type);
+const heard = (e = editor) => flat(e).nodes.map((n) => n.type);
 const ALL = ['input', 'gate', 'amp', 'cab', 'delay', 'reverb', 'output'];
 
 const rectOf = (id: string, e = editor) => {
@@ -57,11 +65,11 @@ beforeEach(() => {
 
 describe('grouping', () => {
   it('packs the selection into a lane, and undoes it in one step', () => {
-    const before = flatten(editor.graph, cat);
+    const before = flat();
     const lane = group('gate', 'amp');
     expect(editor.selectedItems).toEqual([lane]);
     expect(editor.graph.lanes[lane]?.jacks.map((j) => j.dir).sort()).toEqual(['in', 'out']);
-    expect(flatten(editor.graph, cat)).toEqual(before);
+    expect(flat()).toEqual(before);
     for (const id of ['input', 'cab', 'delay']) {
       expect(intersects(rectOf(id), rectOf(lane))).toBe(false);
     }
@@ -70,13 +78,13 @@ describe('grouping', () => {
   });
 
   it('dissolves a lane, also a closed one', () => {
-    const before = flatten(editor.graph, cat);
+    const before = flat();
     const lane = group('gate', 'amp');
     editor.toggleLane(lane);
     editor.ungroup();
     expect(editor.graph.lanes).toEqual({});
     expect(editor.selectedItems.sort()).toEqual(['amp', 'gate']);
-    expect(flatten(editor.graph, cat)).toEqual(before);
+    expect(flat()).toEqual(before);
   });
 
   it('nests, but only so deep, and only what is side by side', () => {
@@ -427,5 +435,186 @@ describe('presets', () => {
     editor.toggleLane(lane);
     const stored: unknown = JSON.parse(JSON.stringify(graphToDocument(editor.graph)));
     expect(graphFromDocument(stored, cat)).toEqual(editor.graph);
+  });
+});
+
+describe('the footswitch', () => {
+  const can = (lane: string) => {
+    const l = editor.graph.lanes[lane];
+    return l !== undefined && hasFootswitch(editor.graph, cat, l);
+  };
+  const sent = (id: string) => flatten(editor.graph, cat).nodes.find((n) => n.id === id);
+  const cables = () =>
+    flatten(editor.graph, cat).cables.map(
+      ({ from, to }) => `${from.node}.${from.port} > ${to.node}.${to.port}`,
+    );
+  const cableInto = (id: string) => cableAt(editor.graph, { id, port: 'in' })?.id ?? '';
+
+  it('sends the signal through the lane, or past it', () => {
+    const lane = group('gate', 'amp');
+    expect(can(lane)).toBe(true);
+    const split = `${lane}/split`;
+    const join = `${lane}/join`;
+    const wired = cables();
+    expect(wired).toEqual(
+      expect.arrayContaining([
+        `input.out > ${split}.in`,
+        `${split}.out_a > gate.in`,
+        'gate.out > amp.in',
+        `amp.out > ${join}.in`,
+        `${split}.out_b > ${join}.in2`,
+        `${join}.out > cab.in`,
+      ]),
+    );
+    expect(sent(split)?.params.mode).toBe(0);
+    editor.toggleBypass(lane);
+    expect(sent(split)?.params.mode).toBe(1);
+    expect(cables()).toEqual(wired);
+    editor.undo();
+    expect(editor.graph.lanes[lane]?.bypass).toBe(false);
+  });
+
+  it('re-patches nothing', () => {
+    const engine = {
+      setRig: vi.fn(() => Promise.resolve()),
+      setNodeParam: vi.fn(),
+      setNodeBypass: vi.fn(),
+    };
+    const link = new RigLink({
+      engine,
+      cat,
+      loadModel: () => Promise.resolve(),
+      onError: () => undefined,
+      onModelError: () => undefined,
+    });
+    const lane = group('gate', 'amp');
+    link.update(editor.graph);
+    editor.toggleBypass(lane);
+    link.update(editor.graph);
+    editor.setCutOff(lane, true);
+    link.update(editor.graph);
+    expect(engine.setRig).toHaveBeenCalledTimes(1);
+    expect(engine.setNodeParam.mock.calls).toEqual([[`${lane}/split`, 'mode', 1]]);
+    expect(engine.setNodeBypass.mock.calls).toEqual([
+      ['gate', true],
+      ['amp', true],
+    ]);
+  });
+
+  it('cuts off echoes by bypassing what is inside, which keeps its own switches', () => {
+    const inner = group('delay');
+    editor.selectItems([inner, 'reverb']);
+    const lane = editor.group() ?? '';
+    const bypassed = () =>
+      flatten(editor.graph, cat)
+        .nodes.filter((n) => n.bypass)
+        .map((n) => n.id);
+    editor.setCutOff(lane, true);
+    expect(bypassed()).toEqual([]);
+    editor.toggleBypass(lane);
+    expect(bypassed().sort()).toEqual(['delay', 'reverb']);
+    expect(editor.graph.nodes.delay?.bypass).toBe(false);
+    editor.setCutOff(lane, false);
+    expect(bypassed()).toEqual([]);
+    expect(bypassedLanes(editor.graph, cat)).toEqual(new Set([lane, inner]));
+  });
+
+  it('is there for one way in and one way out', () => {
+    const lane = group('gate', 'amp');
+    editor.toggleBypass(lane);
+    editor.addJack(lane, 'out');
+    expect(can(lane)).toBe(false);
+    expect(sent(`${lane}/split`)).toBeUndefined();
+    expect(bypassedLanes(editor.graph, cat).size).toBe(0);
+    editor.removeSpareJacks(lane);
+    expect(can(lane)).toBe(true);
+    // Nor for a lane with nothing in it, or with the way out of the rig.
+    expect(can(editor.addLane({ x: 0, y: 2000 }) ?? '')).toBe(false);
+    const end = group('output');
+    editor.addJack(end, 'out');
+    expect(can(end)).toBe(false);
+  });
+
+  it('works for lanes in lanes, and next to each other', () => {
+    const a = group('gate');
+    const b = group('amp');
+    editor.selectItems([a, b]);
+    const outer = editor.group() ?? '';
+    expect(heard()).toEqual(ALL);
+    expect(cables()).toEqual(
+      expect.arrayContaining([
+        `input.out > ${outer}/split.in`,
+        `${outer}/split.out_a > ${a}/split.in`,
+        `${a}/join.out > ${b}/split.in`,
+        `${b}/join.out > ${outer}/join.in`,
+        `${outer}/join.out > cab.in`,
+      ]),
+    );
+  });
+
+  it('gets the signal past a lane that lets none through', () => {
+    const lane = group('gate', 'amp');
+    editor.disconnect(cableInto('amp'));
+    expect(liveNodes(editor.graph, cat).has('cab')).toBe(false);
+    editor.toggleBypass(lane);
+    expect(liveNodes(editor.graph, cat).has('cab')).toBe(true);
+    // Also if that lane is in another.
+    editor.selectItems([lane]);
+    const outer = editor.group() ?? '';
+    expect(editor.graph.lanes[outer]?.bypass).toBe(false);
+    expect(liveNodes(editor.graph, cat).has('cab')).toBe(true);
+  });
+
+  it('keeps stereo in stereo through analyzers behind it', () => {
+    const add = (type: string, before: string) => {
+      const cable = cableAt(editor.graph, { id: before, port: 'in' });
+      editor.selectCable(cable?.id ?? '');
+      const id = editor.addNode(type, { x: 0, y: 0 });
+      if (id === null) throw new Error(messages.join());
+      return id;
+    };
+    editor.setConfig('reverb', 'stereo', true);
+    const overdrive = add('overdrive', 'output'); // mono
+    const spectrum = add('spectrum', 'output');
+    const level = add('level', spectrum);
+    const stereo = () => [level, spectrum].map((id) => sent(id)?.config.stereo);
+    expect(stereo()).toEqual([false, false]);
+    // Now the stereo signal can go past the overdrive.
+    const lane = group(overdrive);
+    expect(stereo()).toEqual([true, true]);
+    editor.toggleBypass(lane);
+    expect(stereo()).toEqual([true, true]);
+    editor.setConfig('reverb', 'stereo', false);
+    expect(stereo()).toEqual([false, false]);
+  });
+
+  it('keeps stereo in stereo', () => {
+    const config = (id: string) => sent(id)?.config.stereo;
+    for (const id of ['delay', 'reverb']) editor.setConfig(id, 'stereo', true);
+    const first = group('delay');
+    const second = group('reverb');
+    expect(config(`${first}/split`)).toBe(false);
+    expect(config(`${first}/join`)).toBe(true);
+    expect(config(`${second}/split`)).toBe(true);
+    expect(config(`${second}/join`)).toBe(true);
+    // Past a lane whose own way is mono, too.
+    editor.setConfig('reverb', 'stereo', false);
+    expect(config(`${second}/join`)).toBe(true);
+  });
+
+  it('is kept, and a lane from before there was one is on', () => {
+    const lane = group('gate', 'amp');
+    editor.toggleBypass(lane);
+    editor.setCutOff(lane, true);
+    const stored: unknown = JSON.parse(JSON.stringify(graphToDocument(editor.graph)));
+    expect(graphFromDocument(stored, cat).lanes[lane]).toMatchObject({
+      bypass: true,
+      cutOff: true,
+    });
+    const old = JSON.stringify(stored).replace(/"(bypass|cutOff)":(true|false),/g, '');
+    expect(graphFromDocument(JSON.parse(old), cat).lanes[lane]).toMatchObject({
+      bypass: false,
+      cutOff: false,
+    });
   });
 });

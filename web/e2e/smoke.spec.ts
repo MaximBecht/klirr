@@ -415,6 +415,70 @@ test('the rig plays in stereo', async ({ app: page }) => {
   for (const peak of await sidePeaks(page)) expect(dbfs(peak)).toBeGreaterThan(-30);
 });
 
+/** Furthest the left and right come apart in level while the test signal plays, in dB. */
+async function sideDifference(page: Page): Promise<number> {
+  return page.evaluate(async (duration) => {
+    const sides = window.__probes?.sides ?? [];
+    const buf = new Float32Array(2048);
+    let furthest = 0;
+    const end = performance.now() + duration;
+    while (performance.now() < end) {
+      const [l = 0, r = 0] = sides.map((a) => {
+        a.getFloatTimeDomainData(buf);
+        return Math.sqrt(buf.reduce((sum, v) => sum + v * v, 0) / buf.length);
+      });
+      if (Math.max(l, r) > 0.01) {
+        const db = 20 * Math.log10(Math.max(l, 1e-6) / Math.max(r, 1e-6));
+        furthest = Math.max(furthest, Math.abs(db));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return furthest;
+  }, LOOP_MS);
+}
+
+test('the pedals play', async ({ app: page }) => {
+  await openRig(page);
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const addTo = async (cable: string, pedal: string) => {
+    for (const c of await page.locator('.rig-cable-hit').all()) {
+      await c.click({ force: true });
+      if ((await inspector.textContent())?.includes(cable)) break;
+    }
+    await expect(inspector).toContainText(cable);
+    await page.getByRole('button', { name: '+ ADD' }).click();
+    await page.getByRole('group', { name: 'Add a node' }).getByText(pedal).click();
+    await page.getByRole('button', { name: 'TIDY UP' }).click();
+    await expect(node(page, pedal)).not.toHaveClass(/is-unplugged/);
+  };
+  await addTo('Noise Gate Out → Amp In', 'Compressor');
+  await addTo('Compressor Out → Amp In', 'Overdrive');
+  await addTo('Reverb Out → Output In', 'Chorus');
+  await addTo('Chorus Out → Output In', 'Tremolo');
+
+  await engage(page);
+  const playing = await measure(page, LOOP_MS);
+  expect(playing.output.nonFinite).toBe(0);
+  expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
+  expect(playing.output.maxPeak).toBeLessThanOrEqual(CEILING);
+
+  // After a stereo chorus the tremolo is in stereo too, so it can take turns between the sides.
+  await expect(inspector.getByLabel('Channels')).toHaveValue('stereo');
+  for (const [name, value] of [
+    ['Rate (Hz)', '2'],
+    ['Depth', '10'],
+  ] as const) {
+    await inspector.getByLabel(name).fill(value);
+    await inspector.getByLabel(name).press('Enter');
+  }
+  await page.waitForTimeout(300);
+  const together = await sideDifference(page);
+  await node(page, 'Tremolo').getByText('Auto-pan').click();
+  await page.waitForTimeout(300);
+  const inTurns = await sideDifference(page);
+  expect(inTurns).toBeGreaterThan(together + 6);
+});
+
 /** Puts a node into the cable `index`. */
 async function addInto(page: Page, index: number, name: string): Promise<void> {
   // In its middle, which is not the middle of its bounding box when it goes to another row.
@@ -661,6 +725,60 @@ test('a lane holds part of the rig, closes and opens, and the sound goes through
   await page.getByRole('button', { name: 'UNGROUP' }).click();
   await expect(front).toHaveCount(0);
   await expect(page.locator('.rig-cable')).toHaveCount(6);
+});
+
+test('a lane can be bypassed', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  const front = lane(page, 'Lane');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const led = front.getByRole('button', { name: 'Lane: on or bypassed' });
+  const footswitch = front.getByRole('button', { name: 'Lane: footswitch' });
+  const level = async () => {
+    await page.waitForTimeout(300);
+    return dbfs((await measure(page, LOOP_MS)).output.maxRms);
+  };
+  const close = (a: number, b: number) => {
+    expect(Math.abs(a - b)).toBeLessThan(1.5);
+  };
+  // What it should sound like bypassed: as if every node in it were.
+  const lights = ['Noise Gate', 'Amp'].map((name) => node(page, name).locator('.rig-led'));
+  for (const light of lights) await light.click();
+  const past = await level();
+  for (const light of lights) await light.click();
+  await group(page, 'Noise Gate', 'Amp');
+  await expect(led).toHaveAttribute('aria-pressed', 'true');
+  await expect(footswitch).toBeHidden();
+  await inspector.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(footswitch).toBeVisible();
+  const on = await level();
+  await footswitch.click();
+  await expect(led).toHaveAttribute('aria-pressed', 'false');
+  await expect(inspector.getByRole('button', { name: 'BYPASS' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(Math.abs(on - past)).toBeGreaterThan(3);
+  close(await level(), past);
+  await inspector.getByLabel('When bypassed').selectOption('Cut off');
+  close(await level(), past);
+  await led.click();
+  close(await level(), on);
+
+  // The light is where it is on a node: in the corner of the title bar.
+  const corner = async (item: Locator, light: Locator) => {
+    const a = await item.boundingBox();
+    const b = await light.boundingBox();
+    if (!a || !b) throw new Error('not shown');
+    return [a.x + a.width - b.x - b.width, b.y - a.y].map(Math.round);
+  };
+  const cab = node(page, 'Cabinet');
+  expect(await corner(front, led)).toEqual(await corner(cab, cab.locator('.rig-led')));
+
+  // Only with one way in and one way out.
+  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  await expect(led).toBeHidden();
+  await expect(footswitch).toBeHidden();
 });
 
 test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) => {
@@ -915,13 +1033,13 @@ test('the Add menu opens on the canvas, on a cable and where a cable is let go',
   await expect(rows.filter({ hasText: 'Output' })).toHaveCount(0);
   await expect(on).toContainText('Noise Gate');
   await page.keyboard.press('ArrowDown');
-  await expect(on).toContainText('Delay');
+  await expect(on).toContainText('Compressor');
   await page.mouse.wheel(0, 100);
-  await expect(on).toContainText('Reverb');
+  await expect(on).toContainText('Overdrive');
   await page.mouse.wheel(0, 100);
-  await expect(on).toContainText('EQ');
+  await expect(on).toContainText('Chorus');
   await page.keyboard.press('Enter');
-  await expect(node(page, 'EQ')).toBeVisible();
+  await expect(node(page, 'Chorus')).toBeVisible();
   await expect(cables).toHaveCount(6);
 });
 

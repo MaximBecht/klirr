@@ -136,13 +136,13 @@ describe('rig catalogue', () => {
 describe('stereo', () => {
   const cat = rigCatalogue();
 
-  it('is how new delays, reverbs and mixers start, but not stored ones', () => {
+  it('is how new choruses, delays, reverbs and mixers start, but not stored ones', () => {
     const at = { x: 0, y: 0 };
     for (const def of RIG_TYPES) {
       const r = addNode(emptyGraph(), cat, randomId, { type: def.key, at });
       const added = r.ok ? r.graph.nodes[r.node]?.config.stereo : null;
       if (!('stereo' in def.defaultConfig)) expect(added, def.key).toBeUndefined();
-      else expect(added, def.key).toBe(['delay', 'reverb', 'mix'].includes(def.key));
+      else expect(added, def.key).toBe(['chorus', 'delay', 'reverb', 'mix'].includes(def.key));
       const read = graphFromDocument({ nodes: [{ id: 'a', type: def.key }] }, cat);
       expect(read.nodes.a?.config.stereo, def.key).not.toBe(true);
     }

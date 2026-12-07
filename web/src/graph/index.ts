@@ -7,6 +7,7 @@ export * from './model';
 export * from './ops';
 export * from './lanes';
 export * from './history';
+export * from './footswitch';
 export * from './order';
 export * from './document';
 export * from './clipboard';

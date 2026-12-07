@@ -22,10 +22,18 @@ pub enum NodeKind {
     Input,
     /// Noise gate pedal.
     Gate,
+    /// Compressor pedal.
+    Compressor,
+    /// Overdrive pedal.
+    Overdrive,
     /// Amp head: clean / crunch / high gain, tone stack and master.
     Amp,
     /// Speaker cabinet: 1×12, 4×12 or a custom impulse response.
     Cab,
+    /// Chorus (and vibrato) pedal.
+    Chorus,
+    /// Tremolo pedal; in stereo also auto-pan.
+    Tremolo,
     /// Delay pedal.
     Delay,
     /// Reverb pedal.
@@ -167,6 +175,14 @@ fn plain(name: &'static str, min: f32, max: f32, default: f32, unit: &'static st
     }
 }
 
+/// A choice between two, 0 and 1; starts at 0.
+fn switch(name: &'static str) -> ParamInfo {
+    ParamInfo {
+        stepped: true,
+        ..plain(name, 0.0, 1.0, 0.0, "")
+    }
+}
+
 /// Mixer input level names, by input.
 pub const MIX_LEVELS: [&str; 4] = ["in_db", "in2_db", "in3_db", "in4_db"];
 /// Mixer pan names, by input (in stereo).
@@ -176,11 +192,15 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 18] = [
         Self::Input,
         Self::Gate,
+        Self::Compressor,
+        Self::Overdrive,
         Self::Amp,
         Self::Cab,
+        Self::Chorus,
+        Self::Tremolo,
         Self::Delay,
         Self::Reverb,
         Self::Eq,
@@ -198,8 +218,12 @@ impl NodeKind {
         match self {
             Self::Input => "input",
             Self::Gate => "gate",
+            Self::Compressor => "compressor",
+            Self::Overdrive => "overdrive",
             Self::Amp => "amp",
             Self::Cab => "cab",
+            Self::Chorus => "chorus",
+            Self::Tremolo => "tremolo",
             Self::Delay => "delay",
             Self::Reverb => "reverb",
             Self::Eq => "eq",
@@ -224,8 +248,12 @@ impl NodeKind {
         match self {
             Self::Input => "Input",
             Self::Gate => "Noise Gate",
+            Self::Compressor => "Compressor",
+            Self::Overdrive => "Overdrive",
             Self::Amp => "Amp",
             Self::Cab => "Cabinet",
+            Self::Chorus => "Chorus",
+            Self::Tremolo => "Tremolo",
             Self::Delay => "Delay",
             Self::Reverb => "Reverb",
             Self::Eq => "EQ",
@@ -247,7 +275,14 @@ impl NodeKind {
             Self::Output => Category::Output,
             Self::Amp | Self::Nam => Category::Amp,
             Self::Cab => Category::Cab,
-            Self::Gate | Self::Delay | Self::Reverb | Self::Eq => Category::Pedal,
+            Self::Gate
+            | Self::Compressor
+            | Self::Overdrive
+            | Self::Chorus
+            | Self::Tremolo
+            | Self::Delay
+            | Self::Reverb
+            | Self::Eq => Category::Pedal,
             Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
                 Category::Utility
             }
@@ -262,13 +297,21 @@ impl NodeKind {
             Self::Output => &[CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
             Self::Gate
+            | Self::Compressor
+            | Self::Chorus
+            | Self::Tremolo
             | Self::Delay
             | Self::Reverb
             | Self::Eq
             | Self::Split
             | Self::Level
             | Self::Spectrum => &[STEREO],
-            Self::Amp | Self::Cab | Self::Nam | Self::LeftRightSplit | Self::LeftRightJoin => &[],
+            Self::Overdrive
+            | Self::Amp
+            | Self::Cab
+            | Self::Nam
+            | Self::LeftRightSplit
+            | Self::LeftRightJoin => &[],
         }
     }
 
@@ -342,10 +385,18 @@ impl NodeKind {
                 PortSpec::input("in", 2),
                 PortSpec::device_output("device", 2, shape.channel),
             ],
-            Self::Amp | Self::Cab | Self::Nam => {
+            Self::Overdrive | Self::Amp | Self::Cab | Self::Nam => {
                 vec![PortSpec::input("in", 1), PortSpec::output("out", 1)]
             }
-            Self::Gate | Self::Delay | Self::Reverb | Self::Eq | Self::Level | Self::Spectrum => {
+            Self::Gate
+            | Self::Compressor
+            | Self::Chorus
+            | Self::Tremolo
+            | Self::Delay
+            | Self::Reverb
+            | Self::Eq
+            | Self::Level
+            | Self::Spectrum => {
                 vec![PortSpec::input("in", ch), PortSpec::output("out", ch)]
             }
             Self::Split => vec![
@@ -378,6 +429,17 @@ impl NodeKind {
         match self {
             Self::Input => vec![renamed("trim_db", Param::InputGainDb)],
             Self::Gate => vec![plain("threshold_db", OFF_DB, -20.0, -60.0, "dB")],
+            Self::Compressor => vec![
+                plain("sustain", 0.0, 1.0, 0.5, ""),
+                plain("attack_ms", 1.0, 50.0, 5.0, "ms"),
+                plain("mix", 0.0, 1.0, 1.0, ""),
+                plain("level_db", -24.0, 24.0, 0.0, "dB"),
+            ],
+            Self::Overdrive => vec![
+                plain("drive", 0.0, 1.0, 0.5, ""),
+                plain("tone", 0.0, 1.0, 0.5, ""),
+                plain("level_db", -24.0, 24.0, 0.0, "dB"),
+            ],
             Self::Amp => vec![
                 renamed("channel", Param::Channel),
                 renamed("gain", Param::Gain),
@@ -387,16 +449,26 @@ impl NodeKind {
                 renamed("master_db", Param::MasterDb),
             ],
             Self::Cab => vec![renamed("cabinet", Param::Cabinet)],
+            Self::Chorus => vec![
+                plain("rate_hz", 0.1, 10.0, 0.8, "Hz"),
+                plain("depth", 0.0, 1.0, 0.5, ""),
+                plain("mix", 0.0, 1.0, 0.5, ""),
+            ],
+            Self::Tremolo => [
+                plain("rate_hz", 0.5, 15.0, 5.0, "Hz"),
+                plain("depth", 0.0, 1.0, 0.5, ""),
+                switch("wave"),
+            ]
+            .into_iter()
+            .chain(shape.stereo.then(|| switch("auto_pan")))
+            .collect(),
             Self::Delay => [
                 renamed("time_ms", Param::DelayTimeMs),
                 renamed("feedback", Param::DelayFeedback),
                 plain("mix", 0.0, 1.0, 0.35, ""),
             ]
             .into_iter()
-            .chain(shape.stereo.then(|| ParamInfo {
-                stepped: true,
-                ..plain("ping_pong", 0.0, 1.0, 0.0, "")
-            }))
+            .chain(shape.stereo.then(|| switch("ping_pong")))
             .collect(),
             Self::Reverb => vec![
                 renamed("size", Param::ReverbSize),
