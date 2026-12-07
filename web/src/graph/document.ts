@@ -184,6 +184,7 @@ function parseJack(raw: unknown): LaneJack | null {
     kind: 'audio',
     channels: raw.channels === 2 ? 2 : 1,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 24) : id,
+    ...(raw.auto === true && { auto: true }),
   };
 }
 

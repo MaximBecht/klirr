@@ -21,12 +21,14 @@ import {
   LANE_HEADER,
   laneContents,
   laneDepth,
+  laneJackPosition,
   liveNodes,
   sameEnd,
   signalChannels,
   snap,
   visibleJacks,
   type Cable,
+  type Crossing,
   type End,
   type Graph,
   type Lane,
@@ -50,8 +52,10 @@ const MAGNET = 30;
 const DRAG_START = 4;
 /** How near to a cable counts as on it, in pixels. */
 const NEAR = 10;
-/** How far the plus sign is from the end of the cable, in pixels. */
-const PLUS_GAP = 16;
+/** How far the plus sign is from the end of the cable, clear of the pointer's arms, in pixels. */
+const PLUS_GAP = { x: 13, y: -13 };
+/** Radius of a lane's jack that is not there yet. */
+const GHOST_R = 9;
 const CABLE_COLORS = 5;
 /** How long a cable swings after it was plugged in, in seconds. */
 const SWING_S = 0.9;
@@ -104,6 +108,9 @@ export class RigCanvas {
    * that the user let go of there waits for it, from the jack `plug`, until `letGo`.
    */
   onAdd: (at: Point, screen: Point, plug: End | null) => void = () => undefined;
+  /** Called to show the menu of a lane's jack, at a point of the window. */
+  onJack: (lane: string, jack: string, screen: Point, opener: HTMLElement | null) => void = () =>
+    undefined;
   onZoom: (zoom: number) => void = () => undefined;
 
   private readonly world = el('div', 'rig-world');
@@ -113,6 +120,8 @@ export class RigCanvas {
   private readonly handPaths: SVGPathElement[];
   /** At the end of the cable in the user's hand, where letting go of it adds a node. */
   private readonly plus = svg('g', 'rig-plus');
+  /** The jacks that the cable in the user's hand would add to lanes. */
+  private readonly ghosts = svg('path', 'rig-ghosts');
   private readonly backLayer = el('div', 'rig-layer');
   private readonly frontLayer = el('div', 'rig-layer');
   private readonly faces = new Map<string, NodeFace>();
@@ -141,10 +150,10 @@ export class RigCanvas {
     this.handPaths = cablePaths(this.handLayer);
     for (const name of ['edge', 'core']) {
       const arms = svg('path', `rig-plus-${name}`);
-      arms.setAttribute('d', 'M-7 0H7M0 -7V7');
+      arms.setAttribute('d', 'M-4 0H4M0 -4V4');
       this.plus.append(arms);
     }
-    this.handLayer.append(this.plus);
+    this.handLayer.append(this.ghosts, this.plus);
     this.world.append(this.backLayer, this.cableLayer, this.frontLayer);
     this.element.append(this.world, this.handLayer, this.box);
     this.bindPointer();
@@ -416,7 +425,18 @@ export class RigCanvas {
     if (drag.target) this.jack(drag.target)?.classList.add('is-target');
     const to = (drag.target && jackPosition(g, cat, drag.target)) ?? drag.at;
     const isSource = endInfo(g, cat, drag.fixed)?.role !== 'sink';
-    const d = isSource ? curvePath(from, to, 0) : curvePath(to, from, 0);
+    const adds = drag === this.waiting || this.dropOf(drag) === 'add';
+    const crossed =
+      drag.target || adds
+        ? this.editor.crossingsTo(drag.fixed, drag.target, drag.at, drag.pulled)
+        : [];
+    const [first, last] = isSource ? [from, to] : [to, from];
+    const points = [first, ...this.drawCrossings(crossed), last];
+    let d = '';
+    for (let i = 0; i + 1 < points.length; i += 2) {
+      const [a, b] = points.slice(i, i + 2);
+      if (a && b) d += curvePath(a, b, 0);
+    }
     const pulled = drag.pulled === null ? undefined : g.cables[drag.pulled];
     const color = cableColor(pulled?.from ?? drag.fixed);
     for (let i = 0; i < CABLE_COLORS; i++) {
@@ -427,13 +447,38 @@ export class RigCanvas {
     this.handLayer.classList.toggle('is-stereo', stereo);
     for (const p of this.handPaths) p.setAttribute('d', d);
 
-    const adds = drag === this.waiting || this.dropOf(drag) === 'add';
     this.plus.classList.toggle('is-hidden', !adds);
-    const beyond = (isSource ? PLUS_GAP : -PLUS_GAP) / this.zoom;
-    this.plus.setAttribute(
-      'transform',
-      `translate(${to.x + beyond} ${to.y}) scale(${1 / this.zoom})`,
-    );
+    const scale = 1 / this.zoom;
+    const x = to.x + (isSource ? PLUS_GAP.x : -PLUS_GAP.x) * scale;
+    const y = to.y + PLUS_GAP.y * scale;
+    this.plus.setAttribute('transform', `translate(${x} ${y}) scale(${scale})`);
+  }
+
+  /**
+   * Marks the lane jacks a cable would go through, and draws the ones that would be new. Returns
+   * where it enters and leaves each, in turn.
+   */
+  private drawCrossings(crossed: readonly Crossing[]): Point[] {
+    let ghosts = '';
+    const points = crossed.flatMap(({ lane: id, dir, jack }) => {
+      const lane = this.editor.graph.lanes[id];
+      if (!lane) return [];
+      const side = lane.jacks.filter((j) => j.dir === dir);
+      const row = jack === null ? side.length : side.findIndex((j) => j.id === jack);
+      const outer = laneJackPosition(lane, dir, row, false);
+      const inner = laneJackPosition(lane, dir, row, true);
+      if (jack === null) {
+        for (const p of [outer, inner]) {
+          ghosts += `M${p.x - GHOST_R} ${p.y}a${GHOST_R} ${GHOST_R} 0 1 0 ${2 * GHOST_R} 0a${GHOST_R} ${GHOST_R} 0 1 0 ${-2 * GHOST_R} 0`;
+        }
+      } else {
+        this.jack({ id, port: jack })?.classList.add('is-target');
+        this.jack({ id, port: jack, inner: true })?.classList.add('is-target');
+      }
+      return dir === 'in' ? [outer, inner] : [inner, outer];
+    });
+    this.ghosts.setAttribute('d', ghosts);
+    return points;
   }
 
   private jack(end: End): HTMLButtonElement | undefined {
@@ -541,13 +586,20 @@ export class RigCanvas {
     return this.isBackground(p) ? cableNear(g, cat, p, NEAR / this.zoom) : null;
   }
 
-  /** Adds a node: into the cable that is there, or on the empty canvas. */
+  /** Adds a node: into the cable that is there, or on the empty canvas. A lane's jack has a menu. */
   private onRightClick(e: MouseEvent): void {
     const { drag } = this;
     if (this.rightUsed) return;
     // Where the left button (with Ctrl, on a Mac) or a long touch means the right one.
     if (drag?.kind === 'box' || (drag?.kind === 'pan' && !drag.moved)) this.cancelDrag();
     else if (drag) return;
+    const end = endOf(e.target);
+    if (end && this.editor.graph.lanes[end.id]) {
+      this.editor.selectItems([end.id]);
+      const opener = this.jack(end);
+      this.onJack(end.id, end.port, { x: e.clientX, y: e.clientY }, opener ?? null);
+      return;
+    }
     const p = this.toWorld(this.local(e));
     const cable = this.cableOf(e.target, p);
     if (cable !== null) this.editor.selectCable(cable);

@@ -205,17 +205,6 @@ describe('adding to a cable in the hand', () => {
     expect(cableBetween(saved, 'output')).not.toBe('');
   });
 
-  it('stays in the lane the cable is in', () => {
-    editor.selectItems(['gate', 'amp']);
-    const lane = editor.group() ?? '';
-    const r = editor.graph.lanes[lane];
-    if (!r) throw new Error();
-    const inside = { x: r.x + 4, y: r.y + r.h - 4 };
-    expect(editor.canReach(out, inside)).toBe(false);
-    expect(editor.canReach({ id: 'amp', port: 'out' }, inside)).toBe(true);
-    expect(editor.canReach({ id: 'amp', port: 'out' }, { x: r.x, y: r.y + r.h + 99 })).toBe(false);
-  });
-
   it('knows what fits', () => {
     const fitting = (plug: typeof out | null) =>
       ['input', 'eq', 'split', 'output'].filter((t) => editor.fitsNode(t, plug));

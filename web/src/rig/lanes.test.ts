@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  cableAt,
   emptyGraph,
   flatten,
   graphFromDocument,
   graphToDocument,
   intersects,
   itemRect,
+  jackPosition,
   MAX_LANE_DEPTH,
   type Point,
 } from '../graph';
@@ -120,14 +122,15 @@ describe('closing', () => {
 });
 
 describe('dragging', () => {
-  it('into a lane and out again, with the cables that cross its edge coming out', () => {
+  it('into a lane and out again, connected as before', () => {
     const lane = group('gate', 'amp');
     editor.selectItems(['cab']);
     const from = editor.graph;
     editor.move(from, ['cab'], -100, 0, 'drag1');
     expect(editor.drop('cab', inside(lane), 'drag1')).toBe(true);
     expect(laneOf('cab')).toBe(lane);
-    expect(messages).toEqual(['2 cables came out at the lane’s edge. Plug in through its jacks.']);
+    expect(heard()).toEqual(ALL);
+    expect(editor.graph.lanes[lane]?.jacks).toHaveLength(2);
     // One step, with the move.
     editor.undo();
     expect(editor.graph).toBe(from);
@@ -135,6 +138,22 @@ describe('dragging', () => {
     editor.selectItems(['amp']);
     expect(editor.drop('amp', { x: 5000, y: 5000 }, 'drag2')).toBe(true);
     expect(laneOf('amp')).toBeNull();
+    expect(heard()).toEqual(ALL);
+    editor.undo();
+    expect(editor.graph).toBe(from);
+  });
+
+  it('out of the middle of a lane and back leaves no jacks behind', () => {
+    const lane = group('gate', 'amp', 'cab');
+    const jacks = () => editor.graph.lanes[lane]?.jacks;
+    const before = jacks();
+    editor.selectItems(['amp']);
+    editor.drop('amp', { x: 5000, y: 5000 }, 'drag1');
+    expect(jacks()).toHaveLength(4);
+    expect(heard()).toEqual(ALL);
+    editor.drop('amp', inside(lane), 'drag2');
+    expect(jacks()).toEqual(before);
+    expect(heard()).toEqual(ALL);
   });
 
   it('within a lane changes no cable, and the lane grows', () => {
@@ -219,6 +238,76 @@ describe('jacks', () => {
     expect(heard()).toEqual([]);
     editor.undo();
     expect(heard()).toEqual(ALL);
+  });
+});
+
+describe('cables across a lane’s edge', () => {
+  const FAR = { x: 5000, y: 5000 };
+  const labels = (lane: string) => editor.graph.lanes[lane]?.jacks.map((j) => j.label);
+
+  it('make jacks, which the lane has room for, and which go with them', () => {
+    const lane = group('gate');
+    for (let i = 2; i <= 8; i++) {
+      const from = editor.addNode('eq', inside(lane)) ?? '';
+      const to = editor.addNode('eq', FAR) ?? '';
+      expect(editor.connect({ id: from, port: 'out' }, { id: to, port: 'in' })).toBe(true);
+      expect(labels(lane)?.at(-1)).toBe(`Out ${i}`);
+    }
+    const r = rectOf(lane);
+    const last = jackPosition(editor.graph, cat, { id: lane, port: 'out8' });
+    expect(last?.y).toBeLessThan(r.y + r.h);
+    const cable = cableAt(editor.graph, { id: lane, port: 'out3' })?.id ?? '';
+    editor.disconnect(cable);
+    expect(labels(lane)).toContain('Out 3');
+    const inner = cableAt(editor.graph, { id: lane, port: 'out3', inner: true })?.id ?? '';
+    editor.disconnect(inner);
+    expect(labels(lane)).not.toContain('Out 3');
+    // Back with the cable.
+    editor.undo();
+    expect(labels(lane)).toContain('Out 3');
+  });
+
+  it('are used for a node added where the cable is let go', () => {
+    const lane = group('gate', 'amp');
+    const free = editor.addNode('eq', inside(lane)) ?? '';
+    const steps = editor.graph;
+    const plug = { id: free, port: 'out' };
+    expect(editor.crossingsTo(plug, null, FAR, null)).toEqual([{ lane, dir: 'out', jack: null }]);
+    const added = editor.addNode('eq', FAR, plug) ?? '';
+    expect(laneOf(added)).toBeNull();
+    expect(labels(lane)).toContain('Out 2');
+    expect(cableAt(editor.graph, { id: added, port: 'in' })?.from).toEqual({
+      id: lane,
+      port: 'out2',
+    });
+    editor.undo();
+    expect(editor.graph).toBe(steps);
+    // And the other way: out there, to something in here.
+    const out = editor.addNode('eq', FAR) ?? '';
+    const back = editor.addNode('eq', inside(lane), { id: out, port: 'out' }) ?? '';
+    expect(laneOf(back)).toBe(lane);
+    expect(labels(lane)).toContain('In 2');
+  });
+
+  it('that are plugged elsewhere take their jack along', () => {
+    const lane = group('gate', 'amp');
+    const from = editor.addNode('eq', inside(lane)) ?? '';
+    const [a, b] = [editor.addNode('eq', FAR) ?? '', editor.addNode('eq', FAR) ?? ''];
+    editor.connect({ id: from, port: 'out' }, { id: a, port: 'in' });
+    const inner = cableAt(editor.graph, { id: from, port: 'out' });
+    expect(inner?.to).toEqual({ id: lane, port: 'out2', inner: true });
+    // The end at the far node moves to another one.
+    const outer = cableAt(editor.graph, { id: a, port: 'in' })?.id ?? '';
+    editor.connect({ id: lane, port: 'out2' }, { id: b, port: 'in' }, outer);
+    expect(labels(lane)).toEqual(['In', 'Out', 'Out 2']);
+  });
+
+  it('keep to their side of the lane’s own jacks', () => {
+    const lane = group('gate', 'amp');
+    const inner = { id: lane, port: 'in', inner: true } as const;
+    expect(editor.canReach(inner, FAR)).toBe(false);
+    expect(editor.canReach(inner, inside(lane))).toBe(true);
+    expect(editor.canConnect(inner, { id: 'delay', port: 'in' })).toBe(false);
   });
 });
 

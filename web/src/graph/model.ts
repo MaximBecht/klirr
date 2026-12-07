@@ -111,6 +111,37 @@ export function laneWithin(g: Graph, laneId: string | null, ancestor: string): b
   return false;
 }
 
+/** The lanes whose edges lie between two scopes, in the order a signal from → to crosses them. */
+export function edgesBetween(
+  g: Graph,
+  from: string | null,
+  to: string | null,
+): { leaves: string[]; enters: string[] } {
+  const around = (scope: string | null) => {
+    const lanes: string[] = [];
+    for (let id = scope; id !== null && !lanes.includes(id); id = g.lanes[id]?.parent ?? null) {
+      lanes.push(id);
+    }
+    return lanes;
+  };
+  const a = around(from);
+  const b = around(to);
+  return {
+    leaves: a.filter((l) => !b.includes(l)),
+    enters: b.filter((l) => !a.includes(l)).reverse(),
+  };
+}
+
+/** The scope a cable end lies in (as in `EndInfo`), whether or not its jack exists. */
+export function scopeOfEnd(g: Graph, end: End): string | null {
+  return end.inner ? end.id : scopeOf(g, end.id);
+}
+
+/** A lane jack's other face. */
+export function otherFace({ id, port, inner }: End): End {
+  return inner ? { id, port } : { id, port, inner: true };
+}
+
 /** The scope an item sits in: a node's lane or a lane's parent. */
 export function scopeOf(g: Graph, id: string): string | null {
   return g.nodes[id]?.lane ?? g.lanes[id]?.parent ?? null;

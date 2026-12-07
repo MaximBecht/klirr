@@ -201,7 +201,7 @@ nodes have jacks; a cable runs from an output jack to an input jack.
 | Jacks | **One cable per jack**, like real gear. Parallel paths use a Split (A/B-Y) node and a Mix node. Mono and stereo jacks connect freely; the engine up- or down-mixes |
 | Loops | None: a cable that would feed a signal back into itself is refused. A node type lists which inputs feed which outputs, so an amp's effects loop (send → pedals → return) is not taken for one |
 | Models | A node switches models within its category (another amp, another pedal). A cable stays only on a jack the new model also has (same id, direction and kind); others come out. Switching never plugs a cable in |
-| Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine |
+| Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks, as does dragging a cable or a node across its edge; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine |
 | Copy and paste | Ctrl+C / Ctrl+V on nodes and lanes, also between graphs and tabs (versioned JSON on the system clipboard). Only cables wholly inside the copy come along |
 | Auto-align | "Tidy up" lays every chain out left to right in signal order (longest-path columns, rows ordered to keep cables from crossing), lane by lane from the inside out, on a 16 px grid |
 | Limits | 64 nodes per graph, so the engine can size everything up front |
@@ -241,8 +241,13 @@ dragged out of its jack, unplugs.
 
 Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
 Add menu has an empty one, with a cable right through it. What is dragged goes into the lane
-under the pointer; cables that would then cross the lane's edge come out. An open lane grows
-with its contents, and what stands around it makes way. A closed one is a small block: its
+under the pointer, and stays connected: a connection takes the shortest way to where things are
+now, through a jack at each lane's edge it has to cross. A cable dragged across an edge gets its
+jacks the same way, and shows them before it is let go. Spare jacks are used first. A jack made
+for a cable goes when nothing is plugged into it any more; the ones a lane starts with, or that
+the user adds or names, stay until they are removed. A right click on a lane's jack names or
+removes it. An open lane grows with its contents, and what stands around it makes way. A closed
+one is a small block: its
 input jack stays where it was, and the rig closes up around it, to move apart again when it
 opens. Saved lanes form a library, kept next to the presets, and are in the Add menu of every
 rig.
