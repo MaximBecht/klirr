@@ -201,10 +201,10 @@ nodes have jacks; a cable runs from an output jack to an input jack.
 | Jacks | **One cable per jack**, like real gear. Parallel paths use a Split (A/B-Y) node and a Mix node. Mono and stereo jacks connect freely; the engine up- or down-mixes |
 | Loops | None: a cable that would feed a signal back into itself is refused. A node type lists which inputs feed which outputs, so an amp's effects loop (send → pedals → return) is not taken for one |
 | Models | A node switches models within its category (another amp, another pedal). A cable stays only on a jack the new model also has (same id, direction and kind); others come out. Switching never plugs a cable in |
-| Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks, as does dragging a cable or a node across its edge; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine |
+| Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks, as does dragging a cable or a node across its edge; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine, down to the nodes that bypass them |
 | Copy and paste | Ctrl+C / Ctrl+V on nodes and lanes, also between graphs and tabs (versioned JSON on the system clipboard). Only cables wholly inside the copy come along |
 | Auto-align | "Tidy up" lays every chain out left to right in signal order (longest-path columns, rows ordered to keep cables from crossing), lane by lane from the inside out, on a 16 px grid |
-| Limits | 64 nodes per graph, so the engine can size everything up front |
+| Limits | 64 nodes per graph, so the engine can size everything up front (it allows for the hidden ones that bypass lanes on top) |
 
 Layers, each tested on its own:
 
@@ -251,6 +251,14 @@ one is a small block: its
 input jack stays where it was, and the rig closes up around it, to move apart again when it
 opens. Saved lanes form a library, kept next to the presets, and are in the Add menu of every
 rig.
+
+A lane with nodes in it, one way in and one way out can be **bypassed**: by the light in the
+corner of its title bar, as on a node, or by the footswitch it has when it is closed. The signal
+then goes past it, and the nodes in it keep their own switches. Echoes in it ring out, or, as
+*When bypassed* says for each lane, are cut off; it then takes no CPU time either. That is part
+of the rig's sound, so it is kept with the lane and is not a setting of the app. The engine gets
+a hidden A/B-Y in front of such a lane and a hidden mixer behind it
+(`web/src/graph/footswitch.ts`), so a press of the switch re-patches nothing.
 
 NAM models are nodes too. A `.nam` file comes in by dropping it on the canvas or through the
 Add menu, and is an amp or a pedal as its `gear_type` says. The models form a **library**: on the

@@ -71,6 +71,10 @@ export interface Lane {
   /** The lane this one sits in; null for the top level. */
   readonly parent: string | null;
   readonly collapsed: boolean;
+  /** Footswitch: the signal goes past a bypassed lane, if it has one (see `hasFootswitch`). */
+  readonly bypass: boolean;
+  /** Bypassing it cuts off echoes in it, rather than letting them ring out. */
+  readonly cutOff: boolean;
   /** Bounds when open, in world coordinates. */
   readonly x: number;
   readonly y: number;
@@ -120,7 +124,7 @@ export interface Size {
   h: number;
 }
 
-/** Most nodes in one graph: the engine preallocates for this many. */
+/** Most nodes in one graph. The engine takes more, for the ones it needs to switch lanes. */
 export const MAX_NODES = 64;
 
 /** Deepest nesting of lanes (a top-level lane has depth 1). */

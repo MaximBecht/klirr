@@ -12,6 +12,7 @@ import {
   type Config,
   type Graph,
   type GraphNode,
+  type LaneSwitch,
   type NodeTypeDef,
   type ParamDef,
   type PortSpec,
@@ -227,8 +228,21 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
   },
 ];
 
+/** An A/B-Y in front of the lane, and a mixer behind it. */
+const LANE_SWITCH: LaneSwitch = {
+  split: {
+    type: 'split',
+    input: 'in',
+    lane: 'out_a',
+    past: 'out_b',
+    params: (on) => ({ mode: on ? 0 : 1 }),
+  },
+  join: { type: 'mix', lane: 'in', past: 'in2', output: 'out' },
+  config: (stereo) => ({ [STEREO]: stereo }),
+};
+
 export function rigCatalogue(): Catalogue {
-  return new Catalogue(RIG_TYPES);
+  return new Catalogue(RIG_TYPES, LANE_SWITCH);
 }
 
 /** The node type of a NAM model: a pedal if the file says it is one, else an amp. */

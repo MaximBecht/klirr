@@ -29,6 +29,8 @@ export interface FaceState {
   selected: boolean;
   /** Whether it is on a path from an input to an output, so it makes sound. */
   live: boolean;
+  /** Whether it is in a lane that is bypassed. */
+  off: boolean;
   /** Whether an impulse response is loaded, for cabinets to choose. */
   customIr: boolean;
 }
@@ -185,7 +187,7 @@ export class NodeFace {
     e.style.transform = `translate(${node.x}px, ${node.y}px)`;
     e.classList.toggle('is-selected', state.selected);
     e.classList.toggle('is-unplugged', !state.live);
-    e.classList.toggle('is-bypassed', node.bypass);
+    e.classList.toggle('is-bypassed', node.bypass || state.off);
     for (const b of this.bypassButtons) b.setAttribute('aria-pressed', String(!node.bypass));
     for (const [name, show] of this.controls) {
       const v = node.params[name];

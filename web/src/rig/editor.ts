@@ -53,6 +53,7 @@ import {
   scopeOfEnd,
   setBypass,
   setConfig,
+  setCutOff,
   setLaneRect,
   setParam,
   settleLanes,
@@ -613,9 +614,15 @@ export class RigEditor {
     this.history.seal();
   }
 
-  toggleBypass(node: string): void {
-    const n = this.graph.nodes[node];
-    if (n) this.commit(setBypass(this.graph, node, !n.bypass));
+  /** Presses the footswitch of a node or a lane. */
+  toggleBypass(id: string): void {
+    const item = this.graph.nodes[id] ?? this.graph.lanes[id];
+    if (item) this.commit(setBypass(this.graph, id, !item.bypass));
+  }
+
+  /** Whether bypassing a lane cuts off echoes in it, or lets them ring out. */
+  setCutOff(lane: string, cutOff: boolean): void {
+    this.commit(setCutOff(this.graph, lane, cutOff));
   }
 
   switchType(node: string, type: string): void {
