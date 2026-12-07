@@ -31,21 +31,23 @@ export interface FlatGraph {
 
 /** Makes the nodes mono or stereo that go by the signal that comes in (`followsSignal`). */
 export function followSignals(g: Graph, cat: Catalogue): Graph {
+  const cables = Object.values(g.cables);
   const followers = Object.values(g.nodes).flatMap(({ id, type }) => {
     const key = cat.get(type)?.followsSignal;
-    const cable = Object.values(g.cables).find((c) => c.to.id === id);
-    return key !== undefined && cable ? [{ id, key, cable }] : [];
+    const into = cables.filter((c) => c.to.id === id);
+    return key !== undefined && into.length > 0 ? [{ id, key, into }] : [];
   });
-  const cables = Object.values(g.cables);
   let out = g;
   // One may feed the next: each round gets at least one more right.
   for (let round = 0; round < followers.length; round++) {
     const before = out;
-    for (const { id, key, cable } of followers) {
+    for (const { id, key, into } of followers) {
       const node = out.nodes[id];
-      const stereo = signalChannels(out, cat, cable) === 2;
+      const now = out;
+      const stereo = into.some((c) => signalChannels(now, cat, c) === 2);
       // Plugged into a lane that nothing comes into, it stays as it is.
-      if (!node || (!stereo && !out.nodes[sourceOf(out, cable.from, cables).id])) continue;
+      const isFed = into.some((c) => now.nodes[sourceOf(now, c.from, cables).id]);
+      if (!node || (!stereo && !isFed)) continue;
       if (node.config[key] === stereo) continue;
       const config = { ...node.config, [key]: stereo };
       out = { ...out, nodes: { ...out.nodes, [id]: { ...node, config } } };

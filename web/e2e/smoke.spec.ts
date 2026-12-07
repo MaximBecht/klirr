@@ -437,24 +437,27 @@ async function sideDifference(page: Page): Promise<number> {
   }, LOOP_MS);
 }
 
+/** Puts a node into the cable that goes by the name `cable`, and tidies up. */
+async function addTo(page: Page, cable: string, name: string): Promise<void> {
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  for (const c of await page.locator('.rig-cable-hit').all()) {
+    await c.click({ force: true });
+    if ((await inspector.textContent())?.includes(cable)) break;
+  }
+  await expect(inspector).toContainText(cable);
+  await page.getByRole('button', { name: '+ ADD' }).click();
+  await page.getByRole('group', { name: 'Add a node' }).getByText(name, { exact: true }).click();
+  await page.getByRole('button', { name: 'TIDY UP' }).click();
+  await expect(node(page, name)).not.toHaveClass(/is-unplugged/);
+}
+
 test('the pedals play', async ({ app: page }) => {
   await openRig(page);
   const inspector = page.getByRole('group', { name: 'Selection' });
-  const addTo = async (cable: string, pedal: string) => {
-    for (const c of await page.locator('.rig-cable-hit').all()) {
-      await c.click({ force: true });
-      if ((await inspector.textContent())?.includes(cable)) break;
-    }
-    await expect(inspector).toContainText(cable);
-    await page.getByRole('button', { name: '+ ADD' }).click();
-    await page.getByRole('group', { name: 'Add a node' }).getByText(pedal).click();
-    await page.getByRole('button', { name: 'TIDY UP' }).click();
-    await expect(node(page, pedal)).not.toHaveClass(/is-unplugged/);
-  };
-  await addTo('Noise Gate Out → Amp In', 'Compressor');
-  await addTo('Compressor Out → Amp In', 'Overdrive');
-  await addTo('Reverb Out → Output In', 'Chorus');
-  await addTo('Chorus Out → Output In', 'Tremolo');
+  await addTo(page, 'Noise Gate Out → Amp In', 'Compressor');
+  await addTo(page, 'Compressor Out → Amp In', 'Overdrive');
+  await addTo(page, 'Reverb Out → Output In', 'Chorus');
+  await addTo(page, 'Chorus Out → Output In', 'Tremolo');
 
   await engage(page);
   const playing = await measure(page, LOOP_MS);
@@ -532,6 +535,65 @@ test('analyzers show the signal, freeze, and leave the sound alone', async ({ ap
   await page.locator('#stop').click();
   await expect(level.locator('.rig-readout')).toHaveText('PEAK –  AVG –');
   expect(await picture(spectrum)).toBe(frozen);
+});
+
+test('the stereo analyzer finds the louder side', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Reverb Out → Output In', 'Mixer');
+  await addTo(page, 'Mixer Out → Output In', 'Stereo');
+  const readout = node(page, 'Stereo').locator('.rig-readout');
+  await engage(page);
+  await expect(readout).toHaveText('CENTERED0.0 dB IN MONO');
+  await node(page, 'Mixer').locator('.rig-title').click();
+  const pan = page.getByRole('group', { name: 'Selection' }).getByLabel('Pan 1');
+  await pan.fill('-50');
+  await pan.press('Enter');
+  await expect(readout).toHaveText(/^LEFT 6\.\d dB LOUDER−0\.\d dB IN MONO$/);
+  await pan.fill('-100');
+  await pan.press('Enter');
+  await expect(readout).toHaveText('LEFT ONLY−3.0 dB IN MONO', { timeout: 15_000 });
+});
+
+test('compare shows what is different', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Input Out → Noise Gate In', 'A/B-Y');
+  await addTo(page, 'A/B-Y A → Noise Gate In', 'Compare');
+  const compare = node(page, 'Compare');
+  const readout = compare.locator('.rig-readout');
+  await engage(page);
+  await expect(readout).toHaveText('NO SIGNAL AT B');
+  const b = compare.locator('[data-port="in2"]');
+  const boxB = node(page, 'A/B-Y').locator('[data-port="out_b"]');
+  await drag(page, boxB, b);
+  await expect(readout).toHaveText('SAME LEVELIN TIME', { timeout: 15_000 });
+
+  // Behind the amp and the cabinet, what they do.
+  await node(page, 'Amp').getByText('Crunch').click();
+  await compare.locator('.rig-title').click();
+  await page.keyboard.press('Delete');
+  const boxA = node(page, 'A/B-Y').locator('[data-port="out_a"]');
+  await drag(page, boxA, jackOf(page, 'Noise Gate', 'in'));
+  await addTo(page, 'Cabinet Out → Delay In', 'Compare');
+  await drag(page, boxB, b);
+  await expect(readout).toHaveText(/^A \d+\.\d dB (LOUDER|QUIETER)/, { timeout: 15_000 });
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-30);
+  await compare.locator('canvas').hover();
+  await expect(readout).toHaveText(/^7\d\d Hz {2}A \d+\.\d dB (LOUDER|QUIETER)$/);
+});
+
+test('the oscilloscope shows the wave', async ({ app: page }) => {
+  await openRig(page);
+  await addTo(page, 'Amp Out → Cabinet In', 'Oscilloscope');
+  const scope = node(page, 'Oscilloscope');
+  await engage(page);
+  // Two waves of the note, an A with 110 Hz, take 18 ms.
+  await expect(scope.locator('.rig-readout')).toHaveText(/^PEAK −?\d+\.\d20 ms$/);
+
+  // Switched for another analyzer, it stays in its cable.
+  await scope.locator('.rig-title').click();
+  await page.getByRole('group', { name: 'Selection' }).getByLabel('Model').selectOption('Level');
+  await expect(scope).toHaveCount(0);
+  await expect(node(page, 'Level').locator('.rig-readout')).toHaveText(/^PEAK −?\d+\.\d/);
 });
 
 test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
@@ -1055,9 +1117,11 @@ test('the Add menu stays inside a low window, and scrolls', async ({ app: page }
   expect(box.y + box.height).toBeLessThanOrEqual(320);
   await expect(frame).toHaveClass(/has-below/);
   await expect(frame).not.toHaveClass(/has-above/);
-  const last = menu.getByRole('row').last();
+  const rows = menu.getByRole('row');
+  const last = rows.last();
   await expect(last).not.toBeInViewport();
-  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
+  const presses = (await rows.count()) - 1;
+  for (let i = 0; i < presses; i++) await page.keyboard.press('ArrowDown');
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(last).toHaveClass(/is-on/);
   await expect(frame).toHaveClass(/has-above/);

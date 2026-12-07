@@ -544,6 +544,27 @@ describe('stereo', () => {
     expect([stereoOf(level), stereoOf(spectrum)]).toEqual([false, false]);
   });
 
+  it('is for an analyzer with two inputs what comes into either', () => {
+    editor.selectCable(cableBetween('gate', 'amp'));
+    const split = editor.addNode('split', { x: 0, y: 0 }) ?? never();
+    editor.selectCable(cableBetween('reverb', 'output'));
+    const compare = editor.addNode('compare', { x: 0, y: 0 }) ?? never();
+    const b = { id: compare, port: 'in2' };
+    editor.connect({ id: split, port: 'out_b' }, b);
+    expect(stereoOf(compare)).toBe(false);
+    editor.setConfig('reverb', 'stereo', true);
+    expect(stereoOf(compare)).toBe(true);
+    editor.setConfig('reverb', 'stereo', false);
+    editor.setConfig(split, 'stereo', true);
+    expect(stereoOf(compare)).toBe(true);
+    editor.disconnect(cableBetween(split, compare));
+    expect(stereoOf(compare)).toBe(false);
+
+    // Switched for another, it stays in its cable.
+    editor.switchType(compare, 'level');
+    expect(chain().slice(-3)).toEqual(['reverb', compare, 'output']);
+  });
+
   it('reaches analyzers through lanes', () => {
     editor.selectCable(cableBetween('reverb', 'output'));
     const level = editor.addNode('level', { x: 0, y: 0 }) ?? never();
