@@ -195,6 +195,26 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
           { w: 48 + 64 * mixInputs(c), h: 240 }
         : { w: 176, h: mixInputs(c) > 2 ? 240 : 144 },
   },
+  // The jacks of these two are named as on the A/B-Y and the mixer, so that cables stay in
+  // when one is switched for the other.
+  {
+    key: 'lr_split',
+    label: 'Left/Right Split',
+    category: 'utility',
+    ports: () => [port('in', 'in', 'In', 2), port('out_a', 'out', 'L'), port('out_b', 'out', 'R')],
+    params: [],
+    defaultConfig: {},
+    size: { w: 176, h: 112 },
+  },
+  {
+    key: 'lr_join',
+    label: 'Left/Right Join',
+    category: 'utility',
+    ports: () => [port('in', 'in', 'L'), port('in2', 'in', 'R'), port('out', 'out', 'Out', 2)],
+    params: [],
+    defaultConfig: {},
+    size: { w: 176, h: 112 },
+  },
   {
     key: 'output',
     label: 'Output',

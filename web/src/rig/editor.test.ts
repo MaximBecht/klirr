@@ -102,7 +102,7 @@ describe('nodes', () => {
   });
 
   it('puts a splitter or a mixer into the selected cable, at its first jacks', () => {
-    for (const type of ['split', 'mix']) {
+    for (const type of ['split', 'mix', 'lr_split', 'lr_join']) {
       editor.selectCable(cableBetween('amp', 'cab'));
       const id = editor.addNode(type, { x: 0, y: 0 }) ?? '';
       expect(chain()).toContain(id);
@@ -153,6 +153,25 @@ describe('nodes', () => {
     editor.switchType(mix, 'split');
     expect(messages).toEqual(['One cable came out: its jack is gone.']);
     expect(editor.graph.nodes[mix]?.type).toBe('split');
+  });
+
+  it('keeps the cables of an A/B-Y that becomes a left/right split, and of a mixer', () => {
+    editor.disconnect(cableBetween('cab', 'delay'));
+    const split = editor.addNode('split', { x: 0, y: 600 }) ?? '';
+    const mix = editor.addNode('mix', { x: 400, y: 600 }) ?? '';
+    editor.connect({ id: 'cab', port: 'out' }, { id: split, port: 'in' });
+    editor.connect({ id: split, port: 'out_a' }, { id: mix, port: 'in' });
+    editor.connect({ id: split, port: 'out_b' }, { id: mix, port: 'in2' });
+    editor.connect({ id: mix, port: 'out' }, { id: 'delay', port: 'in' });
+    const { cables } = editor.graph;
+    editor.switchType(split, 'lr_split');
+    editor.switchType(mix, 'lr_join');
+    expect(editor.graph.cables).toEqual(cables);
+    expect(messages).toEqual([]);
+    const channels = Object.values(cables)
+      .filter((c) => c.from.id === split || c.from.id === mix)
+      .map((c) => signalChannels(editor.graph, cat, c));
+    expect(channels).toEqual([1, 1, 2]);
   });
 });
 

@@ -248,6 +248,102 @@ fn two_paths_play_on_either_side() {
     assert!(energy(&l) > 1e4 * energy(&r) && energy(&r) > 0.0);
 }
 
+/// The guitar, turned to one side by `pan`, taken apart into left and right; `left` and
+/// `right` (a node's type and parameters) play one side each, and come together again.
+fn apart(pan: f32, left: (&str, &str), right: (&str, &str)) -> Rig {
+    let node = |id: &str, (node_type, params): (&str, &str)| {
+        format!(r#"{{ "id": "{id}", "type": "{node_type}", "params": {params} }}"#)
+    };
+    rig(
+        &[
+            node("i", ("input", "{}")),
+            format!(
+                r#"{{ "id": "m", "type": "mix", "config": {{ "stereo": true }},
+                      "params": {{ "pan": {pan} }} }}"#
+            ),
+            node("s", ("lr_split", "{}")),
+            node("l", left),
+            node("r", right),
+            node("j", ("lr_join", "{}")),
+            node("o", ("output", "{}")),
+        ],
+        &[
+            cable("i.out", "m.in"),
+            cable("m.out", "s.in"),
+            cable("s.out_a", "l.in"),
+            cable("s.out_b", "r.in"),
+            cable("l.out", "j.in"),
+            cable("r.out", "j.in2"),
+            cable("j.out", "o.in"),
+        ],
+    )
+}
+
+#[test]
+fn left_and_right_come_apart_and_together_unchanged() {
+    let input = noise(secs(0.1));
+    let flat = ("eq", "{}");
+    for pan in [-1.0, -0.5, 0.0, 0.25, 1.0] {
+        let params = format!(r#"{{ "pan": {pan} }}"#);
+        let mut plain = chain(&[("m", "mix", r#"{ "stereo": true }"#, &params)]);
+        let mut rig = apart(pan, flat, flat);
+        assert!(
+            render(&mut rig, &input) == render(&mut plain, &input),
+            "pan {pan}"
+        );
+    }
+}
+
+#[test]
+fn each_side_plays_through_its_own_nodes() {
+    let amp = ("amp", "{}");
+    let cab = ("cab", "{}");
+    let input = noise(secs(0.2));
+    let [l, r] = render(&mut apart(-1.0, amp, cab), &input);
+    assert!(peak(&l) > 0.01 && peak(&r) < 1e-6, "only the amp plays");
+    let [l, r] = render(&mut apart(1.0, amp, cab), &input);
+    assert!(peak(&l) < 1e-3 && peak(&r) > 0.01, "only the cabinet plays");
+}
+
+/// The sides stay in time, however long one takes.
+#[test]
+fn left_and_right_arrive_together() {
+    let cab = ("cab", r#"{ "cabinet": 0 }"#); // without an impulse response, but as late
+    let eq = ("eq", "{}");
+    for (left, right) in [(cab, eq), (eq, cab)] {
+        let mut rig = apart(0.0, left, right);
+        let latency = rig.latency_samples();
+        assert!(latency > 0);
+        for side in render(&mut rig, &click(1000)) {
+            assert!(peak(&side[..latency]) < 1e-3, "early");
+            assert!(side[latency] > 0.4, "late");
+        }
+    }
+}
+
+/// A mono cable is on both sides; a side that nothing is plugged into is silent.
+#[test]
+fn mono_comes_apart_and_one_side_alone_is_joined() {
+    let nodes = ["input", "lr_split", "lr_join", "output"]
+        .map(|t| format!(r#"{{ "id": "{t}", "type": "{t}" }}"#));
+    for (out, to, expected) in [
+        ("out_a", "in", [0.5, 0.0]),
+        ("out_a", "in2", [0.0, 0.5]),
+        ("out_b", "in", [0.5, 0.0]),
+        ("out_b", "in2", [0.0, 0.5]),
+    ] {
+        let mut rig = rig(
+            &nodes,
+            &[
+                cable("input.out", "lr_split.in"),
+                cable(&format!("lr_split.{out}"), &format!("lr_join.{to}")),
+                cable("lr_join.out", "output.in"),
+            ],
+        );
+        assert_eq!(render(&mut rig, &click(8)).map(|x| x[0]), expected);
+    }
+}
+
 /// The safety limiter turns both sides down together.
 #[test]
 fn the_limiter_keeps_the_image() {

@@ -36,6 +36,10 @@ pub enum NodeKind {
     Split,
     /// Mixer: two to four inputs to one output.
     Mix,
+    /// Stereo to its left and right side, each in mono.
+    LeftRightSplit,
+    /// Two mono signals to the left and right side of a stereo one.
+    LeftRightJoin,
     /// Device output: level, meter.
     Output,
     /// Neural Amp Modeler model. Not one node type but one for each model ([`NAM_PREFIX`] then
@@ -166,7 +170,7 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Input,
         Self::Gate,
         Self::Amp,
@@ -176,6 +180,8 @@ impl NodeKind {
         Self::Eq,
         Self::Split,
         Self::Mix,
+        Self::LeftRightSplit,
+        Self::LeftRightJoin,
         Self::Output,
     ];
 
@@ -191,6 +197,8 @@ impl NodeKind {
             Self::Eq => "eq",
             Self::Split => "split",
             Self::Mix => "mix",
+            Self::LeftRightSplit => "lr_split",
+            Self::LeftRightJoin => "lr_join",
             Self::Output => "output",
             Self::Nam => "nam",
         }
@@ -213,6 +221,8 @@ impl NodeKind {
             Self::Eq => "EQ",
             Self::Split => "A/B-Y",
             Self::Mix => "Mixer",
+            Self::LeftRightSplit => "Left/Right Split",
+            Self::LeftRightJoin => "Left/Right Join",
             Self::Output => "Output",
             Self::Nam => "NAM Model",
         }
@@ -226,7 +236,9 @@ impl NodeKind {
             Self::Amp | Self::Nam => Category::Amp,
             Self::Cab => Category::Cab,
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq => Category::Pedal,
-            Self::Split | Self::Mix => Category::Utility,
+            Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
+                Category::Utility
+            }
         }
     }
 
@@ -237,7 +249,7 @@ impl NodeKind {
             Self::Output => &[CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
             Self::Gate | Self::Delay | Self::Reverb | Self::Eq | Self::Split => &[STEREO],
-            Self::Amp | Self::Cab | Self::Nam => &[],
+            Self::Amp | Self::Cab | Self::Nam | Self::LeftRightSplit | Self::LeftRightJoin => &[],
         }
     }
 
@@ -327,6 +339,18 @@ impl NodeKind {
                 .map(|id| PortSpec::input(id, ch))
                 .chain([PortSpec::output("out", ch)])
                 .collect(),
+            // Named as on the A/B-Y and the mixer, so that cables stay in when an editor
+            // switches one for the other.
+            Self::LeftRightSplit => vec![
+                PortSpec::input("in", 2),
+                PortSpec::output("out_a", 1),
+                PortSpec::output("out_b", 1),
+            ],
+            Self::LeftRightJoin => vec![
+                PortSpec::input("in", 1),
+                PortSpec::input("in2", 1),
+                PortSpec::output("out", 2),
+            ],
         }
     }
 
@@ -382,6 +406,7 @@ impl NodeKind {
                         .map(|name| plain(name, -1.0, 1.0, 0.0, "")),
                 )
                 .collect(),
+            Self::LeftRightSplit | Self::LeftRightJoin => Vec::new(),
             Self::Output => vec![level("level_db", 0.0)],
             Self::Nam => vec![
                 plain("input_db", -24.0, 24.0, 0.0, "dB"),

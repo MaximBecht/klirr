@@ -262,9 +262,11 @@ dBu, a Calibrate button that works them out from the audio interface's own level
 
 Stereo: the guitar, amps, cabinets and NAM models are mono; what comes after them can be
 stereo. A delay, reverb, mixer, EQ, gate or A/B-Y is mono or stereo as its *Channels* setting
-says. New delays, reverbs and mixers start in stereo, and so does a node that is put into a
-stereo cable; stored ones stay as they are, so old rigs sound the same. The Output is always
-stereo, and plays a mono cable on both sides. Stereo is drawn in pairs: a stereo jack has two
+says. A *Left/Right Split* takes a stereo signal apart into two mono ones, to play each side
+through nodes of its own, and a *Left/Right Join* makes two mono signals one in stereo. New
+delays, reverbs and mixers start in stereo, and so does a node that is put into a stereo cable;
+stored ones stay as they are, so old rigs sound the same. The Output is always stereo, and
+plays a mono cable on both sides. Stereo is drawn in pairs: a stereo jack has two
 sockets, a stereo cable two strands and two plugs (one where it goes into a mono jack, which
 makes both sides one; the inspector says so too). A lane's jacks look like the signal that goes
 through them. The amp view plays the default rig, which is mono.
@@ -295,7 +297,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   stays put. Chunks end exactly at the bottom of the dip and all ramps tick
   per sample, so output stays independent of the host's block size.
 - **`klirr-rig`**: node types `input`, `gate`, `amp`, `cab`, `delay`, `reverb`, `eq`,
-  `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `output`.
+  `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `lr_split`
+  (stereo to left and right), `lr_join` (left and right to stereo), `output`.
   Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it;
   parameters only change its sound. `catalogue_json()` exports the table for the web UI to
   mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and cabinet are mono.
