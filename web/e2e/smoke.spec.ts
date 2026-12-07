@@ -608,6 +608,60 @@ test('a lane holds part of the rig, closes and opens, and the sound goes through
   await expect(page.locator('.rig-cable')).toHaveCount(6);
 });
 
+test('a lane can be bypassed', async ({ app: page }) => {
+  await openRig(page);
+  await engage(page);
+  const front = lane(page, 'Lane');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const led = front.getByRole('button', { name: 'Lane: on or bypassed' });
+  const footswitch = front.getByRole('button', { name: 'Lane: footswitch' });
+  const level = async () => {
+    await page.waitForTimeout(300);
+    return dbfs((await measure(page, LOOP_MS)).output.maxRms);
+  };
+  const close = (a: number, b: number) => {
+    expect(Math.abs(a - b)).toBeLessThan(1.5);
+  };
+  // What it should sound like bypassed: as if every node in it were.
+  const lights = ['Noise Gate', 'Amp'].map((name) => node(page, name).locator('.rig-led'));
+  for (const light of lights) await light.click();
+  const past = await level();
+  for (const light of lights) await light.click();
+  await group(page, 'Noise Gate', 'Amp');
+  await expect(led).toHaveAttribute('aria-pressed', 'true');
+  await expect(footswitch).toBeHidden();
+  await inspector.getByRole('button', { name: 'CLOSE' }).click();
+  await expect(footswitch).toBeVisible();
+  const on = await level();
+  await footswitch.click();
+  await expect(led).toHaveAttribute('aria-pressed', 'false');
+  await expect(inspector.getByRole('button', { name: 'BYPASS' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(Math.abs(on - past)).toBeGreaterThan(3);
+  close(await level(), past);
+  await inspector.getByLabel('When bypassed').selectOption('Cut off');
+  close(await level(), past);
+  await led.click();
+  close(await level(), on);
+
+  // The light is where it is on a node: in the corner of the title bar.
+  const corner = async (item: Locator, light: Locator) => {
+    const a = await item.boundingBox();
+    const b = await light.boundingBox();
+    if (!a || !b) throw new Error('not shown');
+    return [a.x + a.width - b.x - b.width, b.y - a.y].map(Math.round);
+  };
+  const cab = node(page, 'Cabinet');
+  expect(await corner(front, led)).toEqual(await corner(cab, cab.locator('.rig-led')));
+
+  // Only with one way in and one way out.
+  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  await expect(led).toBeHidden();
+  await expect(footswitch).toBeHidden();
+});
+
 test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) => {
   await openRig(page);
   await group(page, 'Noise Gate', 'Amp');

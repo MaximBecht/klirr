@@ -53,8 +53,9 @@ pub use spec::{Config, Direction, Factory, NodeSpec, PortSpec};
 
 use std::any::Any;
 
-/// Most nodes a graph may hold.
-pub const MAX_NODES: usize = 64;
+/// Most nodes a graph may hold: the editor's 64, and two more around each for every lane it is
+/// in (up to four), which switch the lane on and off.
+pub const MAX_NODES: usize = 64 * (1 + 2 * 4);
 /// Most input (and most output) ports a node may have.
 pub const MAX_PORTS: usize = 8;
 /// The executor runs the graph in pieces of at most this many frames.

@@ -5,6 +5,7 @@
 // title bars and jacks, the nodes, and the cable in the user's hand.
 
 import {
+  bypassedLanes,
   cableAt,
   cableCurve,
   cableNear,
@@ -22,6 +23,7 @@ import {
   laneContents,
   laneDepth,
   laneJackPosition,
+  hasFootswitch,
   liveNodes,
   sameEnd,
   signalChannels,
@@ -239,6 +241,7 @@ export class RigCanvas {
   render(): void {
     const { graph: g, cat, selection } = this.editor;
     const live = liveNodes(g, cat);
+    const off = bypassedLanes(g, cat);
     for (const [id, face] of this.faces) {
       const n = g.nodes[id];
       if (n && !isHidden(g, id) && faceKey(g, cat, n) === face.key) continue;
@@ -263,17 +266,18 @@ export class RigCanvas {
       face.update(n, {
         selected: selection.nodes.has(n.id),
         live: live.has(n.id),
+        off: n.lane !== null && off.has(n.lane),
         customIr: this.customIr,
       });
     }
-    this.renderLanes(live);
+    this.renderLanes(live, off);
     this.renderCables();
     this.renderHand();
     this.drawn = true;
   }
 
-  private renderLanes(live: ReadonlySet<string>): void {
-    const { graph: g, selection } = this.editor;
+  private renderLanes(live: ReadonlySet<string>, off: ReadonlySet<string>): void {
+    const { graph: g, cat, selection } = this.editor;
     for (const [id, face] of this.lanes) {
       const l = g.lanes[id];
       if (l && !isHidden(g, id) && laneKey(l) === face.key) continue;
@@ -284,8 +288,13 @@ export class RigCanvas {
       if (isHidden(g, l.id)) continue;
       let face = this.lanes.get(l.id);
       if (!face) {
-        face = new LaneFace(l, (lane) => {
-          this.editor.toggleLane(lane);
+        face = new LaneFace(l, {
+          onToggle: (lane) => {
+            this.editor.toggleLane(lane);
+          },
+          onBypass: (lane) => {
+            this.editor.toggleBypass(lane);
+          },
         });
         this.lanes.set(l.id, face);
         this.backLayer.append(face.back);
@@ -299,6 +308,8 @@ export class RigCanvas {
         depth: laneDepth(g, l.id),
         drop: this.dropOn(l.id),
         stereo: this.stereoJacks(l),
+        footswitch: hasFootswitch(g, cat, l),
+        off: off.has(l.id),
       });
     }
   }
@@ -718,7 +729,8 @@ export class RigCanvas {
         const dy = snap(lead.y + (at.y - drag.start.y) / this.zoom) - lead.y;
         this.editor.move(drag.from, this.editor.selectedItems, dx, dy, drag.key);
         // Which lane they would go into depends on the pointer alone.
-        this.renderLanes(liveNodes(this.editor.graph, this.editor.cat));
+        const { graph, cat } = this.editor;
+        this.renderLanes(liveNodes(graph, cat), bypassedLanes(graph, cat));
         break;
       }
       case 'cable':

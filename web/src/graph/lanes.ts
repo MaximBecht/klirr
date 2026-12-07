@@ -64,6 +64,8 @@ export function createLane(g: Graph, newId: IdGen, spec: NewLane): Result<{ lane
     name: cleanLaneName(spec.name) || 'Lane',
     parent,
     collapsed: false,
+    bypass: false,
+    cutOff: false,
     ...spec.rect,
     jacks: [],
   };
@@ -81,6 +83,12 @@ export function setCollapsed(g: Graph, laneId: string, collapsed: boolean): Grap
   const lane = g.lanes[laneId];
   if (!lane || lane.collapsed === collapsed) return g;
   return withLane(g, { ...lane, collapsed });
+}
+
+export function setCutOff(g: Graph, laneId: string, cutOff: boolean): Graph {
+  const lane = g.lanes[laneId];
+  if (!lane || lane.cutOff === cutOff) return g;
+  return withLane(g, { ...lane, cutOff });
 }
 
 export function setLaneRect(g: Graph, laneId: string, rect: Rect): Graph {

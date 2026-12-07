@@ -153,10 +153,13 @@ export function setParam(
   return withNode(g, { ...node, params: { ...node.params, [name]: v } });
 }
 
-export function setBypass(g: Graph, nodeId: string, bypass: boolean): Graph {
-  const node = g.nodes[nodeId];
-  if (!node || node.bypass === bypass) return g;
-  return withNode(g, { ...node, bypass });
+/** Presses the footswitch of a node or a lane. */
+export function setBypass(g: Graph, id: string, bypass: boolean): Graph {
+  const node = g.nodes[id];
+  if (node && node.bypass !== bypass) return withNode(g, { ...node, bypass });
+  const lane = g.lanes[id];
+  if (lane && lane.bypass !== bypass) return withLane(g, { ...lane, bypass });
+  return g;
 }
 
 /** The graph after a change of jacks, and the cables that had to come out. */
