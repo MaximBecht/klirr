@@ -584,6 +584,14 @@
   stroke-opacity: 0.9;
 }
 
+/* Jacks that letting go of the cable would add to a lane. */
+.rig-cables .rig-ghosts {
+  fill: #0b0b0dcc;
+  stroke: var(--green-glow);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
 /* Letting go of the cable here adds a node. */
 .rig-plus.is-hidden {
   display: none;
@@ -591,11 +599,11 @@
 .rig-plus-edge {
   stroke: #000;
   stroke-opacity: 0.6;
-  stroke-width: 6;
+  stroke-width: 5;
 }
 .rig-plus-core {
   stroke: var(--c);
-  stroke-width: 3;
+  stroke-width: 2;
 }
 
 /* ── Inspector ─────────────────────────────────────────── */
@@ -670,6 +678,21 @@ input.rig-jack-name {
 .rig-actions .btn.active {
   border-color: var(--blue);
   color: var(--blue-glow);
+}
+
+/* ── A jack's menu ─────────────────────────────────────── */
+.rig-jack-menu {
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  background: #151519;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 40px #000c;
+}
+.rig-jack-menu:popover-open {
+  display: flex;
+  gap: 6px;
 }
 
 /* ── Add menu ──────────────────────────────────────────── */

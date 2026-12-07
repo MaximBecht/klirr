@@ -10,6 +10,7 @@ import {
   type End,
   type Graph,
   type GraphNode,
+  spareJacks,
   type Lane,
 } from '../graph';
 import { el } from '../ui/knob';
@@ -148,6 +149,13 @@ export class Inspector {
       pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
       out.push(pair);
     }
+    const spare = button('REMOVE UNUSED JACKS', () => {
+      editor.removeSpareJacks(id);
+    });
+    spare.title = 'Remove the jacks that nothing is plugged into';
+    this.refresh.push((g) => {
+      spare.hidden = spareJacks(g, id).length === 0;
+    });
     const open = button('', () => {
       editor.toggleLane(id);
     });
@@ -174,6 +182,7 @@ export class Inspector {
       button('+ OUT', () => {
         editor.addJack(id, 'out');
       }),
+      spare,
       open,
       save,
       this.ungroupButton(),

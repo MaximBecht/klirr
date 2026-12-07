@@ -57,6 +57,11 @@ export interface LaneJack {
   readonly kind: PortKind;
   readonly channels: Channels;
   readonly label: string;
+  /**
+   * Made for a cable that crosses the lane's edge, rather than by the user: it goes once nothing
+   * is plugged into it any more (see `dropSpareJacks`).
+   */
+  readonly auto?: true;
 }
 
 /** A named container for a chain: nodes and further lanes, with its own jacks. */

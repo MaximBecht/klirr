@@ -3,7 +3,7 @@
 
 import { activeParams, type Catalogue, type NodeTypeDef } from './catalogue';
 import { nodePorts } from './model';
-import type { End, Graph, GraphNode, Lane, Point, Rect, Size } from './types';
+import type { Dir, End, Graph, GraphNode, Lane, Point, Rect, Size } from './types';
 
 /** Positions snap to this grid. */
 export const GRID = 16;
@@ -127,13 +127,17 @@ export function jackPosition(g: Graph, cat: Catalogue, end: End): Point | null {
   const lane = g.lanes[end.id];
   const jack = lane?.jacks.find((j) => j.id === end.port);
   if (!lane || !jack) return null;
-  const i = lane.jacks.filter((j) => j.dir === jack.dir).indexOf(jack);
+  const row = lane.jacks.filter((j) => j.dir === jack.dir).indexOf(jack);
+  return laneJackPosition(lane, jack.dir, row, end.inner === true);
+}
+
+/** Where the jack in a row of a lane's side is, or would be. */
+export function laneJackPosition(lane: Lane, dir: Dir, row: number, inner: boolean): Point {
   const r = laneRect(lane);
-  const left = jack.dir === 'in';
-  const inset = end.inner ? LANE_JACK_INSET : 0;
+  const inset = inner ? LANE_JACK_INSET : 0;
   return {
-    x: left ? r.x + inset : r.x + r.w - inset,
-    y: lane.y + LANE_LEAD + LANE_HEADER + JACK_SPACING * (i + 0.5),
+    x: dir === 'in' ? r.x + inset : r.x + r.w - inset,
+    y: lane.y + LANE_LEAD + LANE_HEADER + JACK_SPACING * (row + 0.5),
   };
 }
 

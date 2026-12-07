@@ -32,6 +32,7 @@ import {
 } from './catalogue';
 import { RigEditor } from './editor';
 import { button, CATEGORY_NAMES, describe, hasCab, Inspector, type LaneLibrary } from './inspector';
+import { JackMenu } from './jack-menu';
 import { RigLink, type RigEngine } from './link';
 import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig } from './store';
 
@@ -174,7 +175,30 @@ export class Rig {
       picker.value = '';
       void this.addModels(files);
     });
-    this.element.append(toolbar, this.canvas.element, inspector.element, this.menu.element, picker);
+    const jackMenu = new JackMenu();
+    this.canvas.onJack = (lane, jack, screen, opener) => {
+      const l = editor.graph.lanes[lane];
+      const j = l?.jacks.find((x) => x.id === jack);
+      if (!l || !j) return;
+      jackMenu.open(screen, opener, {
+        what: `${l.name}, ${j.dir === 'in' ? 'input' : 'output'} ${j.label}`,
+        label: j.label,
+        rename: (label) => {
+          editor.renameJack(lane, jack, label);
+        },
+        remove: () => {
+          editor.removeJack(lane, jack);
+        },
+      });
+    };
+    this.element.append(
+      toolbar,
+      this.canvas.element,
+      inspector.element,
+      this.menu.element,
+      jackMenu.element,
+      picker,
+    );
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let known = editor.graph;

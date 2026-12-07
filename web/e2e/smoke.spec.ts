@@ -634,7 +634,9 @@ test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) =
   await expect(page.locator('.rig-lane.is-entered')).toHaveCount(1);
   await page.mouse.up();
   await expect(page.locator('.rig-lane.is-entered')).toHaveCount(0);
-  await expect(page.locator('#footer-status')).toContainText('2 cables came out');
+  // Connected as it was, through jacks of the lane it is in now.
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  await expect(outs).toHaveCount(2);
   // Closing the outer lane hides the inner one.
   await page.getByRole('button', { name: 'Close lane Front' }).click();
   await expect(page.locator('.rig-lane-front')).toHaveCount(1);
@@ -642,6 +644,63 @@ test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) =
   for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z');
   await expect(page.locator('.rig-lane-front')).toHaveCount(2);
   await expect(page.locator('.rig-node')).toHaveCount(6);
+});
+
+test('a lane gets the jacks it needs, and loses them again', async ({ app: page }) => {
+  await openRig(page);
+  await group(page, 'Noise Gate', 'Amp', 'Cabinet');
+  const front = lane(page, 'Lane');
+  const jacks = front.locator('.rig-jack-label');
+  const unplugged = page.locator('.rig-node.is-unplugged');
+  await expect(jacks).toHaveText(['In', 'Out']);
+
+  // The amp goes out of the middle of the lane, and back.
+  const title = node(page, 'Amp').locator('.rig-title');
+  const bar = front.locator('.rig-lane-head');
+  const size = await front.boundingBox();
+  if (!size) throw new Error('not on the page');
+  await drag(page, title, bar, size.height + 10);
+  await expect(jacks).toHaveText(['In', 'In 2', 'Out', 'Out 2']);
+  await expect(unplugged).toHaveCount(0);
+  await drag(page, title, bar, 90);
+  await expect(jacks).toHaveText(['In', 'Out']);
+  await expect(unplugged).toHaveCount(0);
+
+  // A cable from in the lane, whose jack is shown before it is there.
+  const out = jackOf(page, 'Cabinet', 'out');
+  await drag(page, out, node(page, 'Cabinet'), 100);
+  const ghosts = page.locator('.rig-ghosts');
+  const from = await out.boundingBox();
+  const to = await jackOf(page, 'Reverb', 'in').boundingBox();
+  if (!from || !to) throw new Error('not on the page');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  await expect(ghosts).toBeVisible();
+  await expect(jacks).toHaveText(['In', 'Out']);
+  await page.mouse.up();
+  await expect(ghosts).toBeHidden();
+  await expect(jacks).toHaveText(['In', 'Out', 'Out 2']);
+  await expect(node(page, 'Delay')).toHaveClass(/is-unplugged/);
+  await expect(unplugged).toHaveCount(1);
+
+  // Unplugged on both sides, the jack goes.
+  await drag(page, jackOf(page, 'Reverb', 'in'), node(page, 'Reverb'), 110);
+  await expect(jacks).toHaveText(['In', 'Out', 'Out 2']);
+  await drag(page, out, node(page, 'Cabinet'), 100);
+  await expect(jacks).toHaveText(['In', 'Out']);
+
+  // A jack's own menu names and removes it.
+  const jack = front.locator('.rig-jack--out.rig-jack--inner');
+  await jack.click({ button: 'right' });
+  const name = page.getByLabel('Jack name');
+  await expect(name).toHaveValue('Out');
+  await name.fill('Wet');
+  await name.press('Enter');
+  await expect(jacks).toHaveText(['In', 'Wet']);
+  await jack.click({ button: 'right' });
+  await page.getByRole('button', { name: 'REMOVE JACK', exact: true }).click();
+  await expect(jacks).toHaveText(['In']);
 });
 
 test('lanes go from rig to rig: saved, or copied', async ({ app: page, context }) => {
