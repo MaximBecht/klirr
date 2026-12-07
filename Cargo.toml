@@ -2,6 +2,9 @@
 resolver = "3"
 members = [
     "crates/klirr-dsp",
+    "crates/klirr-graph",
+    "crates/klirr-rig",
+    "crates/klirr-nam",
     "crates/klirr-wasm",
     "crates/klirr-native",
     "crates/klirr-asio",

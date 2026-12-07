@@ -3,11 +3,21 @@
 
 import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
-import { IR_ERRORS } from './dsp';
-import { PROCESSOR_NAME, type FromWorklet, type ToWorklet, type TunerState } from './messages';
+import type { FlatGraph } from '../graph';
+import { NAM_PREFIX } from '../models/types';
+import { IR_ERRORS, type Utf8 } from './dsp';
+import {
+  PROCESSOR_NAME,
+  type FromWorklet,
+  type PreparedModel,
+  type ToWorklet,
+  type TunerState,
+} from './messages';
 import { DropoutWatch } from './dropouts';
 import { decodeIr, type Ir } from './ir';
+import { NodeChanges, withNodeBypass, withNodeParam } from './node-changes';
 import { summarise } from './probe';
+import { parseTaps } from './taps';
 import type {
   AmpEngine,
   DeviceInfo,
@@ -18,6 +28,7 @@ import type {
   Measurement,
   Meters,
   StartOptions,
+  Tap,
 } from './types';
 
 /** True if the browser can choose the output device (Chrome, Edge). */
@@ -32,7 +43,8 @@ const TONE_LEVEL = 0.1;
 const TONE_FADE_S = 0.008;
 
 let wasmBytes: Promise<ArrayBuffer> | null = null;
-function loadWasm(): Promise<ArrayBuffer> {
+/** The wasm module's bytes, fetched once. */
+export function loadWasm(): Promise<ArrayBuffer> {
   wasmBytes ??= fetch(wasmUrl).then((r) => {
     if (!r.ok) throw new Error(`could not load the engine (${r.status})`);
     return r.arrayBuffer();
@@ -54,6 +66,7 @@ function toDevices(devices: MediaDeviceInfo[], fallback: string): DeviceInfo[] {
 
 export class AudioEngine implements AmpEngine {
   onMeters: (m: Meters) => void = () => undefined;
+  onTaps: (taps: Tap[]) => void = () => undefined;
   onStateChange: (s: EngineState) => void = () => undefined;
   onDeviceLost: (message: string) => void = () => undefined;
 
@@ -71,7 +84,17 @@ export class AudioEngine implements AmpEngine {
   private stream: MediaStream | null = null;
   private latencySamples = 0;
   private pending = new Map<number, number>();
+  private readonly pendingNodes = new NodeChanges();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The rig to run, kept current with the changes to its nodes; null for the default rig. */
+  private rig: FlatGraph | null = null;
+  /** Counts the graphs set, to tell whether a refused one is still the latest. */
+  private rigVersion = 0;
+  private rigWaiters: ((error: Utf8 | null) => void)[] = [];
+  /** The NAM models for rigs, prepared for the worklet, by id. */
+  private readonly models = new Map<string, Uint8Array>();
+  /** Those the worklet has. */
+  private readonly sentModels = new Set<string>();
   private ir: Ir | null = null;
   private tuner: TunerState = { on: false, mute: false };
   private irWaiters: ((code: number) => void)[] = [];
@@ -151,12 +174,15 @@ export class AudioEngine implements AmpEngine {
             resolve();
           } else if (msg.type === 'error') {
             reject(new Error(msg.message));
+          } else if (msg.type === 'rig-refused') {
+            reject(new Error(`the rig: ${new TextDecoder().decode(msg.error)}`));
           } else {
             this.onWorkletMessage(msg);
           }
         };
       });
       const copy = wasm.slice(0);
+      this.sentModels.clear();
       this.post(
         {
           type: 'init',
@@ -164,6 +190,8 @@ export class AudioEngine implements AmpEngine {
           params: opts.params,
           inputChannel: opts.inputChannel,
           tuner: this.tuner,
+          models: this.rig ? this.unsentModels(this.rig) : [],
+          rig: this.rig && utf8(JSON.stringify(this.rig)),
         },
         [copy],
       );
@@ -192,6 +220,7 @@ export class AudioEngine implements AmpEngine {
     if (this.flushTimer !== null) clearTimeout(this.flushTimer);
     this.flushTimer = null;
     this.pending.clear();
+    this.pendingNodes.clear();
     this.source?.disconnect();
     this.node?.disconnect();
     this.amp?.disconnect();
@@ -206,6 +235,8 @@ export class AudioEngine implements AmpEngine {
     const ctx = this.ctx;
     this.ctx = this.node = this.source = this.stream = null;
     for (const w of this.irWaiters.splice(0)) w(100);
+    // Kept for the next start.
+    for (const w of this.rigWaiters.splice(0)) w(null);
     this.measureWaiter?.({ ok: false, reason: 'stopped' });
     this.measureWaiter = null;
     this.abortStart?.();
@@ -218,11 +249,69 @@ export class AudioEngine implements AmpEngine {
   setParam(index: number, value: number): void {
     if (!this.node) return;
     this.pending.set(index, value);
+    this.flushSoon();
+  }
+
+  async setRig(rig: FlatGraph): Promise<void> {
+    const before = this.rig;
+    const version = ++this.rigVersion;
+    this.rig = rig;
+    this.pendingNodes.clear(); // the graph brings every value along
+    if (!this.node) return;
+    const result = new Promise<Utf8 | null>((resolve) => this.rigWaiters.push(resolve));
+    const models = this.unsentModels(rig);
+    if (models.length > 0) this.post({ type: 'models', models });
+    this.post({ type: 'rig', rig: utf8(JSON.stringify(rig)) });
+    const error = await result;
+    if (error) {
+      if (version === this.rigVersion) this.rig = before;
+      throw new Error(new TextDecoder().decode(error));
+    }
+  }
+
+  /** Takes a NAM model, from `prepareModel`, for rigs to use as node type `nam:` + id. */
+  addModel(id: string, prepared: Uint8Array): void {
+    this.models.set(id, prepared);
+  }
+
+  /** The models `rig` uses that the worklet lacks, which are now on their way to it. */
+  private unsentModels(rig: FlatGraph): PreparedModel[] {
+    const out: PreparedModel[] = [];
+    for (const { type } of rig.nodes) {
+      if (!type.startsWith(NAM_PREFIX)) continue;
+      const id = type.slice(NAM_PREFIX.length);
+      const prepared = this.models.get(id);
+      if (!prepared || this.sentModels.has(id)) continue;
+      this.sentModels.add(id);
+      out.push({ id: utf8(id), prepared });
+    }
+    return out;
+  }
+
+  setNodeParam(node: string, name: string, value: number): void {
+    if (this.rig) this.rig = withNodeParam(this.rig, node, name, value);
+    if (!this.node) return;
+    this.pendingNodes.set(node, name, value);
+    this.flushSoon();
+  }
+
+  setNodeBypass(node: string, bypass: boolean): void {
+    if (this.rig) this.rig = withNodeBypass(this.rig, node, bypass);
+    if (this.node) this.post({ type: 'node-bypass', node: utf8(node), bypass });
+  }
+
+  private flushSoon(): void {
     this.flushTimer ??= setTimeout(() => {
       this.flushTimer = null;
-      if (this.pending.size === 0) return;
-      this.post({ type: 'params', changes: [...this.pending] });
+      if (this.pending.size > 0) this.post({ type: 'params', changes: [...this.pending] });
       this.pending.clear();
+      const nodes = this.pendingNodes.take();
+      if (nodes.length > 0) {
+        this.post({
+          type: 'node-params',
+          changes: nodes.map(([node, name, value]) => [utf8(node), utf8(name), value]),
+        });
+      }
     }, PARAM_FLUSH_MS);
   }
 
@@ -372,7 +461,10 @@ export class AudioEngine implements AmpEngine {
 
   private onWorkletMessage(msg: FromWorklet): void {
     if (msg.type === 'meters') this.onMeters(msg);
+    else if (msg.type === 'taps') this.onTaps(parseTaps(msg.data));
     else if (msg.type === 'ir-result') this.irWaiters.shift()?.(msg.code);
+    else if (msg.type === 'rig-result') this.rigWaiters.shift()?.(msg.error);
+    else if (msg.type === 'latency') this.latencySamples = msg.samples;
     else if (msg.type === 'latency-result' && this.ctx) {
       this.measureWaiter?.(summarise(msg.result, this.ctx.sampleRate, this.latencySamples));
       this.measureWaiter = null;
@@ -401,6 +493,10 @@ export class AudioEngine implements AmpEngine {
     }
     return err instanceof Error ? err.message : String(err);
   }
+}
+
+function utf8(text: string): Utf8 {
+  return new TextEncoder().encode(text);
 }
 
 /** Opens an input with all voice processing off: a guitar is not a phone call. */

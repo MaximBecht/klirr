@@ -48,13 +48,13 @@ impl TestTone {
         self.mix == 0.0 && self.target == 0.0
     }
 
-    /// Mixes the tone into `out` (one channel of the amp's output), fading the amp out as
-    /// the tone fades in.
-    pub fn apply(&mut self, out: &mut [f32]) {
+    /// Mixes the tone into both channels of the amp's output, fading the amp out as the tone
+    /// fades in.
+    pub fn apply(&mut self, left: &mut [f32], right: &mut [f32]) {
         if self.is_silent() {
             return;
         }
-        for y in out {
+        for (l, r) in left.iter_mut().zip(right) {
             if self.mix < self.target {
                 self.mix = (self.mix + self.fade_step).min(self.target);
             } else if self.mix > self.target {
@@ -65,7 +65,9 @@ impl TestTone {
             if self.phase >= 1.0 {
                 self.phase -= 1.0;
             }
-            *y = *y * (1.0 - self.mix) + tone * self.mix;
+            for y in [l, r] {
+                *y = *y * (1.0 - self.mix) + tone * self.mix;
+            }
         }
         if self.is_silent() {
             self.phase = 0.0;
@@ -79,6 +81,13 @@ mod tests {
 
     const SR: f32 = 48_000.0;
 
+    /// Applies the tone to a signal that is the same on both sides, and must stay so.
+    fn apply(tone: &mut TestTone, out: &mut [f32]) {
+        let mut right = out.to_vec();
+        tone.apply(out, &mut right);
+        assert_eq!(out, right);
+    }
+
     fn peak(x: &[f32]) -> f32 {
         x.iter().fold(0.0, |m, v| m.max(v.abs()))
     }
@@ -87,7 +96,7 @@ mod tests {
     fn off_leaves_the_output_alone() {
         let mut tone = TestTone::new(SR);
         let mut out = [0.5_f32; 256];
-        tone.apply(&mut out);
+        apply(&mut tone, &mut out);
         assert!(out.iter().all(|&v| v == 0.5));
     }
 
@@ -97,9 +106,9 @@ mod tests {
         tone.set(true);
         // Past the fade, then one second of steady tone over a loud amp.
         let mut fade = vec![0.9_f32; (FADE_S * SR) as usize + 1];
-        tone.apply(&mut fade);
+        apply(&mut tone, &mut fade);
         let mut out = vec![0.9_f32; SR as usize];
-        tone.apply(&mut out);
+        apply(&mut tone, &mut out);
         assert!((peak(&out) - LEVEL).abs() < 1e-3, "peak {}", peak(&out));
         // 440 cycles: two zero crossings each.
         let crossings = out
@@ -114,9 +123,9 @@ mod tests {
         let mut tone = TestTone::new(SR);
         let mut out = vec![0.0_f32; 4800];
         tone.set(true);
-        tone.apply(&mut out[..2400]);
+        apply(&mut tone, &mut out[..2400]);
         tone.set(false);
-        tone.apply(&mut out[2400..]);
+        apply(&mut tone, &mut out[2400..]);
         // A sine at this level moves at most 2π·f/sr·LEVEL per sample.
         let max_step = std::f32::consts::TAU * FREQUENCY / SR * LEVEL * 1.1;
         assert!(out.windows(2).all(|w| (w[1] - w[0]).abs() <= max_step));

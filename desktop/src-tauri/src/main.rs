@@ -11,8 +11,10 @@
 mod audio;
 mod config;
 mod log;
+mod models;
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,9 +23,11 @@ use klirr_native::devices::{self, DeviceInfo};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, RunEvent, State};
+use tauri_plugin_dialog::DialogExt;
 
-use audio::{Audio, Event, MeasureReply, StartRequest, Started};
+use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started, Taps};
 use config::{Config, Status, Store};
+use models::{Entry, Library};
 
 /// An audio host, for the driver menu.
 #[derive(Serialize)]
@@ -195,8 +199,9 @@ fn start(
     audio: State<'_, Audio>,
     request: StartRequest,
     events: Channel<Event>,
+    taps: Taps,
 ) -> Result<Started, String> {
-    audio.start(request, events)
+    audio.start(request, events, taps)
 }
 
 #[tauri::command(async)]
@@ -215,6 +220,29 @@ fn set_params(audio: State<'_, Audio>, changes: Vec<(u32, f32)>) -> Result<(), S
     )
 }
 
+/// Replaces the rig graph with a JSON description (nodes and cables, lanes flattened).
+#[tauri::command(async)]
+fn set_topology(audio: State<'_, Audio>, description: String) -> Result<(), String> {
+    audio.set_topology(description)
+}
+
+/// Sets parameter `param` of rig node `node`; unknown nodes and parameters are ignored.
+#[tauri::command]
+fn set_node_param(
+    audio: State<'_, Audio>,
+    node: String,
+    param: String,
+    value: f32,
+) -> Result<(), String> {
+    audio.change_node(NodeChange::Param(node, param, value))
+}
+
+/// Bypasses (footswitch off) or engages rig node `node`.
+#[tauri::command]
+fn set_node_bypass(audio: State<'_, Audio>, node: String, bypass: bool) -> Result<(), String> {
+    audio.change_node(NodeChange::Bypass(node, bypass))
+}
+
 /// A custom IR: the raw body holds little-endian f32 samples, the `x-sample-rate` header
 /// their rate. Decoding the file is left to the webview, as in the browser.
 #[tauri::command]
@@ -231,6 +259,111 @@ fn load_ir(audio: State<'_, Audio>, request: Request<'_>) -> Result<(), String> 
     let (words, _) = bytes.as_chunks::<4>();
     let samples = words.iter().map(|&b| f32::from_le_bytes(b)).collect();
     audio.load_ir(samples, rate)
+}
+
+/// The NAM model library. None if no folder for it could be found.
+struct Models {
+    library: Mutex<Option<Library>>,
+    /// The folder unless the user chooses another.
+    default_folder: Option<PathBuf>,
+}
+
+impl Models {
+    fn new(app: &tauri::App) -> Self {
+        let default_folder = app.path().app_data_dir().ok().map(|dir| dir.join("models"));
+        Self {
+            library: Mutex::new(default_folder.clone().map(Library::new)),
+            default_folder,
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Library) -> Result<T, String>) -> Result<T, String> {
+        let mut guard = self
+            .library
+            .lock()
+            .map_err(|_| "the model library is not available")?;
+        f(guard
+            .as_mut()
+            .ok_or("the folder for models could not be found")?)
+    }
+}
+
+/// What [`list_models`] returns.
+#[derive(Serialize)]
+struct ModelList {
+    /// The folder they are in.
+    folder: String,
+    models: Vec<Entry>,
+}
+
+/// The NAM models in `folder` (None: the app's own), which is the library's from then on.
+/// Reads every new file, so it runs off the main thread.
+#[tauri::command(async)]
+fn list_models(models: State<'_, Models>, folder: Option<PathBuf>) -> Result<ModelList, String> {
+    let folder = folder.or_else(|| models.default_folder.clone());
+    models.with(|library| {
+        if let Some(folder) = folder {
+            library.set_folder(folder);
+        }
+        Ok(ModelList {
+            models: library.list(),
+            folder: library.folder().display().to_string(),
+        })
+    })
+}
+
+/// Lets the user choose a folder for the model library; None if they did not.
+#[tauri::command(async)]
+fn choose_model_folder(
+    window: tauri::WebviewWindow,
+    models: State<'_, Models>,
+) -> Result<Option<PathBuf>, String> {
+    let current = models.with(|library| Ok(library.folder().to_owned()))?;
+    let mut dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("The folder with your NAM models");
+    if current.is_dir() {
+        dialog = dialog.set_directory(current);
+    }
+    dialog
+        .blocking_pick_folder()
+        .map(|folder| folder.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
+/// Shows the model library's folder in the system's file manager.
+#[tauri::command(async)]
+fn open_model_folder(models: State<'_, Models>) -> Result<(), String> {
+    let folder = models.with(|library| Ok(library.folder().to_owned()))?;
+    fs::create_dir_all(&folder)
+        .map_err(|e| format!("could not create {}: {e}", folder.display()))?;
+    tauri_plugin_opener::open_path(&folder, None::<&str>)
+        .map_err(|e| format!("could not open {}: {e}", folder.display()))
+}
+
+/// Puts a `.nam` file (its name and its text) into the model library.
+#[tauri::command(async)]
+fn import_model(models: State<'_, Models>, name: String, text: String) -> Result<Entry, String> {
+    models.with(|library| library.add(&name, text.as_bytes()))
+}
+
+/// Loads model `id` of the library for rig graphs to use as node type `nam:` + id.
+#[tauri::command(async)]
+fn load_model(
+    audio: State<'_, Audio>,
+    models: State<'_, Models>,
+    id: String,
+) -> Result<(), String> {
+    if !audio.models().contains(&id) {
+        let model = models.with(|library| library.load(&id)).map_err(|e| {
+            log::error(format!("loading a NAM model: {e}"));
+            e
+        })?;
+        audio.models().insert(id, model);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -372,6 +505,7 @@ const SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Audio::spawn())
         .setup(|app| {
             let path = app.path();
@@ -392,6 +526,7 @@ fn main() {
                 tauri::webview_version().unwrap_or_default()
             ));
             app.manage(open_settings(app));
+            app.manage(Models::new(app));
             if let Some(window) = app.get_webview_window("main") {
                 std::thread::spawn(move || {
                     std::thread::sleep(SHOW_FALLBACK);
@@ -411,7 +546,15 @@ fn main() {
             start,
             stop,
             set_params,
+            set_topology,
+            set_node_param,
+            set_node_bypass,
             load_ir,
+            list_models,
+            choose_model_folder,
+            open_model_folder,
+            import_model,
+            load_model,
             measure,
             test_tone,
             set_tuner,

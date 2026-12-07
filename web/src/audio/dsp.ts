@@ -6,7 +6,7 @@ interface KlirrExports {
   klirr_init(sampleRate: number): number;
   klirr_max_block(): number;
   klirr_input_ptr(): number;
-  klirr_output_ptr(): number;
+  klirr_output_ptr(channel: number): number;
   klirr_process(len: number): void;
   klirr_set_param(index: number, value: number): void;
   klirr_get_param(index: number): number;
@@ -16,11 +16,24 @@ interface KlirrExports {
   klirr_param_default(index: number): number;
   klirr_param_stepped(index: number): number;
   klirr_take_meters(): number;
+  klirr_take_taps(): number;
+  klirr_taps_ptr(): number;
   klirr_set_tuner(on: number, mute: number): void;
   klirr_latency_samples(): number;
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
   klirr_ir_load(irSampleRate: number): number;
+  klirr_text_buffer(len: number): number;
+  klirr_text_ptr(): number;
+  klirr_text_len(): number;
+  klirr_set_topology(len: number): number;
+  klirr_set_node_param(idLen: number, nameLen: number, value: number): number;
+  klirr_set_node_bypass(idLen: number, on: number): number;
+  klirr_catalogue(): number;
+  klirr_node_type(typeLen: number, configLen: number): number;
+  klirr_model_info(len: number): number;
+  klirr_model_prepare(len: number): number;
+  klirr_model_load(idLen: number, len: number): number;
 }
 
 export interface Meters {
@@ -34,8 +47,58 @@ export interface Meters {
   pitchClarity: number;
 }
 
+/** A block of output. */
+export type Stereo = readonly [left: Float32Array, right: Float32Array];
+
 /** Floats `klirr_take_meters` writes. */
 const METER_COUNT = 6;
+
+/**
+ * UTF-8 text. It is encoded and decoded on the main thread: a worklet has no `TextEncoder`
+ * in every browser.
+ */
+export type Utf8 = Uint8Array;
+
+/** Leaves text for the next call that reads it (see the `klirr-wasm` protocol). */
+export function writeText(x: KlirrExports, ...parts: Utf8[]): void {
+  const ptr = x.klirr_text_buffer(parts.reduce((n, p) => n + p.length, 0));
+  // Reserving the buffer may have grown memory, so take a fresh view.
+  const memory = new Uint8Array(x.memory.buffer);
+  let at = ptr;
+  for (const p of parts) {
+    memory.set(p, at);
+    at += p.length;
+  }
+}
+
+/** A copy of the text the last call left. */
+export function readText(x: KlirrExports): Utf8 {
+  return new Uint8Array(x.memory.buffer, x.klirr_text_ptr(), x.klirr_text_len()).slice();
+}
+
+/**
+ * What a `.nam` file is, as JSON text. Throws if Klirr cannot play it. Takes tens of
+ * milliseconds: not for the audio thread.
+ */
+export function readModelInfo(x: KlirrExports, file: Uint8Array): Utf8 {
+  return modelCall(x, file, (len) => x.klirr_model_info(len));
+}
+
+/**
+ * A `.nam` file in the form `KlirrDsp.loadModel` takes. Throws if Klirr cannot play it. Takes
+ * tens of milliseconds: not for the audio thread.
+ */
+export function prepareModel(x: KlirrExports, file: Uint8Array): Uint8Array {
+  return modelCall(x, file, (len) => x.klirr_model_prepare(len));
+}
+
+function modelCall(x: KlirrExports, file: Uint8Array, f: (len: number) => number): Uint8Array {
+  writeText(x, file);
+  const ok = f(file.length) > 0;
+  const out = readText(x);
+  if (!ok) throw new Error(new TextDecoder().decode(out));
+  return out;
+}
 
 /** Messages for the error codes of `klirr_ir_load`. */
 export const IR_ERRORS: Record<number, string> = {
@@ -53,13 +116,12 @@ export async function instantiate(bytes: BufferSource): Promise<KlirrExports> {
 
 export class KlirrDsp {
   readonly maxBlock: number;
-  readonly latencySamples: number;
   private readonly x: KlirrExports;
   private buffer: ArrayBuffer | null = null;
   private input = new Float32Array(0);
-  private output = new Float32Array(0);
+  private output: Stereo = [this.input, this.input];
   /** The last returned block of output, reused while the block length stays the same. */
-  private outputBlock = new Float32Array(0);
+  private outputBlock = this.output;
   private meters = new Float32Array(0);
 
   constructor(exports: KlirrExports, sampleRate: number) {
@@ -68,7 +130,6 @@ export class KlirrDsp {
       throw new Error(`unsupported sample rate ${sampleRate}`);
     }
     this.maxBlock = exports.klirr_max_block();
-    this.latencySamples = exports.klirr_latency_samples();
     this.refreshViews();
   }
 
@@ -78,26 +139,67 @@ export class KlirrDsp {
     if (buf === this.buffer) return;
     this.buffer = buf;
     this.input = new Float32Array(buf, this.x.klirr_input_ptr(), this.maxBlock);
-    this.output = new Float32Array(buf, this.x.klirr_output_ptr(), this.maxBlock);
+    this.output = [
+      new Float32Array(buf, this.x.klirr_output_ptr(0), this.maxBlock),
+      new Float32Array(buf, this.x.klirr_output_ptr(1), this.maxBlock),
+    ];
     this.outputBlock = this.output;
   }
 
   /**
    * Processes one block. `input` may be undefined (no input connected), which is silence.
-   * Returns a view of the output; it is only valid until the next call.
+   * Returns views of the output; they are only valid until the next call.
    *
    * Runs on the audio thread, so it creates no garbage once the block length is steady:
    * garbage means collector pauses, and a pause can make the browser miss its deadline.
    */
-  process(input: Float32Array | undefined, length: number): Float32Array {
+  process(input: Float32Array | undefined, length: number): Stereo {
     this.refreshViews();
     const n = Math.min(length, this.maxBlock);
     if (!input) this.input.fill(0, 0, n);
     else if (input.length === n) this.input.set(input);
     else this.input.set(input.subarray(0, n));
     this.x.klirr_process(n);
-    if (this.outputBlock.length !== n) this.outputBlock = this.output.subarray(0, n);
+    if (this.outputBlock[0].length !== n) {
+      const [left, right] = this.output;
+      this.outputBlock = [left.subarray(0, n), right.subarray(0, n)];
+    }
     return this.outputBlock;
+  }
+
+  /** The rig's latency; it changes with the graph. */
+  get latencySamples(): number {
+    return this.x.klirr_latency_samples();
+  }
+
+  /**
+   * Replaces the rig graph with a JSON description. Returns null, or why it was refused.
+   * Allocates: call from a message handler, not `process`.
+   */
+  setTopology(json: Utf8): Utf8 | null {
+    writeText(this.x, json);
+    return this.x.klirr_set_topology(json.length) === 0 ? null : readText(this.x);
+  }
+
+  /**
+   * Loads a NAM model (from `prepareModel`) for rig graphs to use. Returns null, or why it was
+   * refused. Allocates: call from a message handler, not `process`.
+   */
+  loadModel(id: Utf8, prepared: Uint8Array): Utf8 | null {
+    writeText(this.x, id, prepared);
+    return this.x.klirr_model_load(id.length, prepared.length) === 0 ? null : readText(this.x);
+  }
+
+  /** Sets a node's parameter; false if there is no such node or parameter. */
+  setNodeParam(node: Utf8, name: Utf8, value: number): boolean {
+    writeText(this.x, node, name);
+    return this.x.klirr_set_node_param(node.length, name.length, value) === 1;
+  }
+
+  /** Bypasses or engages a node; false if there is no such node. */
+  setNodeBypass(node: Utf8, bypass: boolean): boolean {
+    writeText(this.x, node);
+    return this.x.klirr_set_node_bypass(node.length, bypass ? 1 : 0) === 1;
   }
 
   setParam(index: number, value: number): void {
@@ -121,6 +223,14 @@ export class KlirrDsp {
       pitchHz: m[4] ?? 0,
       pitchClarity: m[5] ?? 0,
     };
+  }
+
+  /** What analyzer nodes heard since the last call, for `parseTaps`; null if there is nothing. */
+  takeTaps(): ArrayBuffer | null {
+    const length = this.x.klirr_take_taps();
+    if (length === 0) return null;
+    const at = this.x.klirr_taps_ptr();
+    return this.x.memory.buffer.slice(at, at + length);
   }
 
   /** Switches the tuner; `mute` silences the output while it listens. */

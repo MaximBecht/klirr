@@ -175,7 +175,7 @@
       <section class="knob-panel" id="knobs" aria-label="Controls"></section>
 
       <footer class="amp-footer">
-        <span
+        <span id="footer-hint"
           >Drag knobs vertically · Shift for fine · Double-click to reset · Drop a .wav IR
           anywhere</span
         >
@@ -219,10 +219,11 @@
           <button type="submit" class="btn btn--ghost" id="preset-save" disabled>SAVE</button>
         </form>
         <p class="panel-detail">
-          A preset holds the channel, the cabinet and every knob. Choosing one loads it; saving
-          under a name that exists updates that preset. Presets stay on this computer<span data-web
-            >, in this browser</span
-          >.
+          <span id="preset-info"
+            >A preset holds the channel, the cabinet and every knob. Choosing one loads it; saving
+            under a name that exists updates that preset.</span
+          >
+          Presets stay on this computer<span data-web>, in this browser</span>.
         </p>
       </div>
 
@@ -714,7 +715,10 @@
       </div>
 
       <div class="drop-overlay" id="drop-overlay" hidden>
-        <div>DROP IMPULSE RESPONSE (.WAV)<span>Read locally, never uploaded</span></div>
+        <div>
+          <div id="drop-what">DROP IMPULSE RESPONSE (.WAV)</div>
+          <span>Read locally, never uploaded</span>
+        </div>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -23,6 +23,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
   private inputChannel = 0;
   /** The latest tuner setting; one that arrives while the engine loads applies once it is ready. */
   private tuner: TunerState = { on: false, mute: false };
+  /** Changes to the rig that arrived while the engine loads, for when it is ready. */
+  private early: ToWorklet[] = [];
+  /** The latency last reported. */
+  private latency = 0;
   private framesSinceMeters = 0;
   /** A latency measurement in progress; it replaces the output while it runs. */
   private probe: LoopbackProbe | null = null;
@@ -35,11 +39,15 @@ class KlirrProcessor extends AudioWorkletProcessor {
     };
   }
 
-  private post(msg: FromWorklet): void {
-    this.port.postMessage(msg);
+  private post(msg: FromWorklet, transfer: Transferable[] = []): void {
+    this.port.postMessage(msg, transfer);
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
+    if (!this.dsp && ['models', 'rig', 'node-params', 'node-bypass'].includes(msg.type)) {
+      this.early.push(msg);
+      return;
+    }
     switch (msg.type) {
       case 'init':
         this.tuner = msg.tuner;
@@ -49,16 +57,37 @@ class KlirrProcessor extends AudioWorkletProcessor {
             dsp.setParam(i, v);
           });
           dsp.setTuner(this.tuner.on, this.tuner.mute);
+          for (const m of msg.models) dsp.loadModel(m.id, m.prepared);
+          const refused = msg.rig && dsp.setTopology(msg.rig);
+          if (refused) {
+            this.post({ type: 'rig-refused', error: refused });
+            return;
+          }
           dsp.reset(); // start from the stored settings, not a glide from the defaults
           this.inputChannel = msg.inputChannel;
           this.dsp = dsp;
-          this.post({ type: 'ready', latencySamples: dsp.latencySamples });
+          this.latency = dsp.latencySamples;
+          this.post({ type: 'ready', latencySamples: this.latency });
+          for (const m of this.early.splice(0)) void this.onMessage(m);
         } catch (err) {
           this.post({ type: 'error', message: String(err) });
         }
         break;
       case 'params':
         for (const [i, v] of msg.changes) this.dsp?.setParam(i, v);
+        break;
+      case 'models':
+        // A model that is refused shows in the graph that needs it.
+        for (const m of msg.models) this.dsp?.loadModel(m.id, m.prepared);
+        break;
+      case 'rig':
+        if (this.dsp) this.post({ type: 'rig-result', error: this.dsp.setTopology(msg.rig) });
+        break;
+      case 'node-params':
+        for (const [node, name, v] of msg.changes) this.dsp?.setNodeParam(node, name, v);
+        break;
+      case 'node-bypass':
+        this.dsp?.setNodeBypass(msg.node, msg.bypass);
         break;
       case 'input-channel':
         this.inputChannel = msg.channel;
@@ -86,7 +115,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
 
     const input = inputs[0];
     const source = input?.[this.inputChannel] ?? input?.[0];
-    const result = this.dsp.process(source, first.length);
+    const [left, right] = this.dsp.process(source, first.length);
     if (this.probe) {
       const running = this.probe.process(source, first);
       for (let c = 1; c < out.length; c++) out[c]?.set(first);
@@ -98,13 +127,21 @@ class KlirrProcessor extends AudioWorkletProcessor {
         if (done) this.post({ type: 'latency-result', result: done });
       }
     } else {
-      for (let c = 0; c < out.length; c++) out[c]?.set(result);
+      first.set(left);
+      out[1]?.set(right);
     }
 
     this.framesSinceMeters += first.length;
     if (this.framesSinceMeters >= this.framesPerMeter) {
       this.framesSinceMeters = 0;
       this.post({ type: 'meters', ...this.dsp.takeMeters() });
+      const taps = this.dsp.takeTaps();
+      if (taps) this.post({ type: 'taps', data: taps }, [taps]);
+      const latency = this.dsp.latencySamples;
+      if (latency !== this.latency) {
+        this.latency = latency;
+        this.post({ type: 'latency', samples: latency });
+      }
     }
     return true;
   }

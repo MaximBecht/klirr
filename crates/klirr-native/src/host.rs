@@ -10,9 +10,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, Device, FromSample, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
 };
-use klirr_dsp::{CustomIr, Engine, Param};
+use klirr_dsp::Param;
+use klirr_rig::{ModelStore, Rig, RigControl, TAP_BYTES};
 
-use crate::duplex::{Command, Event, Processor, Stats};
+use crate::duplex::{Command, Event, Processor, Stats, device_sample};
 use crate::probe::{self, Failure, Measurement, ProbeResult};
 
 /// Calls a stream builder with the Rust sample type for `format`.
@@ -99,13 +100,15 @@ enum Streams {
     Exclusive { _stream: crate::exclusive::Stream },
 }
 
-/// The engine between the streams, with the ends of its rings the streams and the main
+/// The rig between the streams, with the ends of its rings the streams and the main
 /// thread use.
 struct Core {
     processor: Processor,
+    control: RigControl,
     input: rtrb::Producer<f32>,
     commands: rtrb::Producer<Command>,
     events: rtrb::Consumer<Event>,
+    taps: rtrb::Consumer<u8>,
     engine_latency: usize,
 }
 
@@ -113,42 +116,51 @@ impl Core {
     fn new(
         sample_rate: u32,
         margin: usize,
-        engine_setup: impl FnOnce(&mut Engine),
+        engine_setup: impl FnOnce(&mut Rig, &mut RigControl),
         stats: &Arc<Stats>,
     ) -> Self {
-        let mut engine = Engine::new(sample_rate as f32);
-        engine_setup(&mut engine);
+        let (mut engine, mut control) = Rig::with_channels(sample_rate as f32, 1, 2);
+        engine_setup(&mut engine, &mut control);
         engine.reset();
+        drop(engine.take_retired());
         let engine_latency = engine.latency_samples();
         // One second of input: far more than any sane buffer, so it only fills if the output
         // stops pulling.
         let (input, consumer) = rtrb::RingBuffer::new(sample_rate as usize);
         let (commands, command_rx) = rtrb::RingBuffer::new(COMMAND_SLOTS);
-        // Room for every IR that can be queued, so the audio thread never frees one.
+        // Room for every IR and patch that can be queued, so the audio thread never frees one.
         let (event_tx, events) = rtrb::RingBuffer::new(COMMAND_SLOTS);
+        let (tap_tx, taps) = rtrb::RingBuffer::new(2 * TAP_BYTES);
         let processor = Processor::new(
             engine,
             consumer,
             command_rx,
             event_tx,
+            tap_tx,
             stats.clone(),
             margin,
         );
         Self {
             processor,
+            control,
             input,
             commands,
             events,
+            taps,
             engine_latency,
         }
     }
 }
 
-/// A running duplex stream: input → engine → output.
+/// A running duplex stream: input → rig → output.
 pub struct Duplex {
     _streams: Streams,
+    /// The off-thread half of the rig: compiles graphs, resolves node names.
+    control: RigControl,
     commands: rtrb::Producer<Command>,
     events: rtrb::Consumer<Event>,
+    /// What analyzer nodes heard (see [`Duplex::take_taps`]).
+    taps: rtrb::Consumer<u8>,
     /// When the running measurement started, if one runs.
     measuring: Option<Instant>,
     /// The result of the last measurement, until it is collected.
@@ -259,14 +271,15 @@ pub(crate) fn pick_devices(
 }
 
 impl Duplex {
-    /// Opens the devices, starts both streams and runs `engine` between them.
+    /// Opens the devices, starts both streams and runs the rig between them. `engine_setup`
+    /// prepares the rig (the default rig until it installs another graph) before audio starts.
     ///
     /// # Errors
     ///
     /// If a device cannot be found or opened, or a stream does not start.
     pub fn open(
         options: &Options,
-        engine_setup: impl FnOnce(&mut Engine),
+        engine_setup: impl FnOnce(&mut Rig, &mut RigControl),
     ) -> Result<Self, Box<dyn Error>> {
         #[cfg(windows)]
         if options
@@ -360,8 +373,10 @@ impl Duplex {
                 _output: output,
                 _input: input,
             },
+            control: core.control,
             commands: core.commands,
             events: core.events,
+            taps: core.taps,
             measuring: None,
             probe_result: None,
             stats,
@@ -373,7 +388,7 @@ impl Duplex {
     #[cfg(windows)]
     fn open_exclusive(
         options: &Options,
-        engine_setup: impl FnOnce(&mut Engine),
+        engine_setup: impl FnOnce(&mut Rig, &mut RigControl),
     ) -> Result<Self, Box<dyn Error>> {
         let stats = Arc::new(Stats::default());
         let pending = crate::exclusive::open(options, stats.clone())?;
@@ -399,8 +414,10 @@ impl Duplex {
         };
         Ok(Self {
             _streams: Streams::Exclusive { _stream: stream },
+            control: core.control,
             commands: core.commands,
             events: core.events,
+            taps: core.taps,
             measuring: None,
             probe_result: None,
             stats,
@@ -415,19 +432,91 @@ impl Duplex {
         self.commands.push(Command::Set(param, value)).is_ok()
     }
 
-    /// Loads a custom cabinet IR (mono samples at `ir_sample_rate`) into the running engine.
-    /// The IR is prepared here; the audio thread only swaps it in.
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) into every cabinet of the running
+    /// rig, those of later graphs included. It is prepared here; the audio thread only swaps
+    /// it in.
     ///
     /// # Errors
     ///
     /// If the IR is invalid, or the audio thread is not taking commands.
     pub fn load_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), Box<dyn Error>> {
         self.collect();
-        let ir = CustomIr::new(samples, ir_sample_rate, self.info.sample_rate as f32)?;
+        for (handle, ir) in self.control.set_custom_ir(samples, ir_sample_rate)? {
+            let ir = Box::new(ir);
+            self.commands
+                .push(Command::Ir { handle, ir })
+                .map_err(|_| "the audio is not running")?;
+        }
+        Ok(())
+    }
+
+    /// Re-patches the running rig with a JSON graph description (see
+    /// [`klirr_rig::RigControl::compile_json`]). The graph is compiled here; the audio thread
+    /// dips the output for about 10 ms and swaps it in.
+    ///
+    /// # Errors
+    ///
+    /// If the description is invalid, or the audio thread is not taking commands.
+    pub fn set_topology(&mut self, json: &str) -> Result<(), Box<dyn Error>> {
+        self.collect();
+        // Every compiled patch must reach the rig: make sure it fits before compiling.
+        if self.commands.slots() == 0 {
+            return Err("the audio is not running".into());
+        }
+        let patch = self.control.compile_json(json)?;
         self.commands
-            .push(Command::Ir(Box::new(ir)))
+            .push(Command::Patch(patch))
             .map_err(|_| "the audio is not running")?;
         Ok(())
+    }
+
+    /// The NAM models that graphs can use (see [`klirr_rig::RigControl::models`]).
+    pub fn models(&self) -> &ModelStore {
+        self.control.models()
+    }
+
+    /// Sets parameter `name` of node `id`. None if there is no such node or parameter;
+    /// Some(false) if the audio thread has not taken the earlier commands yet (try again).
+    pub fn set_node_param(&mut self, id: &str, name: &str, value: f32) -> Option<bool> {
+        self.collect();
+        let (handle, index) = self.control.set_param(id, name, value)?;
+        Some(
+            self.commands
+                .push(Command::NodeParam {
+                    handle,
+                    index,
+                    value,
+                })
+                .is_ok(),
+        )
+    }
+
+    /// Bypasses or engages node `id`. None if there is no such node; Some(false) if the audio
+    /// thread has not taken the earlier commands yet (try again).
+    pub fn set_node_bypass(&mut self, id: &str, bypass: bool) -> Option<bool> {
+        self.collect();
+        let handle = self.control.set_bypass(id, bypass)?;
+        Some(
+            self.commands
+                .push(Command::NodeBypass { handle, bypass })
+                .is_ok(),
+        )
+    }
+
+    /// The running graph as a JSON description, with the node changes made since.
+    pub fn topology(&self) -> String {
+        self.control.description().to_json()
+    }
+
+    /// What the analyzer nodes heard since the last call, as [`klirr_rig::Rig::take_taps`] gives it.
+    pub fn take_taps(&mut self) -> Vec<u8> {
+        let Ok(chunk) = self.taps.read_chunk(self.taps.slots()) else {
+            return Vec::new();
+        };
+        let (a, b) = chunk.as_slices();
+        let taps = [a, b].concat();
+        chunk.commit_all();
+        taps
     }
 
     /// Starts a loopback measurement; [`Duplex::poll_measure`] collects the result. A
@@ -457,7 +546,7 @@ impl Duplex {
                 probe::summarise(
                     result,
                     f64::from(self.info.sample_rate),
-                    self.info.engine_latency,
+                    self.stats.engine_latency.load(Ordering::Relaxed) as usize,
                 )
                 .map_err(MeasureError::Failed),
             );
@@ -476,7 +565,7 @@ impl Duplex {
         self.commands.push(Command::TestTone(on)).is_ok()
     }
 
-    /// Switches the tuner (see [`klirr_dsp::Engine::set_tuner`]); its reading comes with the
+    /// Switches the tuner (see [`klirr_rig::Rig::set_tuner`]); its reading comes with the
     /// meters in [`Stats`]. Returns false if the audio thread has not taken the earlier
     /// commands yet; try again later.
     pub fn set_tuner(&mut self, on: bool, mute: bool) -> bool {
@@ -499,12 +588,13 @@ impl Duplex {
         }
     }
 
-    /// Takes what the audio thread sent back: probe results, and IRs to free.
+    /// Takes what the audio thread sent back: probe results, and IRs and graphs to free.
     fn collect(&mut self) {
         while let Ok(event) = self.events.pop() {
             match event {
                 Event::Probe(result) => self.probe_result = Some(result),
                 Event::Freed(ir) => drop(ir),
+                Event::Retired(patch) => drop(patch),
             }
         }
     }
@@ -600,7 +690,8 @@ where
 {
     let channels = usize::from(config.channels);
     let sample_rate = config.sample_rate as f32;
-    let mut mono = vec![0.0_f32; MAX_FRAMES];
+    let mut left = vec![0.0_f32; MAX_FRAMES];
+    let mut right = vec![0.0_f32; MAX_FRAMES];
     let errors = on_error(stats.clone());
     let stream = device.build_output_stream::<T, _, _>(
         config,
@@ -616,9 +707,12 @@ where
             stats.output_block.store(frames as u32, Ordering::Relaxed);
             for piece in data.chunks_mut(channels * MAX_FRAMES) {
                 let n = piece.len() / channels;
-                processor.process(&mut mono[..n]);
-                for (frame, &y) in piece.chunks_exact_mut(channels).zip(&mono[..n]) {
-                    frame.fill(T::from_sample(y));
+                processor.process(&mut left[..n], &mut right[..n]);
+                let stereo = left.iter().zip(&right);
+                for (frame, (&l, &r)) in piece.chunks_exact_mut(channels).zip(stereo) {
+                    for (c, y) in frame.iter_mut().enumerate() {
+                        *y = T::from_sample(device_sample(c, channels, l, r));
+                    }
                 }
             }
             if frames > 0 {

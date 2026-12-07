@@ -1,0 +1,17 @@
+[package]
+name = "klirr-graph"
+description = "Real-time audio graph executor of Klirr: processors patched with cables, re-patched without clicks"
+keywords = ["audio", "dsp", "graph", "real-time"]
+categories = ["multimedia::audio"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

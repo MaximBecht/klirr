@@ -6,10 +6,14 @@ import {
   deletePreset,
   findPreset,
   loadPresets,
+  loadRigPresets,
   presetsFromRaw,
   presetsToRaw,
+  rigPresetsFromRaw,
   savePreset,
+  saveRigPreset,
   storePresets,
+  storeRigPresets,
 } from './presets';
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -87,5 +91,51 @@ describe('presets', () => {
       { name: 'Empty', params: defaults() },
       { name: 'Lead', params: lead },
     ]);
+  });
+});
+
+describe('rig presets', () => {
+  const rig = { format: 'klirr.rig', version: 9, nodes: [{ id: 'a' }], later: true };
+
+  it('saves, replaces and deletes by name', () => {
+    let list = saveRigPreset([], ' Two   amps ', rig);
+    list = saveRigPreset(list, 'Clean', { nodes: [] });
+    list = saveRigPreset(list, 'two AMPS', { ...rig, version: 10 });
+    expect(list.map((p) => p.name)).toEqual(['Clean', 'two AMPS']);
+    expect(findPreset(list, 'Two amps')?.rig).toEqual({ ...rig, version: 10 });
+    expect(deletePreset(list, 'TWO amps').map((p) => p.name)).toEqual(['Clean']);
+    expect(saveRigPreset(list, '  ', rig)).toEqual(list);
+  });
+
+  it('round-trips through storage, rigs as they are', () => {
+    const storage = memoryStorage();
+    const list = saveRigPreset([], 'Two amps', rig);
+    expect(storeRigPresets(storage, list)).toBe(true);
+    expect(loadRigPresets(storage)).toEqual(list);
+    expect(storeRigPresets(undefined, list)).toBe(false);
+    expect(loadRigPresets(undefined)).toEqual([]);
+  });
+
+  it('keeps the two kinds apart, also under one name', () => {
+    const storage = memoryStorage();
+    storeRigPresets(storage, saveRigPreset([], 'Lead', rig));
+    storePresets(storage, savePreset(loadPresets(storage), 'Lead', params(0.9)));
+    expect(loadRigPresets(storage)).toEqual([{ name: 'Lead', rig }]);
+    expect(loadPresets(storage)).toEqual([{ name: 'Lead', params: params(0.9) }]);
+  });
+
+  it('drops entries without a rig', () => {
+    expect(rigPresetsFromRaw({ name: 'x', rig })).toEqual([]);
+    expect(
+      rigPresetsFromRaw([
+        null,
+        { name: '', rig },
+        { name: 'Amp', params: {} },
+        { name: 'List', rig: [] },
+        { name: 'Null', rig: null },
+        { name: 'Good', rig },
+        { name: 'good', rig: {} },
+      ]),
+    ).toEqual([{ name: 'Good', rig }]);
   });
 });

@@ -1,6 +1,6 @@
 [package]
 name = "klirr-wasm"
-description = "WebAssembly bridge of Klirr: a small C ABI around klirr-dsp for the AudioWorklet"
+description = "WebAssembly bridge of Klirr: a small C ABI around the rig graph for the AudioWorklet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 klirr-dsp = { path = "../klirr-dsp" }
+klirr-rig = { path = "../klirr-rig" }
 
 # Same as the workspace lints, except that `unsafe_code` is denied rather than forbidden:
 # exporting symbols needs `#[unsafe(no_mangle)]`, which is allowed on exactly those items.

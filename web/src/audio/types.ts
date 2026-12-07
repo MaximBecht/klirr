@@ -2,10 +2,12 @@
 // Web Audio and the wasm engine in an AudioWorklet) and `NativeEngine` (the desktop app:
 // the native audio host, over Tauri's IPC).
 
+import type { FlatGraph } from '../graph';
 import type { Meters } from './dsp';
 import type { Measurement } from './probe';
+import type { Tap } from './taps';
 
-export type { Meters, Measurement };
+export type { Meters, Measurement, Tap };
 
 export type EngineState = 'stopped' | 'starting' | 'running';
 
@@ -62,6 +64,8 @@ export interface Dropouts {
 
 export interface AmpEngine {
   onMeters: (m: Meters) => void;
+  /** Called with what the rig's analyzer nodes heard, about 30 times a second. */
+  onTaps: (taps: Tap[]) => void;
   onStateChange: (s: EngineState) => void;
   /** Called when a device stops while running (unplugged, permission revoked). */
   onDeviceLost: (message: string) => void;
@@ -90,6 +94,16 @@ export interface AmpEngine {
 
   /** Queues a parameter change; changes are sent together every few milliseconds. */
   setParam(index: number, value: number): void;
+  /**
+   * Runs this rig graph in place of the one before (at first, the default rig), now and on
+   * every start. The sound dips for about 10 ms around the change. Rejects if the engine
+   * refuses the graph; the one before plays on.
+   */
+  setRig(rig: FlatGraph): Promise<void>;
+  /** Changes a node of the rig set last; parameter changes are sent together, as above. */
+  setNodeParam(node: string, name: string, value: number): void;
+  setNodeBypass(node: string, bypass: boolean): void;
+
   /**
    * These switch while running (the desktop app restarts the audio to do it). A new input
    * comes with the channel to use on it.

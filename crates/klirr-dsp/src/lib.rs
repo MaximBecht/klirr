@@ -42,17 +42,23 @@
 pub mod amp;
 pub mod biquad;
 pub mod cabinet;
+pub mod chorus;
+pub mod compressor;
 pub mod convolver;
 pub mod delay;
 mod engine;
 pub mod gate;
+pub mod lfo;
 pub mod limiter;
+pub mod overdrive;
 pub mod oversample;
 mod params;
+pub mod resample;
 pub mod reverb;
 pub mod shaper;
 pub mod smooth;
 pub mod tone;
+pub mod tremolo;
 pub mod tuner;
 pub mod util;
 

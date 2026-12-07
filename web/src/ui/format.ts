@@ -21,6 +21,18 @@ export function level(v: number): string {
   return `${r < 0 ? MINUS + String(-r) : String(r)} dB`;
 }
 
+/** Decibels to a tenth without plus sign and unit, e.g. "−6.3"; a dash for silence. */
+export function db1(v: number): string {
+  if (v === -Infinity) return '–';
+  const s = Math.abs(v).toFixed(1);
+  return v < 0 && Number(s) !== 0 ? MINUS + s : s;
+}
+
+/** A frequency, e.g. "196 Hz" or "2.35 kHz". */
+export function hertz(hz: number): string {
+  return hz < 999.5 ? `${Math.round(hz)} Hz` : `${(hz / 1000).toFixed(2)} kHz`;
+}
+
 /** Noise-gate threshold: "OFF" at the minimum. */
 export function gate(v: number): string {
   return v <= GATE_OFF_DB + 0.5 ? 'OFF' : level(v);
@@ -31,9 +43,20 @@ export function dial(v: number, max = 1): string {
   return ((v / max) * 10).toFixed(1);
 }
 
+/** A position between left (−1) and right (1), e.g. "L 30"; "C" in the middle. */
+export function pan(v: number): string {
+  const p = Math.round(Math.abs(v) * 100);
+  return p === 0 ? 'C' : `${v < 0 ? 'L' : 'R'} ${p}`;
+}
+
 /** Milliseconds below one second, seconds above. */
 export function time(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** A slow rate, e.g. "0.80 Hz" or "5.0 Hz". */
+export function rate(hz: number): string {
+  return `${hz.toFixed(hz < 1 ? 2 : 1)} Hz`;
 }
 
 /** A linear peak level as dBFS for display (−∞ for silence). */

@@ -50,6 +50,12 @@ export interface DesktopConfig {
   params: Record<string, unknown>;
   /** Saved presets (`presets.ts`); the native side keeps them as they are. */
   presets?: unknown;
+  /** Presets saved on the rig canvas, likewise. */
+  rigPresets?: unknown;
+  /** Lanes saved on the rig canvas, likewise. */
+  rigLanes?: unknown;
+  /** The folder the user chose for their NAM models. */
+  modelFolder?: unknown;
   [other: string]: unknown;
 }
 

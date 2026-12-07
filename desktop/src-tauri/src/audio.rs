@@ -2,8 +2,8 @@
 //!
 //! cpal's streams must stay on the thread that opened them, so the commands do not touch the
 //! audio themselves: they send a [`Request`] to the controller and wait for its reply. Between
-//! requests the controller sends the meters (30 times a second) and the latency figures (once
-//! a second) to the webview, flushes parameter changes the audio thread could not take yet and
+//! requests the controller sends the meters and what analyzer nodes hear (30 times a second) and
+//! the latency figures (once a second) to the webview, flushes parameter changes the audio thread could not take yet and
 //! collects measurement results. When the driver asks to be restarted (an ASIO driver does
 //! after its buffer size was changed in its control panel), it opens the devices again with
 //! the same request and tells the webview what runs now.
@@ -12,13 +12,14 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use klirr_dsp::{CustomIr, Engine, Param};
+use klirr_dsp::{CustomIr, Param};
 use klirr_native::duplex::Stats;
 use klirr_native::host::{Duplex, MeasureError, Options};
 use klirr_native::probe::Failure;
 use klirr_native::{devices, setup};
+use klirr_rig::{Description, ModelStore, Rig, RigControl};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 
 use crate::log;
 
@@ -132,12 +133,16 @@ impl MeasureReply {
     }
 }
 
+/// What analyzer nodes hear, as raw bytes (see [`Rig::take_taps`]).
+pub type Taps = Channel<InvokeResponseBody>;
+
 type Reply<T> = mpsc::Sender<T>;
 
 enum Request {
     Start(
         Box<StartRequest>,
         Channel<Event>,
+        Taps,
         Reply<Result<Started, String>>,
     ),
     Stop(Reply<()>),
@@ -149,23 +154,45 @@ enum Request {
         on: bool,
         mute: bool,
     },
+    Topology(String, Reply<Result<(), String>>),
+    Node(NodeChange),
     HardwareSetup(Option<String>, Option<String>, Reply<Result<(), String>>),
+}
+
+/// A change to one node of the rig graph.
+#[derive(Clone, Debug)]
+pub enum NodeChange {
+    /// Node id, parameter name, value.
+    Param(String, String, f32),
+    /// Node id, bypassed.
+    Bypass(String, bool),
 }
 
 /// The handle the commands use: sends requests to the controller thread.
 pub struct Audio {
     requests: mpsc::Sender<Request>,
+    models: ModelStore,
 }
 
 impl Audio {
     /// Starts the controller thread.
     pub fn spawn() -> Self {
         let (requests, rx) = mpsc::channel();
+        let models = ModelStore::default();
+        let controller = Controller {
+            models: models.clone(),
+            ..Controller::default()
+        };
         std::thread::Builder::new()
             .name("klirr-audio-control".to_owned())
-            .spawn(move || Controller::default().run(&rx))
+            .spawn(move || controller.run(&rx))
             .expect("could not start the audio controller thread");
-        Self { requests }
+        Self { requests, models }
+    }
+
+    /// The NAM models that rig graphs set from now on can use.
+    pub fn models(&self) -> &ModelStore {
+        &self.models
     }
 
     fn call<T>(&self, request: impl FnOnce(Reply<T>) -> Request) -> Result<T, String> {
@@ -178,8 +205,13 @@ impl Audio {
     }
 
     /// Opens the devices and starts the amp; stops what ran before.
-    pub fn start(&self, request: StartRequest, events: Channel<Event>) -> Result<Started, String> {
-        self.call(|reply| Request::Start(Box::new(request), events, reply))?
+    pub fn start(
+        &self,
+        request: StartRequest,
+        events: Channel<Event>,
+        taps: Taps,
+    ) -> Result<Started, String> {
+        self.call(|reply| Request::Start(Box::new(request), events, taps, reply))?
     }
 
     /// Stops the amp.
@@ -218,6 +250,19 @@ impl Audio {
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
+    /// Replaces the rig graph with a JSON description (see `klirr_graph::Description`), now
+    /// if audio runs and on every start.
+    pub fn set_topology(&self, json: String) -> Result<(), String> {
+        self.call(|reply| Request::Topology(json, reply))?
+    }
+
+    /// Changes a node's parameter or bypass, now if audio runs and on every start.
+    pub fn change_node(&self, change: NodeChange) -> Result<(), String> {
+        self.requests
+            .send(Request::Node(change))
+            .map_err(|_| "the audio controller has stopped".to_owned())
+    }
+
     /// Opens the hardware setup of `host` for `output` (None: the defaults): the ASIO
     /// driver's control panel, or the system's audio settings. An ASIO panel may only return
     /// once the user closes it.
@@ -234,6 +279,7 @@ impl Audio {
 struct Running {
     duplex: Duplex,
     events: Channel<Event>,
+    taps: Taps,
     /// What was asked for, to open the same again when the driver asks for a restart.
     request: StartRequest,
     /// Whether the test tone is on.
@@ -268,6 +314,13 @@ struct Controller {
     tuner: (bool, bool),
     /// The tuner command did not fit in the queue yet.
     tuner_unsent: bool,
+    /// The rig graph, if one was set (otherwise the default rig), with the node changes
+    /// made since, for the next start.
+    topology: Option<Description>,
+    /// Node changes the audio thread has not taken yet.
+    unsent_nodes: Vec<NodeChange>,
+    /// The NAM models for rig graphs (see [`Audio::models`]).
+    models: ModelStore,
 }
 
 impl Controller {
@@ -285,9 +338,9 @@ impl Controller {
 
     fn handle(&mut self, request: Request) {
         match request {
-            Request::Start(request, events, reply) => {
+            Request::Start(request, events, taps, reply) => {
                 log::info(format!("start: {}", describe_request(&request)));
-                let result = self.start(&request, events);
+                let result = self.start(&request, events, taps);
                 log_started(&result);
                 let _ = reply.send(result);
             }
@@ -337,6 +390,25 @@ impl Controller {
                     None => false, // set up with the engine on the next start
                 };
             }
+            Request::Topology(json, reply) => {
+                let result = self.set_topology(&json);
+                match &result {
+                    Ok(()) => log::info("rig graph set"),
+                    Err(e) => log::error(format!("rig graph refused: {e}")),
+                }
+                let _ = reply.send(result);
+            }
+            Request::Node(change) => {
+                let description = self
+                    .topology
+                    .get_or_insert_with(klirr_rig::default_description);
+                record(description, &change);
+                if let Some(r) = &mut self.running
+                    && send_node(&mut r.duplex, &change) == Some(false)
+                {
+                    self.unsent_nodes.push(change);
+                }
+            }
             Request::HardwareSetup(host, output, reply) => {
                 let running = self.running.as_ref().map(|r| &r.duplex);
                 let result = setup::open(host.as_deref(), output.as_deref(), running)
@@ -365,7 +437,12 @@ impl Controller {
         }
     }
 
-    fn start(&mut self, request: &StartRequest, events: Channel<Event>) -> Result<Started, String> {
+    fn start(
+        &mut self,
+        request: &StartRequest,
+        events: Channel<Event>,
+        taps: Taps,
+    ) -> Result<Started, String> {
         self.stop();
         for (index, &value) in request.params.iter().enumerate() {
             if let Some(param) = u32::try_from(index).ok().and_then(Param::from_index) {
@@ -392,14 +469,25 @@ impl Controller {
         let params = &self.params;
         let ir = &self.ir;
         let (tuner_on, tuner_mute) = self.tuner;
-        let setup = |engine: &mut Engine| {
+        let topology = &self.topology;
+        let models = &self.models;
+        let setup = |engine: &mut Rig, control: &mut RigControl| {
+            // First the parameters of the default rig: a graph of its own brings its nodes'
+            // values along, which count.
             for &(param, value) in params {
                 engine.set_param(param, value);
+            }
+            control.models().add_all(models);
+            if let Some(description) = topology {
+                // Checked when it was set.
+                if let Ok(patch) = control.compile(description) {
+                    engine.install(patch);
+                }
             }
             engine.set_tuner(tuner_on, tuner_mute);
             if let Some((samples, rate)) = ir {
                 // Checked when it was loaded; it can only fail for a broken sample rate.
-                let _ = engine.load_custom_ir(samples, *rate);
+                let _ = engine.load_custom_ir(control, samples, *rate);
             }
         };
         let mut buffer_refused = None;
@@ -437,6 +525,7 @@ impl Controller {
             resets_seen: duplex.stats.reset_requests.load(Ordering::Relaxed),
             duplex,
             events,
+            taps,
             request: request.clone(),
             tone: false,
             tone_unsent: false,
@@ -448,6 +537,26 @@ impl Controller {
             last_status: now,
         });
         Ok(started)
+    }
+
+    /// Checks a graph description and remembers it; while audio runs, the rig switches to it.
+    fn set_topology(&mut self, json: &str) -> Result<(), String> {
+        let description = Description::from_json(json).map_err(|e| e.to_string())?;
+        match &mut self.running {
+            Some(r) => {
+                r.duplex.models().add_all(&self.models);
+                r.duplex.set_topology(json).map_err(|e| e.to_string())?;
+            }
+            None => {
+                let mut control = RigControl::new(CHECK_RATE);
+                control.models().add_all(&self.models);
+                control.compile(&description).map_err(|e| e.to_string())?;
+            }
+        }
+        // Changes made to the old graph's nodes do not carry over.
+        self.unsent_nodes.clear();
+        self.topology = Some(description);
+        Ok(())
     }
 
     fn stop(&mut self) {
@@ -468,6 +577,7 @@ impl Controller {
         let Running {
             duplex,
             events,
+            taps,
             request,
             tone,
             ..
@@ -475,7 +585,7 @@ impl Controller {
         // The old streams close before the driver is opened again.
         drop(duplex);
         log::info("the driver asked for a restart");
-        let result = self.start(&request, events.clone());
+        let result = self.start(&request, events.clone(), taps);
         log_started(&result);
         match result {
             Ok(started) => {
@@ -503,6 +613,8 @@ impl Controller {
         }
         self.unsent
             .retain(|&(param, value)| !r.duplex.set_param(param, value));
+        self.unsent_nodes
+            .retain(|change| send_node(&mut r.duplex, change) == Some(false));
         if r.tone_unsent {
             r.tone_unsent = !r.duplex.set_test_tone(r.tone);
         }
@@ -532,7 +644,7 @@ impl Controller {
             }
         }
 
-        let stats = &r.duplex.stats;
+        let stats = r.duplex.stats.clone();
         let now = Instant::now();
         if now - r.last_meters >= METER_PERIOD {
             r.last_meters = now;
@@ -544,6 +656,10 @@ impl Controller {
                 pitch_hz: f32::from_bits(stats.pitch_hz.load(Ordering::Relaxed)),
                 pitch_clarity: f32::from_bits(stats.pitch_clarity.load(Ordering::Relaxed)),
             });
+            let taps = r.duplex.take_taps();
+            if !taps.is_empty() {
+                let _ = r.taps.send(InvokeResponseBody::Raw(taps));
+            }
         }
         if now - r.last_status >= STATUS_PERIOD {
             r.last_status = now;
@@ -629,12 +745,37 @@ fn status(r: &Running) -> Event {
         input_ms: us_ms(&stats.input_delay_us)
             + frames_ms(f64::from(stats.slack_frames.load(Ordering::Relaxed))),
         output_ms: us_ms(&stats.output_delay_us),
-        engine_ms: frames_ms(r.duplex.info.engine_latency as f64),
+        engine_ms: frames_ms(f64::from(stats.engine_latency.load(Ordering::Relaxed))),
         dropouts: stats
             .underruns
             .load(Ordering::Relaxed)
             .saturating_sub(r.startup_underruns.unwrap_or(0)),
         added_ms: frames_ms(f64::from(margin.saturating_sub(r.initial_margin))),
+    }
+}
+
+/// Writes a node change into the remembered graph.
+fn record(description: &mut Description, change: &NodeChange) {
+    match change {
+        NodeChange::Param(id, name, value) => {
+            if let Some(node) = description.node_mut(id) {
+                node.params.insert(name.clone(), f64::from(*value));
+            }
+        }
+        NodeChange::Bypass(id, bypass) => {
+            if let Some(node) = description.node_mut(id) {
+                node.bypass = *bypass;
+            }
+        }
+    }
+}
+
+/// Sends a node change to the running rig: None if the node or parameter does not exist,
+/// Some(false) if the queue is full (try again).
+fn send_node(duplex: &mut Duplex, change: &NodeChange) -> Option<bool> {
+    match change {
+        NodeChange::Param(id, name, value) => duplex.set_node_param(id, name, *value),
+        NodeChange::Bypass(id, bypass) => duplex.set_node_bypass(id, *bypass),
     }
 }
 

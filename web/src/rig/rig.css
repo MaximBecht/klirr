@@ -1,0 +1,890 @@
+/* The rig canvas: node faces, jacks, cables. */
+
+/* The rig takes the place of the knobs. */
+.amp-shell.has-rig .mode-section,
+.amp-shell.has-rig .knob-panel {
+  display: none;
+}
+:root[data-platform='web'] .amp-shell.has-rig {
+  width: 97vw;
+}
+.amp-shell.has-rig .amp-footer {
+  margin-top: 0;
+  border-top: none;
+}
+/* The panel line would run across the canvas. */
+.amp-shell.has-rig::after {
+  display: none;
+}
+.amp-shell.is-bypassed .rig-canvas {
+  opacity: 0.45;
+  filter: saturate(0.4);
+}
+
+/* ── Toolbar ───────────────────────────────────────────── */
+.rig-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.rig-space {
+  flex: 1;
+}
+.rig-zoom {
+  min-width: 48px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text-dim);
+}
+
+/* ── Canvas ────────────────────────────────────────────── */
+.rig-canvas {
+  position: relative;
+  height: 480px;
+  overflow: hidden;
+  background: #0f0f12 radial-gradient(circle, #24242c 1px, transparent 1.5px);
+  box-shadow: inset 0 0 40px #0009;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+:root[data-platform='web'] .rig-canvas {
+  height: max(420px, calc(100vh - 330px));
+}
+.rig-canvas.is-panning {
+  cursor: grabbing;
+}
+.rig-canvas.is-patching,
+.rig-canvas.is-patching * {
+  cursor: crosshair;
+}
+.rig-world,
+.rig-cables {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  transform-origin: 0 0;
+}
+.rig-cables {
+  overflow: visible;
+  pointer-events: none;
+}
+.rig-cables.is-hidden {
+  display: none;
+}
+.rig-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--amber);
+  background: #e8820a1a;
+  pointer-events: none;
+}
+
+/* ── Nodes ─────────────────────────────────────────────── */
+.rig-node {
+  --edge: var(--border-hi);
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+  background: linear-gradient(#202027, #17171c);
+  /* No border: jacks are placed from the very edge. */
+  box-shadow:
+    0 0 0 1px var(--edge),
+    inset 0 1px 0 #ffffff12,
+    0 6px 18px #000a;
+  cursor: move;
+}
+.rig-node--amp {
+  background: linear-gradient(#2a2118, #18151a);
+}
+.rig-node--input,
+.rig-node--output {
+  background: linear-gradient(#1b2620, #151a18);
+}
+.rig-node--utility,
+.rig-node--analyzer {
+  background: linear-gradient(#1b2029, #15171c);
+}
+.rig-node:hover {
+  --edge: #55556a;
+}
+.rig-node.is-selected {
+  --edge: var(--amber);
+  z-index: 1;
+}
+.rig-node:focus-visible {
+  outline-offset: 4px;
+}
+/* Not on a path from an input to an output. */
+.rig-node.is-unplugged > .rig-head,
+.rig-node.is-unplugged > .rig-body {
+  opacity: 0.4;
+}
+.rig-node.is-bypassed .rig-knobs,
+.rig-node.is-bypassed .mode-buttons,
+.rig-node.is-bypassed .rig-speaker {
+  opacity: 0.45;
+  filter: saturate(0.3);
+}
+.rig-node.is-missing {
+  --edge: var(--red-dim);
+}
+
+.rig-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid #0007;
+}
+.rig-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  letter-spacing: 0.14em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rig-node--amp .rig-title {
+  color: var(--amber-glow);
+}
+.rig-led {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: none;
+  border-radius: 50%;
+  background: #2a2a32;
+  box-shadow: 0 0 0 2px #0006;
+  cursor: pointer;
+}
+.rig-led[aria-pressed='true'] {
+  background: var(--red-glow);
+  box-shadow:
+    0 0 0 2px #0006,
+    0 0 8px var(--red-glow);
+}
+
+.rig-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  height: calc(100% - 32px);
+  padding: 4px 16px;
+}
+.rig-missing {
+  font-size: 0.75rem;
+  color: var(--red-glow);
+}
+.rig-knobs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 6px;
+}
+.rig-node .knob-wrap {
+  width: 54px;
+  gap: 3px;
+}
+.rig-node .knob {
+  width: 48px;
+  height: 48px;
+}
+.rig-node .knob-cap {
+  width: 34px;
+  height: 34px;
+}
+.rig-node .knob-mark {
+  top: 3px;
+  height: 8px;
+}
+.rig-node .knob-label {
+  letter-spacing: 0.08em;
+}
+.rig-node .mode-buttons {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.rig-node .mode-btn {
+  padding: 3px 9px;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.rig-select {
+  padding: 4px 24px 4px 8px;
+  font-size: 0.72rem;
+}
+.rig-field .rig-select {
+  max-width: 200px;
+  text-overflow: ellipsis;
+}
+.rig-node .rig-select {
+  width: 100%;
+}
+.rig-speaker {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  background:
+    repeating-linear-gradient(45deg, #0006 0 2px, transparent 2px 5px),
+    radial-gradient(circle, #33333d 0 22%, #17171b 24% 60%, #25252d 62% 66%, #101013 68%);
+  box-shadow:
+    inset 0 0 12px #000,
+    0 0 0 2px #2a2a32;
+}
+/* Analyzers. */
+.rig-picture {
+  border-radius: 3px;
+  background: #08080a;
+}
+.rig-figures {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.rig-readout {
+  display: flex;
+  gap: 8px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text);
+  white-space: pre;
+}
+.rig-hum {
+  color: var(--red-glow);
+}
+.rig-footswitch {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #d0d0da, #77778a 55%, #3a3a46);
+  box-shadow:
+    0 0 0 3px #26262e,
+    0 2px 4px 3px #0008;
+  cursor: pointer;
+}
+.rig-footswitch:active {
+  transform: translateY(1px);
+}
+
+/* ── Lanes ─────────────────────────────────────────────── */
+.rig-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  isolation: isolate;
+}
+.rig-lane,
+.rig-lane-front {
+  --edge: #3f4a5c;
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 8px;
+}
+/* The area behind what is in the lane. */
+.rig-lane {
+  background: #6f8fc414;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.rig-lane.is-closed {
+  visibility: hidden;
+}
+.rig-lane-front {
+  pointer-events: none;
+}
+.rig-lane-front > * {
+  pointer-events: auto;
+}
+.rig-lane-front.is-closed {
+  pointer-events: auto;
+  background:
+    repeating-linear-gradient(0deg, #ffffff05 0 2px, transparent 2px 6px),
+    linear-gradient(#1d2531, #161a22);
+  box-shadow:
+    0 0 0 1px var(--edge),
+    inset 0 1px 0 #ffffff12,
+    4px 4px 0 -1px #161a22,
+    4px 4px 0 0 var(--edge),
+    0 8px 18px #000a;
+  cursor: move;
+}
+.is-selected:is(.rig-lane, .rig-lane-front) {
+  --edge: var(--amber);
+}
+/* Where what is being dragged would go, and the lane it would leave. */
+.rig-lane.is-entered {
+  --edge: var(--green-glow);
+  background: #3dffaa1f;
+}
+.rig-lane.is-left {
+  --edge: var(--red-glow);
+}
+.rig-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 6px;
+  border-radius: 8px 8px 0 0;
+  background: #6f8fc42e;
+  cursor: move;
+}
+.rig-lane-front.is-closed .rig-lane-head {
+  background: none;
+  border-bottom: 1px solid #0007;
+}
+.rig-lane-head .rig-title {
+  color: #b9cdee;
+}
+.rig-lane-front.is-closed.is-unplugged .rig-title {
+  opacity: 0.4;
+}
+.rig-lane-toggle {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+.rig-lane-toggle::before {
+  content: '';
+  display: block;
+  width: 0;
+  margin: auto;
+  border: 5px solid transparent;
+  border-top-color: #b9cdee;
+  transform: translateY(3px);
+}
+.rig-lane-toggle[aria-expanded='false']::before {
+  transform: translateX(3px) rotate(-90deg);
+}
+.rig-lane-toggle:hover {
+  background: #ffffff1a;
+}
+.rig-lane-count {
+  flex: none;
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: #0006;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: var(--text-dim);
+}
+.rig-lane-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 0 0 8px;
+  background: linear-gradient(
+    135deg,
+    transparent 55%,
+    var(--edge) 55% 62%,
+    transparent 62% 72%,
+    var(--edge) 72% 79%,
+    transparent 79%
+  );
+  cursor: nwse-resize;
+}
+.rig-lane-front.is-closed .rig-lane-resize,
+.rig-lane-front.is-closed .rig-jack--inner {
+  display: none;
+}
+/* Bypassed, or in a lane that is. */
+.rig-lane.is-off {
+  background: #6f8fc40a;
+}
+.rig-lane-front.is-off .rig-title {
+  opacity: 0.55;
+}
+/* In a closed lane, in the middle below its title bar. */
+.rig-lane-front .rig-footswitch {
+  position: absolute;
+  top: 32px;
+  bottom: 0;
+  left: calc(50% - 11px);
+  margin: auto 0;
+}
+/* Level with the jacks. */
+.rig-lane-past {
+  position: absolute;
+  top: 47px;
+  left: 9px;
+  right: 9px;
+  border-top: 2px dashed #b9cdee99;
+}
+.rig-lane-front .rig-lane-past {
+  pointer-events: none;
+}
+.rig-lane-front:not(.is-closed) :is(.rig-footswitch, .rig-lane-past),
+.rig-lane-front.is-closed .rig-lane-past:not([hidden]) ~ .rig-jack-label {
+  display: none;
+}
+/* Inside an open lane: above the cable that leaves the inner jack. */
+.rig-lane-front:not(.is-closed) .rig-jack-label {
+  margin-top: -22px;
+}
+.rig-lane-front:not(.is-closed) .rig-jack-label--in {
+  left: 26px;
+}
+.rig-lane-front:not(.is-closed) .rig-jack-label--out {
+  right: 26px;
+}
+
+/* ── Jacks ─────────────────────────────────────────────── */
+/* Cable colours, by the jack the signal comes from. */
+.rig-c0 {
+  --c: var(--amber);
+}
+.rig-c1 {
+  --c: var(--blue);
+}
+.rig-c2 {
+  --c: var(--green);
+}
+.rig-c3 {
+  --c: var(--red);
+}
+.rig-c4 {
+  --c: #a05ad8;
+}
+
+.rig-jack {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border: none;
+  border-radius: 50%;
+  background: radial-gradient(circle, #050506 0 34%, #8b8b9a 38% 52%, #3a3a46 56%);
+  box-shadow: 0 1px 4px #000c;
+  cursor: crosshair;
+}
+/* A pair of sockets, left and right. */
+.rig-jack--stereo {
+  --hole: #050506 0 3px, #8b8b9a 3.5px 5px, transparent 5.5px;
+  height: 28px;
+  margin-top: -14px;
+  border-radius: 9px;
+  background:
+    radial-gradient(circle at 50% 7px, var(--hole)),
+    radial-gradient(circle at 50% 21px, var(--hole)), #3a3a46;
+}
+/* Easier to hit than it looks. */
+.rig-jack::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+.rig-jack--stereo::before {
+  inset: -2px -7px;
+  border-radius: 16px;
+}
+.rig-jack:hover {
+  box-shadow: 0 0 0 3px #e8820a66;
+}
+.rig-jack-label {
+  position: absolute;
+  margin-top: -0.6em;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  line-height: 1.2;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+.rig-jack-label--in {
+  left: 13px;
+}
+.rig-jack-label--out {
+  right: 13px;
+}
+
+/* A plug looks like a knob's cap, ringed in its cable's colour. */
+.rig-plug {
+  position: absolute;
+  inset: 0;
+  transform: scale(0);
+}
+.rig-jack--stereo .rig-plug {
+  inset: 5px 0;
+}
+.rig-plug::before,
+.rig-jack.is-twin .rig-plug::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #4a4a5c, var(--knob-cap) 50%, #1a1a22);
+  box-shadow:
+    0 0 0 2px var(--c),
+    0 0 6px var(--c),
+    0 2px 5px #000a;
+}
+/* A stereo cable has two plugs, one above the other. */
+.rig-jack.is-twin .rig-plug {
+  inset: 0;
+}
+.rig-jack.is-twin .rig-plug::before,
+.rig-jack.is-twin .rig-plug::after {
+  inset: 2px 4px auto;
+  height: 10px;
+}
+.rig-jack.is-twin .rig-plug::after {
+  inset: auto 4px 2px;
+}
+.rig-jack.is-plugged .rig-plug {
+  transform: none;
+}
+.rig-jack.is-new .rig-plug {
+  animation: rig-plug-in 0.32s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes rig-plug-in {
+  from {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.rig-canvas.is-patching .rig-jack {
+  opacity: 0.35;
+}
+.rig-canvas.is-patching .rig-jack.is-candidate,
+.rig-canvas.is-patching .rig-jack.is-target {
+  opacity: 1;
+}
+.rig-jack.is-candidate {
+  box-shadow: 0 0 0 3px #3dffaa55;
+}
+.rig-jack.is-target {
+  box-shadow:
+    0 0 0 4px var(--green-glow),
+    0 0 14px var(--green-glow);
+}
+
+/* ── Cables ────────────────────────────────────────────── */
+.rig-cables path {
+  fill: none;
+  stroke-linecap: round;
+}
+.rig-cable-hit {
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.rig-cables--hand .rig-cable-hit {
+  pointer-events: none;
+}
+.rig-cable-edge {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 8;
+}
+.rig-cable-core {
+  stroke: var(--c);
+  stroke-width: 5;
+}
+.rig-cable-shine {
+  stroke: #fff;
+  stroke-opacity: 0.25;
+  stroke-width: 1.5;
+}
+.rig-cable:hover .rig-cable-shine {
+  stroke-opacity: 0.6;
+}
+/* Two strands, side by side: a wide cable with the canvas showing along its middle. */
+.is-stereo > .rig-cable-edge {
+  stroke-width: 16;
+}
+.is-stereo > .rig-cable-core {
+  stroke-width: 13;
+}
+.is-stereo > .rig-cable-shine {
+  stroke: #0f0f12;
+  stroke-opacity: 1;
+  stroke-width: 6;
+}
+.rig-cable.is-stereo:hover .rig-cable-shine {
+  stroke-opacity: 1;
+}
+.rig-cable.is-stereo:hover .rig-cable-core {
+  filter: brightness(1.3);
+}
+.rig-cable.is-selected .rig-cable-edge {
+  stroke: var(--text-hi);
+  stroke-opacity: 0.9;
+}
+
+/* Jacks that letting go of the cable would add to a lane. */
+.rig-cables .rig-ghosts {
+  fill: #0b0b0dcc;
+  stroke: var(--green-glow);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+/* Letting go of the cable here adds a node. */
+.rig-plus.is-hidden {
+  display: none;
+}
+.rig-plus-edge {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 5;
+}
+.rig-plus-core {
+  stroke: var(--c);
+  stroke-width: 2;
+}
+
+/* ── Inspector ─────────────────────────────────────────── */
+.rig-inspector {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 64px;
+  padding: 8px 20px;
+  border-block: 1px solid var(--border);
+  overflow-x: auto;
+}
+.rig-selected {
+  display: flex;
+  flex-direction: column;
+  min-width: 90px;
+  max-width: 300px;
+  white-space: nowrap;
+}
+.rig-selected > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rig-selected strong {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.1rem;
+  letter-spacing: 0.14em;
+  color: var(--amber-glow);
+}
+.rig-selected span,
+.rig-hint,
+.rig-field > span {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+.rig-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  white-space: nowrap;
+}
+.rig-number {
+  width: 76px;
+  padding: 4px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+input.rig-text {
+  width: 130px;
+  padding: 4px 6px;
+  font-size: 0.72rem;
+}
+input.rig-jack-name {
+  width: 72px;
+}
+.rig-jack-field {
+  display: flex;
+  align-items: end;
+  gap: 2px;
+}
+.btn.rig-remove {
+  padding: 4px 7px;
+}
+.rig-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.rig-actions .btn.active {
+  border-color: var(--blue);
+  color: var(--blue-glow);
+}
+
+/* ── A jack's menu ─────────────────────────────────────── */
+.rig-jack-menu {
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  background: #151519;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 40px #000c;
+}
+.rig-jack-menu:popover-open {
+  display: flex;
+  gap: 6px;
+}
+
+/* ── Add menu ──────────────────────────────────────────── */
+.rig-menu {
+  inset: auto;
+  margin: 0;
+  width: min(290px, calc(100vw - 16px));
+  padding: 6px 6px 0;
+  background: #151519;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 40px #000c;
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+}
+.rig-menu-search {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 30px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: #0b0b0d
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238b8b9a' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5.8' cy='5.8' r='4.3'/%3E%3Cpath d='M9.2 9.2 13 13'/%3E%3C/svg%3E")
+    9px center no-repeat;
+  color: var(--text-hi);
+  caret-color: var(--amber-glow);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+}
+.rig-menu-search::placeholder {
+  color: var(--text-dim);
+}
+.rig-menu-search:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+/* Above and below the list, the arrows. */
+.rig-menu-frame {
+  position: relative;
+  padding: 14px 0;
+}
+.rig-menu-frame::before,
+.rig-menu-frame::after {
+  position: absolute;
+  left: calc(50% - 5px);
+  border: 5px solid transparent;
+  content: '';
+  opacity: 0;
+}
+.rig-menu-frame::before {
+  top: 0;
+  border-bottom-color: var(--text);
+}
+.rig-menu-frame::after {
+  bottom: 0;
+  border-top-color: var(--text);
+}
+.rig-menu-frame.has-above::before,
+.rig-menu-frame.has-below::after {
+  opacity: 1;
+}
+.rig-menu-list {
+  min-height: calc(3 * var(--row));
+  max-height: calc(var(--rows, 10) * var(--row));
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.rig-menu-list[hidden] {
+  display: none;
+}
+.rig-menu-row {
+  display: flex;
+  align-items: center;
+  height: var(--row);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.rig-menu-row.is-on {
+  background: #e8820a33;
+}
+.rig-menu-entry {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rig-menu-category {
+  color: var(--metal);
+}
+.rig-menu-category::after {
+  margin: 0 3px 0 5px;
+  content: '▸' / '';
+  font-size: 0.7rem;
+}
+.rig-menu-name {
+  color: var(--text-hi);
+  font-weight: 500;
+}
+.rig-menu-row.is-on .rig-menu-name {
+  color: var(--amber-glow);
+}
+/* Only where the highlight is. */
+.rig-menu-row:not(.is-on) .rig-menu-forget {
+  visibility: hidden;
+}
+.rig-menu-x {
+  height: var(--row);
+  padding: 0 9px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.rig-menu-x:hover,
+.rig-menu-x:focus-visible {
+  outline: none;
+  background: var(--red-dim);
+  color: var(--red-glow);
+}
+.rig-menu-empty:not([hidden]) {
+  display: grid;
+  place-items: center;
+  height: calc(3 * var(--row));
+  font-size: 0.85rem;
+  color: var(--metal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rig-jack.is-new .rig-plug {
+    animation: none;
+  }
+}
