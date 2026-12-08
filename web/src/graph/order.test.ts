@@ -52,6 +52,19 @@ describe('flatten', () => {
     expect(liveNodes(b.graph, b.cat)).toEqual(new Set([i, d, o]));
   });
 
+  it('keeps nodes that hold sound, and lets them play without an input', () => {
+    const b = new Builder();
+    const drive = b.cat.get('drive');
+    if (!drive) throw new Error('no drive');
+    b.cat.register({ ...drive, key: 'looper', holdsSound: true });
+    const [loop, after, o] = [b.node('looper'), b.node('drive'), b.node('output')];
+    expect(ids(b.graph, b)).toEqual([loop]);
+    expect(liveNodes(b.graph, b.cat)).toEqual(new Set());
+    b.chain(loop, after, o);
+    expect(ids(b.graph, b)).toEqual([loop, after, o]);
+    expect(liveNodes(b.graph, b.cat)).toEqual(new Set([loop, after, o]));
+  });
+
   it('orders parallel paths by position, deterministically', () => {
     const b = new Builder();
     const [i, s, top, bottom, m, o] = [

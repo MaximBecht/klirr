@@ -243,6 +243,12 @@ fn set_node_bypass(audio: State<'_, Audio>, node: String, bypass: bool) -> Resul
     audio.change_node(NodeChange::Bypass(node, bypass))
 }
 
+/// Has rig node `node` do `action`, such as a looper's `press`; unknown ones are ignored.
+#[tauri::command]
+fn node_action(audio: State<'_, Audio>, node: String, action: String) -> Result<(), String> {
+    audio.node_action(node, action)
+}
+
 /// A custom IR: the raw body holds little-endian f32 samples, the `x-sample-rate` header
 /// their rate. Decoding the file is left to the webview, as in the browser.
 #[tauri::command]
@@ -549,6 +555,7 @@ fn main() {
             set_topology,
             set_node_param,
             set_node_bypass,
+            node_action,
             load_ir,
             list_models,
             choose_model_folder,

@@ -72,6 +72,13 @@ pub enum Command {
         /// The value.
         value: f32,
     },
+    /// Have a node do an action (see [`klirr_rig::RigControl::action`]).
+    NodeAction {
+        /// The node.
+        handle: Handle,
+        /// The action's index.
+        index: usize,
+    },
     /// Bypass or engage a node.
     NodeBypass {
         /// The node.
@@ -261,6 +268,9 @@ impl Processor {
                     value,
                 } => {
                     self.engine.set_node_param(handle, index, value);
+                }
+                Command::NodeAction { handle, index } => {
+                    self.engine.node_action(handle, index);
                 }
                 Command::NodeBypass { handle, bypass } => {
                     self.engine.set_node_bypass(handle, bypass);

@@ -29,6 +29,7 @@ interface KlirrExports {
   klirr_set_topology(len: number): number;
   klirr_set_node_param(idLen: number, nameLen: number, value: number): number;
   klirr_set_node_bypass(idLen: number, on: number): number;
+  klirr_node_action(idLen: number, nameLen: number): number;
   klirr_catalogue(): number;
   klirr_node_type(typeLen: number, configLen: number): number;
   klirr_model_info(len: number): number;
@@ -202,6 +203,12 @@ export class KlirrDsp {
     return this.x.klirr_set_node_bypass(node.length, bypass ? 1 : 0) === 1;
   }
 
+  /** Has a node do something; false if it cannot, or is bypassed. */
+  nodeAction(node: Utf8, action: Utf8): boolean {
+    writeText(this.x, node, action);
+    return this.x.klirr_node_action(node.length, action.length) === 1;
+  }
+
   setParam(index: number, value: number): void {
     this.x.klirr_set_param(index, value);
   }
@@ -225,7 +232,7 @@ export class KlirrDsp {
     };
   }
 
-  /** What analyzer nodes heard since the last call, for `parseTaps`; null if there is nothing. */
+  /** What analyzer nodes heard since the last call, and the state of loopers, for `parseTaps`; null if there is nothing. */
   takeTaps(): ArrayBuffer | null {
     const length = this.x.klirr_take_taps();
     if (length === 0) return null;

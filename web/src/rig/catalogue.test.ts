@@ -42,6 +42,7 @@ interface EngineType {
     unit: string;
     stepped: boolean;
   }[];
+  actions: string[];
 }
 
 /** The engine's entry for a node type with a config. */
@@ -68,6 +69,7 @@ function expectSameShape(def: NodeTypeDef, theirs: EngineType, config: Config): 
   expect(def.ports(config).map((p) => [p.id, p.dir, p.channels])).toEqual(
     theirs.ports.map((p) => [p.id, p.direction, p.channels]),
   );
+  expect(def.actions ?? []).toEqual(theirs.actions);
   const ours = activeParams(def, config);
   expect(ours.map((p) => p.name)).toEqual(theirs.params.map((p) => p.name));
   ours.forEach((p, i) => {

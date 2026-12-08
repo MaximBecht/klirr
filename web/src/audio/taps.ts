@@ -1,6 +1,7 @@
-// What analyzer nodes hear, on its way from the engine to the screen.
+// What nodes have to show, on its way from the engine to the screen: what analyzers hear, and the
+// state of loopers.
 
-/** What one analyzer node heard since the last time. */
+/** What one node has to show: for an analyzer, what it heard since the last time. */
 export interface Tap {
   node: string;
   /** The samples, channel by channel: one array in mono, two of the same length in stereo. */

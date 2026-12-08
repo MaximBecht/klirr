@@ -18,13 +18,13 @@ import { el } from '../ui/knob';
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
 import {
-  ANALYZER_NOTES,
   canBeStereo,
   canBypass,
   lookOf,
   missingNote,
   MIX_INPUTS,
   nameOf,
+  NODE_NOTES,
   STEREO,
 } from './catalogue';
 import type { RigEditor } from './editor';
@@ -72,6 +72,8 @@ export class Inspector {
     private readonly editor: RigEditor,
     private readonly library: LaneLibrary,
     private readonly models: ModelSettings,
+    /** Whether a node has a loop recorded, which would be lost if it were built anew. */
+    private readonly hasLoop: (node: string) => boolean,
   ) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Selection');
@@ -294,6 +296,11 @@ export class Inspector {
         ],
         n.config[STEREO] === true ? 'stereo' : 'mono',
         (v) => {
+          if (this.hasLoop(n.id)) {
+            this.editor.onMessage('Clear the loop first: it would be lost.', true);
+            this.rebuild();
+            return;
+          }
           this.editor.setConfig(n.id, STEREO, v === 'stereo');
         },
       );
@@ -326,7 +333,7 @@ export class Inspector {
       out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
     }
     if (nam) out.push(...this.calibration(n.id, nam));
-    const about = ANALYZER_NOTES[n.type];
+    const about = NODE_NOTES[n.type];
     if (about !== undefined) out.push(hint(about));
     const actions = this.actions();
     if (canBypass(def)) {

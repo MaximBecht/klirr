@@ -19,10 +19,13 @@ import { Knob, el } from '../ui/knob';
 import { Segmented } from '../ui/segmented';
 import type { AnalyzerView } from './analyzers/view';
 import { canBypass, isNam, lookOf, missingNote, nameOf } from './catalogue';
+import type { LooperView } from './looper';
 
 export interface FaceHandlers {
   /** The picture of an analyzer; null for any other node. */
   picture: (node: GraphNode) => AnalyzerView | null;
+  /** What a looper shows; null for any other node. */
+  looper: (node: GraphNode) => LooperView | null;
   onParam: (node: string, name: string, value: number) => void;
   onBypass: (node: string) => void;
 }
@@ -100,6 +103,8 @@ export class NodeFace {
     const body = el('div', 'rig-body');
     const view = this.handlers.picture(node);
     if (view) body.append(view.picture, this.figures(view, node.id));
+    const looper = this.handlers.looper(node);
+    if (looper) body.append(looper.display);
     const knobs = el('div', 'rig-knobs');
     for (const p of activeParams(def, node.config)) {
       const control = this.control(def, node.id, p);
@@ -108,7 +113,11 @@ export class NodeFace {
     }
     if (def.category === 'cab') body.prepend(el('div', 'rig-speaker'));
     if (knobs.childElementCount > 0) body.append(knobs);
-    if (def.category === 'pedal') {
+    if (looper) {
+      const row = el('div', 'rig-loop-row');
+      row.append(knobs, looper.pedal);
+      body.append(row, looper.buttons);
+    } else if (def.category === 'pedal') {
       body.append(this.bypassButton('rig-footswitch', node.id, `${def.label}: footswitch`));
     }
     return body;

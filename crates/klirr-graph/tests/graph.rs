@@ -17,7 +17,7 @@ fn stereo(config: &Config) -> usize {
 }
 
 /// Copies its first input to every output, times a gain (and adds a running sum for
-/// `integrator`, so it has state). `lat` does it ten samples late.
+/// `integrator` and `tape`, so they have state). `lat` does it ten samples late.
 struct Test {
     gain: f32,
     sum: f32,
@@ -33,7 +33,7 @@ impl Test {
         Self {
             gain: 1.0,
             sum: 0.0,
-            integrate: node_type == "integrator",
+            integrate: matches!(node_type, "integrator" | "tape"),
             latency,
             late: [0, 1].map(|_| vec![0.0; latency].into()),
         }
@@ -77,6 +77,11 @@ impl Processor for Test {
             self.gain = value;
         }
     }
+    fn action(&mut self, index: usize) {
+        if index == 1 {
+            self.sum = -self.sum;
+        }
+    }
 }
 
 struct TestFactory;
@@ -97,7 +102,7 @@ impl Factory for TestFactory {
                 PortSpec::input("in", ch),
                 PortSpec::device_output("device", ch, channel),
             ],
-            "gain" | "integrator" | "lat" => {
+            "gain" | "integrator" | "tape" | "lat" => {
                 vec![PortSpec::input("in", ch), PortSpec::output("out", ch)]
             }
             "split" => vec![
@@ -118,6 +123,8 @@ impl Factory for TestFactory {
         Ok(NodeSpec {
             ports,
             params: vec!["gain".to_owned()],
+            actions: vec!["nothing".to_owned(), "negate".to_owned()],
+            holds_sound: node_type == "tape",
         })
     }
 
@@ -441,6 +448,73 @@ fn nodes_off_the_path_are_left_out() {
     exec.install(patch);
     assert!(patcher.handle("dangling").is_none());
     assert_eq!(run(&mut exec, &[0.5; 4], 4), vec![0.5; 4]);
+}
+
+#[test]
+fn nodes_that_hold_sound_stay_and_play_without_an_input() {
+    let (mut patcher, mut exec) = executor(1);
+    let d = chain(vec![node("i", "src"), node("t", "tape"), node("o", "sink")]);
+    exec.install(patcher.compile(&d).unwrap());
+    run(&mut exec, &[0.25], 1);
+
+    // Both cables out.
+    let mut unplugged = d.clone();
+    unplugged.cables.clear();
+    let patch = patcher.compile(&unplugged).unwrap();
+    assert_eq!(patch.node_ids().collect::<Vec<_>>(), ["t"]);
+    exec.install(patch);
+    assert_eq!(run(&mut exec, &[0.5], 1), [0.0]);
+
+    // The way out back in, with a node in between.
+    unplugged.nodes.push(node("g", "gain"));
+    unplugged.cables = vec![cable("t", "out", "g", "in"), cable("g", "out", "o", "in")];
+    let patch = patcher.compile(&unplugged).unwrap();
+    assert_eq!(patch.node_ids().collect::<Vec<_>>(), ["t", "g", "o"]);
+    exec.install(patch);
+    assert_eq!(
+        run(&mut exec, &[0.5], 1),
+        [0.25],
+        "no input, but its own sound"
+    );
+}
+
+#[test]
+fn actions_reach_their_node() {
+    let (mut patcher, mut exec) = executor(1);
+    let d = chain(vec![node("i", "src"), node("t", "tape"), node("o", "sink")]);
+    let (handle, index) = {
+        exec.install(patcher.compile(&d).unwrap());
+        patcher.action("t", "negate").unwrap()
+    };
+    run(&mut exec, &[0.25], 1);
+    assert!(patcher.action("t", "nope").is_none());
+    assert!(patcher.action("nope", "negate").is_none());
+    assert!(exec.action(handle, index));
+    assert_eq!(run(&mut exec, &[0.0], 1), [-0.25]);
+    // Not while it is bypassed.
+    exec.set_bypass(handle, true);
+    assert!(!exec.action(handle, index));
+    exec.set_bypass(handle, false);
+    assert_eq!(run(&mut exec, &vec![0.0; 1000], 100)[999], -0.25);
+
+    // A node that a patch is about to add, and then one that it is about to keep.
+    let more = chain(vec![
+        node("i", "src"),
+        node("t", "tape"),
+        node("new", "tape"),
+        node("o", "sink"),
+    ]);
+    exec.submit(patcher.compile(&more).unwrap());
+    let (new, _) = patcher.action("new", "negate").unwrap();
+    assert!(exec.action(new, index));
+    assert!(exec.action(handle, index));
+    assert!(exec.has_pending());
+    run(&mut exec, &vec![0.0; 1000], 100);
+    assert!(run(&mut exec, &[0.0], 1)[0] > 0.0);
+    // And one that is gone.
+    let d = chain(vec![node("i", "src"), node("o", "sink")]);
+    exec.install(patcher.compile(&d).unwrap());
+    assert!(!exec.action(handle, index));
 }
 
 #[test]

@@ -281,6 +281,16 @@ says so too). A lane's jacks look like the signal that goes through them; the ou
 that can be bypassed is stereo if its input is, even with a mono amp in it, as that is what comes
 past it. The amp view plays the default rig, which is mono.
 
+The *Looper* is a pedal that records a phrase, of up to a minute, and plays it over and over. Its
+footswitch records, plays, overdubs and plays by turns, when it goes down rather than when it comes
+up; buttons stop, take the last overdub back, and clear. What comes in always goes on. So where it
+is decides what it records: the dry guitar right after the Input, or the finished sound further on.
+With an A/B-Y in front of it, the guitar can leave it for another lane, to play a solo over chords
+that have a sound of their own. Bypassing or unplugging it keeps the loop; unplugged only at its
+input, it is still heard. Changing its channels would lose the loop, so that is refused until it is
+cleared. Loops are not saved: they are gone when the audio stops, the node is deleted or another
+rig is opened.
+
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
 *Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
 how strong each frequency is, with the recent peaks held, the frequency and note under the
@@ -319,7 +329,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
   stays put. Chunks end exactly at the bottom of the dip and all ramps tick
   per sample, so output stays independent of the host's block size.
 - **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `amp`, `cab`,
-  `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
+  `chorus`, `tremolo`, `delay`, `reverb`, `eq`, `looper`, `split` (A/B-Y; `mode` 0 = A, 1 = B, 2 = both),
   `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and right to
   stereo), the analyzers `level`, `spectrum`, `stereo`, `compare` and `oscilloscope`, `output`.
   Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds it; parameters
@@ -327,9 +337,9 @@ master glide starts one cabinet latency, 32 samples, earlier).
   (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and cabinet are
   mono.
 - Bridges: `klirr-wasm` adds `klirr_set_topology`, `klirr_set_node_param`,
-  `klirr_set_node_bypass`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
+  `klirr_set_node_bypass`, `klirr_node_action`, `klirr_topology`, `klirr_catalogue`, `klirr_node_type` and
   `klirr_collect` (protocol in the crate docs). The desktop app adds the `set_topology`,
-  `set_node_param` and `set_node_bypass` commands; the controller remembers the graph (with
+  `set_node_param`, `set_node_bypass` and `node_action` commands; the controller remembers the graph (with
   node changes) for the next start.
 - **Pedals** that only the rig has, each a stage of `klirr-dsp` with few knobs. The *overdrive*
   adds a soft-clipped copy of the mids and highs to the clean signal, at 4× the rate like the
@@ -337,6 +347,17 @@ master glide starts one cabinet latency, 32 samples, earlier).
   far down it reaches, with make-up gain to match. The *chorus* limits how far it bends the
   pitch, so fast settings stay in tune, and is a vibrato with the mix all the way up. The
   *tremolo* only ever turns down; in stereo it can pan instead.
+- **Actions** are what a node can be told to do, by name: a looper's `press`, `stop`, `undo` and
+  `clear`. They are no parameters, because those are part of the rig: opening a preset or undoing a
+  step must not start a recording. A bypassed node ignores them, and one that finds no audio
+  running is not kept for later.
+- **The looper** (`klirr_dsp::looper`) sets all its memory aside when it is built, two buffers a
+  channel (23 MB in mono at 48 kHz), without filling it, as that would hold up the audio thread
+  in the browser. The last overdub has a buffer of its own, so undo is only a gain; the next one
+  merges it into the loop, a piece at a time as it plays. The start of a loop is blended with what
+  was played on after its end, so that the seam does not click. A node type can say that it holds
+  sound (`holds_sound`): it is then run even when unplugged, and counts as an input when the nodes
+  on a path are looked for. Its state goes to the window with the analyzers' packets.
 - **NAM nodes** (`nam:<model id>`) are not in the catalogue: the types depend on the models the
   host has put into the rig's `ModelStore`. A model runs at its own sample rate, through a
   resampler (`klirr_dsp::resample`) if the device's differs. Amps are brought to a common
@@ -567,6 +588,11 @@ master glide starts one cabinet latency, 32 samples, earlier).
   a wide reverb, a ping-pong delay
 - [x] Analyzer nodes: level and spectrum
 - [x] First pedals of its own: overdrive, compressor, chorus, tremolo
+- [x] Looper: record, overdub, undo
+- [ ] Keyboard shortcuts for nodes: a footswitch or an action, for hands that play
+- [ ] Loopers that play in time with each other: the first loop sets the length
+- [ ] Loops that are kept, and loaded from `.wav` files
+- [ ] MIDI footswitches and expression pedals, and a wah to go with them
 - [ ] More pedals: phaser, flanger, distortion and fuzz, auto-wah, octaver
 - [ ] The canvas becomes the normal view, once it is tested well and complete enough; until
   then only `?rig` opens it

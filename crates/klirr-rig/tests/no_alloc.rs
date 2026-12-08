@@ -11,6 +11,9 @@ use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 #[global_allocator]
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
+/// Samples to process.
+const LEN: usize = 20_000;
+
 #[test]
 fn the_audio_thread_never_allocates() {
     // Not the NAM model's rate, so it is resampled.
@@ -80,6 +83,18 @@ fn the_audio_thread_never_allocates() {
         cable.from.node = id.into();
         stereo.cables.push(cable);
     }
+    // And a looper.
+    let mut looper = stereo.node_mut("reverb").unwrap().clone();
+    looper.id = "looper".into();
+    looper.node_type = "looper".into();
+    looper.params.clear();
+    stereo.nodes.push(looper);
+    let last = stereo.cables.iter_mut().find(|c| c.to.node == "output");
+    let last = last.unwrap();
+    let mut cable = last.clone();
+    last.to.node = "looper".into();
+    cable.from.node = "looper".into();
+    stereo.cables.push(cable);
     // And an analyzer listens to the output.
     let mut analyzer = stereo.node_mut("split").unwrap().clone();
     analyzer.id = "compare".into();
@@ -106,12 +121,16 @@ fn the_audio_thread_never_allocates() {
     let patch = control.compile(&stereo).unwrap();
     let pedals = pedals.map(|id| control.handle(id).unwrap());
     let nam = control.handle("gate").unwrap();
+    let press = control.action("looper", "press").unwrap();
+    let undo = control.action("looper", "undo").unwrap();
+    let clear = control.action("looper", "clear").unwrap();
+    let mut actions = 0;
     let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
     let delay = control.handle("delay").unwrap();
     let amp = control.handle("amp").unwrap();
-    let input: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
-    let mut left = vec![0.0; 4096];
-    let mut right = vec![0.0; 4096];
+    let input: Vec<f32> = (0..LEN).map(|i| (i as f32 * 0.03).sin() * 0.3).collect();
+    let mut left = vec![0.0; LEN];
+    let mut right = vec![0.0; LEN];
     rig.set_tuner(true, false);
     // Warm up once (lazy one-time set-up in the standard library, if any).
     rig.process_channels(&[&input[..256]], &mut [&mut left[..256], &mut right[..256]]);
@@ -134,6 +153,16 @@ fn the_audio_thread_never_allocates() {
             }
             rig.set_node_bypass(pedal, (k + j) % 12 < 6);
         }
+        // It records 4800 samples, plays, overdubs; then that again. The graph is there early on.
+        if matches!(k, 5 | 65 | 70 | 75 | 80 | 100 | 160) {
+            actions += u32::from(rig.node_action(press.0, press.1));
+        }
+        if k == 85 {
+            actions += u32::from(rig.node_action(undo.0, undo.1));
+        }
+        if k == 90 {
+            actions += u32::from(rig.node_action(clear.0, clear.1));
+        }
         let _ = rig.take_meters();
         tapped += rig.take_taps(&mut taps);
     }
@@ -146,6 +175,7 @@ fn the_audio_thread_never_allocates() {
         retired.is_some(),
         "the old graph came back to be freed here"
     );
+    assert_eq!(actions, 9);
     assert!(tapped > 0, "the analyzer heard something");
     assert!(left.iter().chain(&right).all(|v| v.is_finite()));
 }

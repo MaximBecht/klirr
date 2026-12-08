@@ -156,6 +156,8 @@ enum Request {
     },
     Topology(String, Reply<Result<(), String>>),
     Node(NodeChange),
+    /// Node id, action.
+    NodeAction(String, String),
     HardwareSetup(Option<String>, Option<String>, Reply<Result<(), String>>),
 }
 
@@ -260,6 +262,13 @@ impl Audio {
     pub fn change_node(&self, change: NodeChange) -> Result<(), String> {
         self.requests
             .send(Request::Node(change))
+            .map_err(|_| "the audio controller has stopped".to_owned())
+    }
+
+    /// Has a node do an action, such as a looper's `press`, if audio runs.
+    pub fn node_action(&self, node: String, action: String) -> Result<(), String> {
+        self.requests
+            .send(Request::NodeAction(node, action))
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
@@ -407,6 +416,12 @@ impl Controller {
                     && send_node(&mut r.duplex, &change) == Some(false)
                 {
                     self.unsent_nodes.push(change);
+                }
+            }
+            Request::NodeAction(node, action) => {
+                // One that does not get through is not sent later, when it would surprise.
+                if let Some(r) = &mut self.running {
+                    r.duplex.node_action(&node, &action);
                 }
             }
             Request::HardwareSetup(host, output, reply) => {

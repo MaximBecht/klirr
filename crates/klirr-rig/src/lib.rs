@@ -1,7 +1,7 @@
 //! # klirr-rig
 //!
 //! The rig of **Klirr**: the factory node catalogue (input, amp, cabinet, pedals, splitter,
-//! mixer, analyzers, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
+//! mixer, looper, analyzers, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
 //! executor.
 //!
 //! - [`Rig`] lives on the audio thread. It starts with the default rig,
@@ -47,19 +47,22 @@
 //! ```
 
 mod catalogue;
+mod looper;
 mod models;
 mod nodes;
 mod taps;
 
 use catalogue::SharedIr;
+use taps::write_packet;
 
 pub use catalogue::{
-    Category, ConfigDef, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, MIX_PANS, NodeKind,
-    RigFactory, Shape, catalogue_json, node_type_json,
+    Category, ConfigDef, LOOPER_ACTIONS, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, MIX_PANS,
+    NodeKind, RigFactory, Shape, catalogue_json, node_type_json,
 };
 pub use klirr_dsp::{Meters, Param};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
 pub use klirr_nam::Model;
+pub use looper::LooperNode;
 pub use models::{
     ModelInfo, ModelStore, NAM_PREFIX, load_model, load_prepared_model, model_id, prepare_model,
 };
@@ -236,6 +239,12 @@ impl RigControl {
         Some(handle)
     }
 
+    /// Resolves action `name` of node `id` for [`Rig::node_action`]. None if there is no such node
+    /// or action.
+    pub fn action(&self, id: &str, name: &str) -> Option<(Handle, usize)> {
+        self.patcher.action(id, name)
+    }
+
     /// Loads a custom cabinet IR (mono samples at `ir_sample_rate`) for every cabinet:
     /// cabinets built from now on have it, and the result holds one for each cabinet there
     /// is, for [`Rig::swap_custom_ir`]. Allocates.
@@ -389,6 +398,12 @@ impl Rig {
         self.executor.set_bypass(handle, bypass)
     }
 
+    /// Has a node do an action, by handle (from [`RigControl::action`]). False, and nothing
+    /// happens, if there is no such node or it is bypassed.
+    pub fn node_action(&mut self, handle: Handle, index: usize) -> bool {
+        self.executor.action(handle, index)
+    }
+
     /// Sets a global parameter. It goes to its node in the default rig (see
     /// [`global_param`]), if the graph has a node with that id and type; [`Param::Bypass`]
     /// bypasses the whole rig. Values are clamped to the range; NaN is ignored.
@@ -536,19 +551,24 @@ impl Rig {
         meters
     }
 
-    /// Writes what the analyzer nodes heard since the last call to `out`, and returns how many
-    /// bytes that is. What does not fit is lost ([`TAP_BYTES`] is plenty). Real-time safe.
+    /// Writes what nodes have to show, such as what the analyzers heard since the last call, to
+    /// `out`, and returns how many bytes that is. What does not fit is lost ([`TAP_BYTES`] is plenty). Real-time safe.
     ///
     /// There is one packet for each analyzer that heard something, so not for one that is
     /// bypassed. A packet is a multiple of 4 bytes long, all little-endian: three `u32`s (the
     /// length of the node's id in bytes, the channels, the samples per channel), the id as UTF-8
     /// and zeros up to a multiple of 4 bytes, and the samples as `f32`s, channel by channel. An
     /// analyzer with two inputs has the channels of the first, then as many of the second.
+    ///
+    /// A looper always has a packet: one channel, with the values of [`LooperNode::status`].
     pub fn take_taps(&mut self, out: &mut [u8]) -> usize {
         let mut len = 0;
         for (id, _, p) in self.executor.nodes_mut() {
             if let Some(analyzer) = downcast_mut::<AnalyzerNode>(p) {
                 len += analyzer.take(id, &mut out[len..]);
+            } else if let Some(looper) = downcast_ref::<LooperNode>(p) {
+                let status = looper.status();
+                len += write_packet(id, 1, status.len(), status.into_iter(), &mut out[len..]);
             }
         }
         len

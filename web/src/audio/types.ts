@@ -64,7 +64,10 @@ export interface Dropouts {
 
 export interface AmpEngine {
   onMeters: (m: Meters) => void;
-  /** Called with what the rig's analyzer nodes heard, about 30 times a second. */
+  /**
+   * Called with what the rig's analyzer nodes heard, and the state of its loopers, about 30
+   * times a second.
+   */
   onTaps: (taps: Tap[]) => void;
   onStateChange: (s: EngineState) => void;
   /** Called when a device stops while running (unplugged, permission revoked). */
@@ -103,6 +106,8 @@ export interface AmpEngine {
   /** Changes a node of the rig set last; parameter changes are sent together, as above. */
   setNodeParam(node: string, name: string, value: number): void;
   setNodeBypass(node: string, bypass: boolean): void;
+  /** Has a node of the rig do something (a looper's footswitch, say), if audio runs. */
+  nodeAction(node: string, action: string): void;
 
   /**
    * These switch while running (the desktop app restarts the audio to do it). A new input
