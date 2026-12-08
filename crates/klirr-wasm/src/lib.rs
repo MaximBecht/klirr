@@ -855,7 +855,7 @@ mod tests {
         assert!(take_text().contains("\"in4\""));
         put_text(&["mix", r#"{"inputs":9}"#]);
         assert_eq!(klirr_node_type(3, 12), 0);
-        put_text(&["fuzz"]);
+        put_text(&["nope"]);
         assert_eq!(klirr_node_type(4, 0), 0);
     }
 }

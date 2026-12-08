@@ -456,8 +456,10 @@ test('the pedals play', async ({ app: page }) => {
   const inspector = page.getByRole('group', { name: 'Selection' });
   await addTo(page, 'Noise Gate Out → Amp In', 'Compressor');
   await addTo(page, 'Compressor Out → Amp In', 'Overdrive');
+  await addTo(page, 'Overdrive Out → Amp In', 'Fuzz');
   await addTo(page, 'Reverb Out → Output In', 'Chorus');
-  await addTo(page, 'Chorus Out → Output In', 'Tremolo');
+  await addTo(page, 'Chorus Out → Output In', 'Phaser');
+  await addTo(page, 'Phaser Out → Output In', 'Tremolo');
 
   await engage(page);
   const playing = await measure(page, LOOP_MS);
@@ -1098,6 +1100,8 @@ test('the Add menu opens on the canvas, on a cable and where a cable is let go',
   await expect(on).toContainText('Compressor');
   await page.mouse.wheel(0, 100);
   await expect(on).toContainText('Overdrive');
+  await page.mouse.wheel(0, 100);
+  await expect(on).toContainText('Fuzz');
   await page.mouse.wheel(0, 100);
   await expect(on).toContainText('Chorus');
   await page.keyboard.press('Enter');

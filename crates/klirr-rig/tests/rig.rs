@@ -261,10 +261,13 @@ fn big_rig() -> Description {
             { "id": "comp", "type": "compressor", "params": { "sustain": 0.8 } },
             { "id": "split", "type": "split" },
             { "id": "od", "type": "overdrive", "params": { "drive": 0.7, "level_db": 3 } },
+            { "id": "fuzz", "type": "fuzz", "params": { "fuzz": 0.4, "tone": 0.6 } },
             { "id": "amp", "type": "amp", "params": { "channel": 1, "gain": 0.7 } },
             { "id": "cab", "type": "cab", "params": { "cabinet": 2 } },
             { "id": "eq", "type": "eq", "config": { "stereo": true }, "params": { "mid_db": 4 } },
             { "id": "cho", "type": "chorus", "config": { "stereo": true } },
+            { "id": "pha", "type": "phaser", "config": { "stereo": true },
+              "params": { "feedback": 0.8 } },
             { "id": "trem", "type": "tremolo", "config": { "stereo": true },
               "params": { "wave": 1, "auto_pan": 1 } },
             { "id": "dly", "type": "delay", "config": { "stereo": true },
@@ -279,12 +282,14 @@ fn big_rig() -> Description {
             { "from": { "node": "gate", "port": "out" }, "to": { "node": "comp", "port": "in" } },
             { "from": { "node": "comp", "port": "out" }, "to": { "node": "split", "port": "in" } },
             { "from": { "node": "split", "port": "out_a" }, "to": { "node": "od", "port": "in" } },
-            { "from": { "node": "od", "port": "out" }, "to": { "node": "amp", "port": "in" } },
+            { "from": { "node": "od", "port": "out" }, "to": { "node": "fuzz", "port": "in" } },
+            { "from": { "node": "fuzz", "port": "out" }, "to": { "node": "amp", "port": "in" } },
             { "from": { "node": "amp", "port": "out" }, "to": { "node": "cab", "port": "in" } },
             { "from": { "node": "cab", "port": "out" }, "to": { "node": "mix", "port": "in" } },
             { "from": { "node": "split", "port": "out_b" }, "to": { "node": "eq", "port": "in" } },
             { "from": { "node": "eq", "port": "out" }, "to": { "node": "cho", "port": "in" } },
-            { "from": { "node": "cho", "port": "out" }, "to": { "node": "trem", "port": "in" } },
+            { "from": { "node": "cho", "port": "out" }, "to": { "node": "pha", "port": "in" } },
+            { "from": { "node": "pha", "port": "out" }, "to": { "node": "trem", "port": "in" } },
             { "from": { "node": "trem", "port": "out" }, "to": { "node": "dly", "port": "in" } },
             { "from": { "node": "dly", "port": "out" }, "to": { "node": "mix", "port": "in2" } },
             { "from": { "node": "mix", "port": "out" }, "to": { "node": "verb", "port": "in" } },
@@ -492,16 +497,17 @@ fn bypass_is_click_free() {
     assert!(worst < steady * 2.0, "switching: {worst}, steady: {steady}");
 }
 
-/// Bypassed, a chorus forgets what it heard: its copy starts anew, wherever the wave is then.
+/// Bypassed, a chorus or phaser forgets what it heard: its copy starts anew, wherever the wave is
+/// then.
 #[test]
-fn engaging_a_chorus_is_click_free() {
-    let chorus = |stereo: bool, mix: f32| {
+fn engaging_a_chorus_or_phaser_is_click_free() {
+    let pedal = |kind: &str, stereo: bool, mix: f32| {
         let (mut rig, mut control) = Rig::with_channels(SR, 1, 2);
         let json = format!(
             r#"{{
                 "nodes": [
                     {{ "id": "i", "type": "input" }},
-                    {{ "id": "c", "type": "chorus", "config": {{ "stereo": {stereo} }},
+                    {{ "id": "c", "type": "{kind}", "config": {{ "stereo": {stereo} }},
                        "params": {{ "depth": 1, "mix": {mix} }} }},
                     {{ "id": "o", "type": "output" }}
                 ],
@@ -517,10 +523,13 @@ fn engaging_a_chorus_is_click_free() {
     };
     let input = sine(220.0, 0.2, secs(0.4));
     let (off, on) = (secs(0.2), secs(0.3));
-    for (stereo, mix) in [(false, 0.5), (false, 1.0), (true, 0.5), (true, 1.0)] {
+    let cases = ["chorus", "phaser"].into_iter().flat_map(|kind| {
+        [(false, 0.5), (false, 1.0), (true, 0.5), (true, 1.0)].map(|(s, mix)| (kind, s, mix))
+    });
+    for (kind, stereo, mix) in cases {
         // Eight places in the wave, which is 218 samples long.
         for on in (0..8).map(|k| on + k * 27) {
-            let (mut rig, mut control) = chorus(stereo, mix);
+            let (mut rig, mut control) = pedal(kind, stereo, mix);
             let (mut l, mut r) = (vec![0.0; input.len()], vec![0.0; input.len()]);
             for (part, bypass) in [(0..off, false), (off..on, true), (on..input.len(), false)] {
                 let h = control.set_bypass("c", bypass).unwrap();
@@ -536,7 +545,7 @@ fn engaging_a_chorus_is_click_free() {
                 let worst = max_second_diff(&y[on - 2..]);
                 assert!(
                     worst < fade * 2.0,
-                    "{side}, stereo {stereo}, mix {mix}, at {on}: on {worst}, off {fade}"
+                    "{kind}, {side}, stereo {stereo}, mix {mix}, at {on}: on {worst}, off {fade}"
                 );
             }
         }
@@ -575,7 +584,7 @@ fn never_produces_nan_or_inf() {
 fn unknown_types_and_bad_configs_are_refused() {
     let (_, mut control) = Rig::with_control(SR);
     let mut d = default_description();
-    d.nodes[2].node_type = "fuzz".into();
+    d.nodes[2].node_type = "nope".into();
     assert!(control.compile(&d).is_err());
     let mut d = default_description();
     d.nodes[2]

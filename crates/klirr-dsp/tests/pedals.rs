@@ -1,4 +1,5 @@
-//! The pedals that are not in the amp's own chain: overdrive, compressor, chorus and tremolo.
+//! The pedals that are not in the amp's own chain: overdrive, fuzz, compressor, chorus,
+//! phaser and tremolo.
 
 mod common;
 
@@ -6,13 +7,22 @@ use common::*;
 use klirr_dsp::biquad::{Biquad, Coeffs};
 use klirr_dsp::chorus::Chorus;
 use klirr_dsp::compressor::Compressor;
+use klirr_dsp::fuzz::Fuzz;
 use klirr_dsp::overdrive::Overdrive;
+use klirr_dsp::phaser::Phaser;
 use klirr_dsp::tremolo::{Tremolo, Wave};
 use klirr_dsp::util::{db_to_gain, gain_to_db};
 
 fn overdrive(drive: f32, tone: f32) -> Overdrive {
     let mut pedal = Overdrive::new(SR);
     pedal.set(drive, tone, 0.0);
+    pedal.reset();
+    pedal
+}
+
+fn fuzz(amount: f32, tone: f32) -> Fuzz {
+    let mut pedal = Fuzz::new(SR);
+    pedal.set(amount, tone, 0.0);
     pedal.reset();
     pedal
 }
@@ -27,6 +37,13 @@ fn compressor(sustain: f32, attack_ms: f32, mix: f32) -> Compressor {
 fn chorus(channels: usize, rate_hz: f32, depth: f32, mix: f32) -> Chorus {
     let mut pedal = Chorus::new(channels, SR);
     pedal.set(rate_hz, depth, mix);
+    pedal.reset();
+    pedal
+}
+
+fn phaser(channels: usize, rate_hz: f32, depth: f32, feedback: f32, mix: f32) -> Phaser {
+    let mut pedal = Phaser::new(channels, SR);
+    pedal.set(rate_hz, depth, feedback, mix);
     pedal.reset();
     pedal
 }
@@ -126,6 +143,98 @@ fn overdrive_reports_its_latency() {
     let best = (0..60).max_by(|&a, &b| match_at(a).total_cmp(&match_at(b)));
     let best = best.unwrap_or(0);
     assert!(best.abs_diff(Overdrive::LATENCY) <= 1, "{best}");
+}
+
+// ── Fuzz ───────────────────────────────────────────────────
+
+#[test]
+fn fuzz_does_not_alias() {
+    let f0 = 1760.0;
+    let mut pedal = fuzz(1.0, 1.0);
+    let y = map(&sine(f0, 0.3, secs(1.2)), |x| pedal.process(x));
+    let db = inharmonic_db(&y[secs(0.2)..], f64::from(f0)); // measured: -70 dB
+    assert!(db < -62.0, "inharmonic content at {db:.1} dB");
+}
+
+#[test]
+fn fuzz_distorts_even_quiet_notes() {
+    let x = sine(220.0, 0.005, secs(1.2));
+    let distortion = |y: Vec<f32>| distortion_db(&y[secs(0.2)..], 220.0);
+    let mut od = overdrive(1.0, 0.5);
+    let overdriven = distortion(map(&x, |x| od.process(x)));
+    let [down, half, full] = [0.0, 0.5, 1.0].map(|amount| {
+        let mut pedal = fuzz(amount, 0.5);
+        distortion(map(&x, |x| pedal.process(x)))
+    });
+    assert!(down + 6.0 < half && half < full, "{down}, {half}, {full}");
+    assert!(full > overdriven + 6.0, "{full:.1} dB, {overdriven:.1} dB");
+}
+
+#[test]
+fn fuzz_reports_its_latency() {
+    let mut pedal = fuzz(0.0, 1.0);
+    let x = noise(4096, 1);
+    let y = map(&x, |x| pedal.process(x * 0.001));
+    let match_at = |lag: usize| -> f32 { y[lag..].iter().zip(&x).map(|(a, b)| a * b).sum() };
+    let best = (0..60).max_by(|&a, &b| match_at(a).total_cmp(&match_at(b)));
+    let best = best.unwrap_or(0);
+    assert!(best.abs_diff(Fuzz::LATENCY) <= 2, "{best}");
+}
+
+/// A note that decays by 26 dB a second hardly does with the fuzz up.
+#[test]
+fn fuzz_sustains() {
+    let note: Vec<f32> = sine(196.0, 0.3, secs(1.5))
+        .into_iter()
+        .enumerate()
+        .map(|(n, x)| x * (-3.0 * n as f32 / SR).exp())
+        .collect();
+    let mut pedal = fuzz(1.0, 0.5);
+    let y = map(&note, |x| pedal.process(x));
+    let at = |s: f32| rms(&y[secs(s)..secs(s + 0.05)]);
+    let decay = gain_to_db(at(0.2) / at(1.2));
+    assert!(decay.abs() < 1.5, "{decay:.1} dB");
+}
+
+/// The clippers are uneven, so even harmonics come with the odd ones.
+#[test]
+fn fuzz_has_even_harmonics() {
+    let mut pedal = fuzz(0.5, 0.5);
+    let y = map(&sine(220.0, 0.1, secs(1.2)), |x| pedal.process(x));
+    let (power, freqs) = power_spectrum(&y[secs(0.2)..]);
+    let at = |f: f64| -> f64 {
+        let near = freqs.iter().zip(&power);
+        near.filter(|(g, _)| (*g - f).abs() < 15.0)
+            .map(|(_, p)| p)
+            .sum()
+    };
+    let db = 10.0 * (at(440.0) / at(220.0)).log10();
+    assert!((-40.0..-6.0).contains(&db), "second harmonic at {db:.1} dB");
+}
+
+#[test]
+fn fuzz_amount_hardly_changes_the_loudness() {
+    let input = map(&plucks(secs(2.1)), |x| x * 0.6);
+    for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let mut pedal = fuzz(amount, 0.5);
+        let y = map(&input, |x| pedal.process(x));
+        let db = gain_to_db(rms(&y) / rms(&input));
+        assert!(db.abs() < 2.0, "{db:.1} dB louder at {amount}");
+    }
+}
+
+#[test]
+fn fuzz_tone_goes_from_lows_to_highs_with_a_scoop_between() {
+    // Quiet enough not to clip.
+    let gain = |freq, tone| {
+        let mut pedal = fuzz(0.0, tone);
+        steady_db(freq, -80.0, |x| pedal.process(x))
+    };
+    let (low, mid, high) = (100.0, 850.0, 4000.0);
+    assert!(gain(low, 0.0) > gain(high, 0.0) + 12.0);
+    assert!(gain(high, 1.0) > gain(low, 1.0) + 12.0);
+    assert!(gain(mid, 0.5) + 2.0 < gain(low, 0.5));
+    assert!(gain(mid, 0.5) + 2.0 < gain(3000.0, 0.5));
 }
 
 // ── Compressor ─────────────────────────────────────────────
@@ -272,6 +381,90 @@ fn chorus_is_wide_in_stereo() {
     assert!(rms(&side) > 0.1 * rms(&left));
 }
 
+// ── Phaser ─────────────────────────────────────────────────
+
+/// How loud a phaser that stands still plays `freq`, in dB.
+fn phaser_db(freq: f32, feedback: f32, mix: f32) -> f32 {
+    let mut pedal = phaser(1, 0.4, 0.0, feedback, mix);
+    let y = map(&sine(freq, 0.5, secs(0.6)), |x| pedal.process([x])[0]);
+    gain_to_db(rms(&y[secs(0.1)..]) / (0.5 / 2.0_f32.sqrt()))
+}
+
+/// Two notches, at tan(22.5°) and tan(67.5°) times 700 Hz, which the feedback leaves there.
+#[test]
+fn phaser_has_two_notches_and_a_peak() {
+    let beside = [0.0, 0.5, 1.0].map(|feedback| {
+        let peak = phaser_db(700.0, feedback, 0.5);
+        assert!((2.5..9.5).contains(&peak), "peak at {peak:.1} dB");
+        for notch in [290.0, 1690.0] {
+            let db = phaser_db(notch, feedback, 0.5) - peak;
+            assert!(db < -30.0, "{db:.1} dB at {notch} Hz, feedback {feedback}");
+        }
+        peak - phaser_db(500.0, feedback, 0.5)
+    });
+    // The feedback makes the peak sharper.
+    assert!(
+        beside[0] + 1.0 < beside[1] && beside[1] + 1.0 < beside[2],
+        "{beside:?}"
+    );
+}
+
+#[test]
+fn phaser_copy_alone_is_as_loud_at_any_frequency() {
+    for feedback in [0.0, 1.0] {
+        for freq in [50.0, 300.0, 700.0, 2000.0, 9000.0] {
+            let db = phaser_db(freq, feedback, 1.0);
+            assert!(db.abs() < 0.1, "{db:.2} dB at {freq} Hz");
+        }
+    }
+}
+
+#[test]
+fn phaser_sweeps_as_far_as_the_depth_says() {
+    // How much the level of a tone near a notch moves.
+    let movement = |depth| {
+        let mut pedal = phaser(1, 1.0, depth, 0.0, 0.5);
+        let y = map(&sine(500.0, 0.5, secs(2.0)), |x| pedal.process([x])[0]);
+        let levels: Vec<f32> = y[secs(0.5)..].chunks(960).map(peak).collect();
+        let (low, high) = levels
+            .iter()
+            .fold((f32::MAX, 0.0_f32), |(l, h), &v| (l.min(v), h.max(v)));
+        gain_to_db(high / low)
+    };
+    let (still, little, far) = (movement(0.0), movement(0.2), movement(1.0));
+    assert!(still < 0.1, "{still:.1} dB");
+    assert!(little > 3.0 && far > little + 3.0, "{little:.1}, {far:.1}");
+}
+
+#[test]
+fn phaser_hardly_changes_the_loudness() {
+    let input = plucks(secs(4.0));
+    for feedback in [0.0, 0.5, 1.0] {
+        for mix in [0.25, 0.5, 0.75, 1.0] {
+            let mut pedal = phaser(1, 0.4, 0.7, feedback, mix);
+            let y = map(&input, |x| pedal.process([x])[0]);
+            let db = gain_to_db(rms(&y) / rms(&input));
+            assert!(db.abs() < 2.5, "{db:.1} dB louder at {feedback}, {mix}");
+        }
+    }
+    let mut pedal = phaser(1, 0.4, 0.7, 0.5, 0.0);
+    assert!(map(&input, |x| pedal.process([x])[0]) == input);
+}
+
+#[test]
+fn phaser_is_wide_in_stereo() {
+    let mut pedal = phaser(2, 0.4, 0.7, 0.3, 0.5);
+    let mut mono = phaser(1, 0.4, 0.7, 0.3, 0.5);
+    let (mut left, mut side) = (Vec::new(), Vec::new());
+    for x in plucks(secs(2.0)) {
+        let [l, r] = pedal.process([x, x]);
+        assert_eq!(l, mono.process([x])[0], "the left side is the mono phaser");
+        left.push(l);
+        side.push((l - r) * 0.5);
+    }
+    assert!(rms(&side) > 0.1 * rms(&left));
+}
+
 // ── Tremolo ────────────────────────────────────────────────
 
 #[test]
@@ -331,6 +524,16 @@ fn pedal_knobs_do_not_click() {
         }
         o.process(x)
     });
+    let mut f = fuzz(1.0, 1.0);
+    let edges = click(&mut |x, _| f.process(x));
+    f.set(0.0, 0.0, 0.0);
+    f.reset();
+    let fuzz = click(&mut |x, n| {
+        if let Some(v) = turn(n) {
+            f.set(v, v, -12.0 * v);
+        }
+        f.process(x)
+    });
     let mut c = compressor(0.0, 5.0, 1.0);
     let compressor = click(&mut |x, n| {
         if let Some(v) = turn(n) {
@@ -345,6 +548,13 @@ fn pedal_knobs_do_not_click() {
         }
         c.process([x])[0]
     });
+    let mut p = phaser(1, 0.05, 0.0, 0.0, 0.0);
+    let phaser = click(&mut |x, n| {
+        if let Some(v) = turn(n) {
+            p.set(0.05 + 7.95 * v, v, v, v);
+        }
+        p.process([x])[0]
+    });
     let mut t = tremolo(0.5, 0.0, Wave::Sine, false);
     let tremolo = click(&mut |x, n| {
         if let Some(v) = turn(n) {
@@ -352,11 +562,13 @@ fn pedal_knobs_do_not_click() {
         }
         t.process([x, x])[1]
     });
-    // The overdriven sine has corners of its own.
+    // The overdriven sine has corners of its own, and the fuzzed one edges.
     for (name, worst, limit) in [
         ("overdrive", overdrive, 0.01),
+        ("fuzz", fuzz, edges * 1.1),
         ("compressor", compressor, 0.001),
         ("chorus", chorus, 0.001),
+        ("phaser", phaser, 0.001),
         ("tremolo", tremolo, 0.001),
     ] {
         assert!(worst < limit, "{name}: {worst}");
@@ -367,16 +579,20 @@ fn pedal_knobs_do_not_click() {
 fn pedals_are_silent_in_silence_and_finite_at_any_rate() {
     for sr in [8_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
         let mut o = Overdrive::new(sr);
+        let mut f = Fuzz::new(sr);
         let mut k = Compressor::new(sr);
         let mut c = Chorus::new(2, sr);
+        let mut p = Phaser::new(2, sr);
         let mut t = Tremolo::new(sr);
         o.set(1.0, 1.0, 24.0);
+        f.set(1.0, 1.0, 24.0);
         k.set(1.0, 1.0, 1.0, 24.0);
         c.set(0.1, 1.0, 0.5);
+        p.set(8.0, 1.0, 1.0, 0.5);
         t.set(15.0, 1.0, Wave::Square, true);
         let mut play = |x: f32| {
             let y = k.process([x, x]);
-            t.process(c.process([o.process(y[0]), y[1]]))
+            t.process(p.process(c.process([o.process(y[0]), f.process(y[1])])))
         };
         for _ in 0..sr as usize {
             assert_eq!(play(0.0), [0.0, 0.0], "{sr} Hz");
