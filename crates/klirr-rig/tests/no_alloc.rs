@@ -63,13 +63,20 @@ fn the_audio_thread_never_allocates() {
         });
     }
     // The other pedals come last.
-    let pedals = ["overdrive", "compressor", "chorus", "tremolo"];
+    let pedals = [
+        "overdrive",
+        "fuzz",
+        "compressor",
+        "chorus",
+        "phaser",
+        "tremolo",
+    ];
     for id in pedals {
         let mut node = stereo.node_mut("reverb").unwrap().clone();
         node.id = id.into();
         node.node_type = id.into();
         node.params.clear();
-        if id == "overdrive" {
+        if id == "overdrive" || id == "fuzz" {
             node.config.clear(); // always mono
         }
         stereo.nodes.push(node);

@@ -26,12 +26,16 @@ pub enum NodeKind {
     Compressor,
     /// Overdrive pedal.
     Overdrive,
+    /// Fuzz pedal.
+    Fuzz,
     /// Amp head: clean / crunch / high gain, tone stack and master.
     Amp,
     /// Speaker cabinet: 1×12, 4×12 or a custom impulse response.
     Cab,
     /// Chorus (and vibrato) pedal.
     Chorus,
+    /// Phaser pedal.
+    Phaser,
     /// Tremolo pedal; in stereo also auto-pan.
     Tremolo,
     /// Delay pedal.
@@ -198,14 +202,16 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Input,
         Self::Gate,
         Self::Compressor,
         Self::Overdrive,
+        Self::Fuzz,
         Self::Amp,
         Self::Cab,
         Self::Chorus,
+        Self::Phaser,
         Self::Tremolo,
         Self::Delay,
         Self::Reverb,
@@ -229,9 +235,11 @@ impl NodeKind {
             Self::Gate => "gate",
             Self::Compressor => "compressor",
             Self::Overdrive => "overdrive",
+            Self::Fuzz => "fuzz",
             Self::Amp => "amp",
             Self::Cab => "cab",
             Self::Chorus => "chorus",
+            Self::Phaser => "phaser",
             Self::Tremolo => "tremolo",
             Self::Delay => "delay",
             Self::Reverb => "reverb",
@@ -262,9 +270,11 @@ impl NodeKind {
             Self::Gate => "Noise Gate",
             Self::Compressor => "Compressor",
             Self::Overdrive => "Overdrive",
+            Self::Fuzz => "Fuzz",
             Self::Amp => "Amp",
             Self::Cab => "Cabinet",
             Self::Chorus => "Chorus",
+            Self::Phaser => "Phaser",
             Self::Tremolo => "Tremolo",
             Self::Delay => "Delay",
             Self::Reverb => "Reverb",
@@ -293,7 +303,9 @@ impl NodeKind {
             Self::Gate
             | Self::Compressor
             | Self::Overdrive
+            | Self::Fuzz
             | Self::Chorus
+            | Self::Phaser
             | Self::Tremolo
             | Self::Delay
             | Self::Reverb
@@ -316,6 +328,7 @@ impl NodeKind {
             Self::Gate
             | Self::Compressor
             | Self::Chorus
+            | Self::Phaser
             | Self::Tremolo
             | Self::Delay
             | Self::Reverb
@@ -327,6 +340,7 @@ impl NodeKind {
             | Self::Compare
             | Self::Oscilloscope => &[STEREO],
             Self::Overdrive
+            | Self::Fuzz
             | Self::Amp
             | Self::Cab
             | Self::Nam
@@ -405,12 +419,13 @@ impl NodeKind {
                 PortSpec::input("in", 2),
                 PortSpec::device_output("device", 2, shape.channel),
             ],
-            Self::Overdrive | Self::Amp | Self::Cab | Self::Nam => {
+            Self::Overdrive | Self::Fuzz | Self::Amp | Self::Cab | Self::Nam => {
                 vec![PortSpec::input("in", 1), PortSpec::output("out", 1)]
             }
             Self::Gate
             | Self::Compressor
             | Self::Chorus
+            | Self::Phaser
             | Self::Tremolo
             | Self::Delay
             | Self::Reverb
@@ -467,6 +482,11 @@ impl NodeKind {
                 plain("tone", 0.0, 1.0, 0.5, ""),
                 plain("level_db", -24.0, 24.0, 0.0, "dB"),
             ],
+            Self::Fuzz => vec![
+                plain("fuzz", 0.0, 1.0, 0.5, ""),
+                plain("tone", 0.0, 1.0, 0.5, ""),
+                plain("level_db", -24.0, 24.0, 0.0, "dB"),
+            ],
             Self::Amp => vec![
                 renamed("channel", Param::Channel),
                 renamed("gain", Param::Gain),
@@ -479,6 +499,12 @@ impl NodeKind {
             Self::Chorus => vec![
                 plain("rate_hz", 0.1, 10.0, 0.8, "Hz"),
                 plain("depth", 0.0, 1.0, 0.5, ""),
+                plain("mix", 0.0, 1.0, 0.5, ""),
+            ],
+            Self::Phaser => vec![
+                plain("rate_hz", 0.05, 8.0, 0.4, "Hz"),
+                plain("depth", 0.0, 1.0, 0.7, ""),
+                plain("feedback", 0.0, 1.0, 0.3, ""),
                 plain("mix", 0.0, 1.0, 0.5, ""),
             ],
             Self::Tremolo => [
@@ -752,7 +778,7 @@ mod tests {
                 assert!(p.min <= p.default && p.default <= p.max, "{}", p.name);
             }
         }
-        assert_eq!(NodeKind::from_key("fuzz"), None);
+        assert_eq!(NodeKind::from_key("nope"), None);
     }
 
     #[test]

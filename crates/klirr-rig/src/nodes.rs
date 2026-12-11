@@ -8,9 +8,11 @@ use klirr_dsp::cabinet::{Cabinet, CabinetStage, CustomIr};
 use klirr_dsp::chorus::Chorus;
 use klirr_dsp::compressor::Compressor;
 use klirr_dsp::delay::Delay;
+use klirr_dsp::fuzz::Fuzz;
 use klirr_dsp::gate::{Gate, OFF_DB};
 use klirr_dsp::limiter::Limiter;
 use klirr_dsp::overdrive::Overdrive;
+use klirr_dsp::phaser::Phaser;
 use klirr_dsp::resample::RateAdapter;
 use klirr_dsp::reverb::Reverb;
 use klirr_dsp::smooth::Smoothed;
@@ -45,11 +47,14 @@ pub(crate) fn build(
             gate: Gate::new(OFF_DB, sr),
         }),
         NodeKind::Compressor => Box::new(PedalNode::new(Compressor::new(sr), kind, shape)),
-        NodeKind::Overdrive => Box::new(OverdriveNode {
-            pedal: Overdrive::new(sr),
-            values: [0.0; 3],
-            info: kind.params(shape),
-        }),
+        NodeKind::Overdrive => {
+            let pedal = Overdrive::new(sr);
+            Box::new(DriveNode::new(pedal, Overdrive::LATENCY, kind, shape))
+        }
+        NodeKind::Fuzz => {
+            let pedal = Fuzz::new(sr);
+            Box::new(DriveNode::new(pedal, Fuzz::LATENCY, kind, shape))
+        }
         NodeKind::Amp => Box::new(AmpNode::new(kind.params(shape), sr)),
         NodeKind::Cab => {
             let mut cabinet = CabinetStage::new(Cabinet::Combo1x12, sr);
@@ -62,6 +67,7 @@ pub(crate) fn build(
             })
         }
         NodeKind::Chorus => Box::new(PedalNode::new(Chorus::new(ch, sr), kind, shape)),
+        NodeKind::Phaser => Box::new(PedalNode::new(Phaser::new(ch, sr), kind, shape)),
         NodeKind::Tremolo => Box::new(PedalNode::new(Tremolo::new(sr), kind, shape)),
         NodeKind::Delay => Box::new(DelayNode {
             delays: if shape.stereo {
@@ -491,18 +497,66 @@ impl Processor for CabNode {
     }
 }
 
-/// The overdrive pedal.
-pub struct OverdriveNode {
-    pedal: Overdrive,
+/// A pedal that distorts, in mono and at the oversampled rate.
+trait DrivePedal: Send + 'static {
+    fn process(&mut self, x: f32) -> f32;
+    /// Sets how much it distorts, the tone (each 0 – 1) and the level in dB.
+    fn set(&mut self, drive: f32, tone: f32, level_db: f32);
+    fn reset(&mut self);
+}
+
+impl DrivePedal for Overdrive {
+    fn process(&mut self, x: f32) -> f32 {
+        self.process(x)
+    }
+
+    fn set(&mut self, drive: f32, tone: f32, level_db: f32) {
+        self.set(drive, tone, level_db);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl DrivePedal for Fuzz {
+    fn process(&mut self, x: f32) -> f32 {
+        self.process(x)
+    }
+
+    fn set(&mut self, fuzz: f32, tone: f32, level_db: f32) {
+        self.set(fuzz, tone, level_db);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+/// The node of a [`DrivePedal`].
+struct DriveNode<P> {
+    pedal: P,
+    latency: usize,
     /// Drive, tone, level (dB).
     values: [f32; 3],
     info: Vec<ParamInfo>,
 }
 
-impl Processor for OverdriveNode {
+impl<P> DriveNode<P> {
+    fn new(pedal: P, latency: usize, kind: NodeKind, shape: &Shape) -> Self {
+        Self {
+            pedal,
+            latency,
+            values: [0.0; 3],
+            info: kind.params(shape),
+        }
+    }
+}
+
+impl<P: DrivePedal> Processor for DriveNode<P> {
     fn process(&mut self, inputs: &[Bus<'_>], outputs: &mut [BusMut<'_>], frames: usize) {
         let pedal = std::slice::from_mut(&mut self.pedal);
-        per_channel(pedal, inputs, outputs, frames, Overdrive::process);
+        per_channel(pedal, inputs, outputs, frames, P::process);
     }
 
     fn reset(&mut self) {
@@ -510,7 +564,7 @@ impl Processor for OverdriveNode {
     }
 
     fn latency(&self) -> usize {
-        Overdrive::LATENCY
+        self.latency
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -553,6 +607,20 @@ impl Pedal for Chorus {
 
     fn set(&mut self, [rate_hz, depth, mix, _]: [f32; 4]) {
         self.set(rate_hz, depth, mix);
+    }
+
+    fn reset(&mut self) {
+        self.reset();
+    }
+}
+
+impl Pedal for Phaser {
+    fn process<const N: usize>(&mut self, x: [f32; N]) -> [f32; N] {
+        self.process(x)
+    }
+
+    fn set(&mut self, [rate_hz, depth, feedback, mix]: [f32; 4]) {
+        self.set(rate_hz, depth, feedback, mix);
     }
 
     fn reset(&mut self) {
