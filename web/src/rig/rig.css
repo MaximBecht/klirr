@@ -12,6 +12,23 @@
   margin-top: 0;
   border-top: none;
 }
+/* The desktop app's window has the size the user gives it: the canvas takes what is left. */
+:root[data-platform='desktop'] .amp-shell.has-rig {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  padding-bottom: 12px;
+}
+:root[data-platform='desktop'] .has-rig > * {
+  flex: none;
+}
+:root[data-platform='desktop'] .has-rig > .rig {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 /* The panel line would run across the canvas. */
 .amp-shell.has-rig::after {
   display: none;
@@ -54,6 +71,10 @@
 }
 :root[data-platform='web'] .rig-canvas {
   height: max(420px, calc(100vh - 330px));
+}
+:root[data-platform='desktop'] .rig-canvas {
+  flex: 1;
+  min-height: 0;
 }
 .rig-canvas.is-panning {
   cursor: grabbing;

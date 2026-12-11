@@ -117,7 +117,8 @@ input {
 
 /*
  * The desktop app: the window is the amp's frame. It is sized to the amp, which keeps a fixed
- * width, so nothing wraps and the window never needs to change size.
+ * width, so nothing wraps and the window never needs to change size. (The rig canvas fills a
+ * window that the user sizes: see rig.css.)
  */
 :root[data-platform='desktop'] body {
   display: block;
