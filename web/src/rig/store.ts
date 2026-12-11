@@ -1,49 +1,79 @@
-// The rig as it was left, and what its nodes' settings need, kept in the window's storage
-// between visits.
+// The rig as it was left, and what its nodes' settings need, kept between visits: in the
+// window's storage, or in the desktop app's settings file.
 
 import { graphFromDocument, graphToDocument, type Catalogue, type Graph } from '../graph';
 
-const KEY = 'klirr.rig.v1';
-const INTERFACE_KEY = 'klirr.interface-dbu';
+/** What is kept, by the name it has in the settings file, and its key in the storage. */
+const KEYS = { rig: 'klirr.rig.v1', interfaceDbu: 'klirr.interface-dbu' } as const;
 
-/** The stored rig; null if there is none (or nothing usable is left of it). */
-export function loadRig(
-  storage: Pick<Storage, 'getItem'> | undefined,
-  cat: Catalogue,
-): Graph | null {
-  try {
-    const text = storage?.getItem(KEY);
-    if (!text) return null;
-    const g = graphFromDocument(JSON.parse(text), cat);
-    return Object.keys(g.nodes).length > 0 ? g : null;
-  } catch {
-    return null;
-  }
+export type RigField = keyof typeof KEYS;
+
+/** Where the rig is kept. */
+export interface RigStore {
+  /** What is there, unchecked; undefined if nothing is. */
+  read(field: RigField): unknown;
+  write(field: RigField, value: unknown): void;
 }
 
-export function saveRig(storage: Pick<Storage, 'setItem'> | undefined, g: Graph): void {
-  try {
-    storage?.setItem(KEY, JSON.stringify(graphToDocument(g)));
-  } catch {
-    // Storage full or disabled (private mode): the rig just is not remembered.
-  }
+/** Keeps the rig in the window's storage. */
+export function storageRigStore(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+): RigStore {
+  return {
+    read(field) {
+      try {
+        const text = storage?.getItem(KEYS[field]);
+        return text ? (JSON.parse(text) as unknown) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    write(field, value) {
+      try {
+        storage?.setItem(KEYS[field], JSON.stringify(value));
+      } catch {
+        // Storage full or disabled (private mode): the rig just is not remembered.
+      }
+    },
+  };
+}
+
+/**
+ * Keeps the rig in the settings file: `get` has its fields, and `set` writes one. What it does
+ * not have yet comes from `before`, where the rig was kept until then.
+ */
+export function configRigStore(
+  get: () => Partial<Record<RigField, unknown>>,
+  set: (field: RigField, value: unknown) => void,
+  before: RigStore,
+): RigStore {
+  return {
+    read(field) {
+      const value = get()[field];
+      return value === undefined ? before.read(field) : value;
+    },
+    write: set,
+  };
+}
+
+/** The stored rig; null if there is none (or nothing usable is left of it). */
+export function loadRig(store: RigStore, cat: Catalogue): Graph | null {
+  const stored = store.read('rig');
+  if (stored === undefined) return null;
+  const g = graphFromDocument(stored, cat);
+  return Object.keys(g.nodes).length > 0 ? g : null;
+}
+
+export function saveRig(store: RigStore, g: Graph): void {
+  store.write('rig', graphToDocument(g));
 }
 
 /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
-export function loadInterfaceDbu(storage: Pick<Storage, 'getItem'> | undefined): number | null {
-  try {
-    const dbu = parseFloat(storage?.getItem(INTERFACE_KEY) ?? '');
-    return Number.isFinite(dbu) ? dbu : null;
-  } catch {
-    return null;
-  }
+export function loadInterfaceDbu(store: RigStore): number | null {
+  const dbu = store.read('interfaceDbu');
+  return typeof dbu === 'number' && Number.isFinite(dbu) ? dbu : null;
 }
 
-export function saveInterfaceDbu(storage: Storage | undefined, dbu: number | null): void {
-  try {
-    if (dbu === null) storage?.removeItem(INTERFACE_KEY);
-    else storage?.setItem(INTERFACE_KEY, String(dbu));
-  } catch {
-    // As above.
-  }
+export function saveInterfaceDbu(store: RigStore, dbu: number | null): void {
+  store.write('interfaceDbu', dbu);
 }

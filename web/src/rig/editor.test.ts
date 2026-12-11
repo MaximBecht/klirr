@@ -23,7 +23,15 @@ import {
 import { RigEditor } from './editor';
 import { rigEnabled } from './flag';
 import { RigLink, type RigEngine, type RigLinkOptions } from './link';
-import { loadRig, saveRig } from './store';
+import {
+  configRigStore,
+  loadInterfaceDbu,
+  loadRig,
+  saveInterfaceDbu,
+  saveRig,
+  storageRigStore,
+  type RigField,
+} from './store';
 
 const cat = rigCatalogue();
 const never = (): never => {
@@ -502,12 +510,46 @@ describe('storage', () => {
       getItem: (k: string) => kept.get(k) ?? null,
       setItem: (k: string, v: string) => void kept.set(k, v),
     };
-    expect(loadRig(storage, cat)).toBeNull();
-    saveRig(storage, editor.graph);
-    expect(loadRig(storage, cat)).toEqual(editor.graph);
+    const store = storageRigStore(storage);
+    expect(loadRig(store, cat)).toBeNull();
+    expect(loadInterfaceDbu(store)).toBeNull();
+    saveRig(store, editor.graph);
+    saveInterfaceDbu(store, 12.5);
+    expect(loadRig(store, cat)).toEqual(editor.graph);
+    expect(loadInterfaceDbu(store)).toBe(12.5);
+    saveInterfaceDbu(store, null);
+    expect(loadInterfaceDbu(store)).toBeNull();
     for (const k of kept.keys()) kept.set(k, '{oops');
-    expect(loadRig(storage, cat)).toBeNull();
-    expect(loadRig(undefined, cat)).toBeNull();
+    expect(loadRig(store, cat)).toBeNull();
+    expect(loadInterfaceDbu(store)).toBeNull();
+    expect(loadRig(storageRigStore(undefined), cat)).toBeNull();
+  });
+
+  it('moves into the settings file, and then goes by that alone', () => {
+    const before = storageRigStore({
+      getItem: (k) => (k === 'klirr.interface-dbu' ? '12.5' : kept),
+      setItem: () => {
+        throw new Error('the storage is left as it was');
+      },
+    });
+    const kept = JSON.stringify(graphToDocument(editor.graph));
+    let file: Partial<Record<RigField, unknown>> = {};
+    const store = configRigStore(
+      () => file,
+      (field, value) => {
+        // As the native side keeps it.
+        file = { ...file, [field]: JSON.parse(JSON.stringify(value)) as unknown };
+      },
+      before,
+    );
+    expect(loadRig(store, cat)).toEqual(editor.graph);
+    expect(loadInterfaceDbu(store)).toBe(12.5);
+
+    editor.setParam('amp', 'gain', 0.9);
+    saveRig(store, editor.graph);
+    saveInterfaceDbu(store, null);
+    expect(loadRig(store, cat)).toEqual(editor.graph);
+    expect(loadInterfaceDbu(store)).toBeNull();
   });
 
   it('is off unless asked for', () => {

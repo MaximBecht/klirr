@@ -247,7 +247,8 @@ let saveFailed = false;
 function updateConfig(): void {
   if (config) config = writeConfig(config, settings, defaultHost);
 }
-function persist(): void {
+/** Saves the settings, once no more of them have changed for `delay` ms. */
+function persist(delay = 300): void {
   updateConfig();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -265,7 +266,7 @@ function persist(): void {
         saveFailed = true;
       },
     );
-  }, 300);
+  }, delay);
 }
 
 function setParam(index: P, value: number): void {
@@ -330,7 +331,6 @@ function frame(now: number): void {
   drawTuner(now);
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
 // ── Channel and cabinet ────────────────────────────────────
 const channelButtons = new Segmented('Amp channel', CHANNEL_NAMES, (i) => {
@@ -485,10 +485,22 @@ if (rigModule) {
     if (kept) say(done);
     else say('Could not keep the lane: storage is full or turned off.', true);
   };
+  const inStorage = rigModule.storageRigStore(storage);
   rig = new rigModule.Rig({
     engine,
     models: await openModels(),
-    storage,
+    store: config
+      ? rigModule.configRigStore(
+          () => config ?? {},
+          (field, value) => {
+            if (!config) return;
+            config = { ...config, [field]: value };
+            // The rig has waited already, until it was left alone.
+            persist(0);
+          },
+          inStorage,
+        )
+      : inStorage,
     params: () => settings.params,
     say,
     lanes: {
@@ -1165,6 +1177,10 @@ tunerPanel.addEventListener('toggle', () => {
 renderTunerControls();
 renderTunerOff();
 
+// Only now: opening the rig's models waits, and a frame drawn meanwhile would not find the
+// tuner yet.
+requestAnimationFrame(frame);
+
 // ── Latency ────────────────────────────────────────────────
 /** The last loopback measurement; void once the devices change or audio stops. */
 let measurement: (Measurement & { ok: true }) | null = null;
@@ -1636,10 +1652,17 @@ setupHelp({
 });
 
 if (DESKTOP) {
-  // The amp is built: size the window to it and show it, before the drivers are listed
+  // The amp or the rig is built: size the window and show it, before the drivers are listed
   // (which can take a moment with ASIO).
-  const { fitWindow } = await import('./window');
-  fitWindow(app).catch((err: unknown) => {
+  const { fitWindow, openWindow, readWindowState } = await import('./window');
+  const opened = rig
+    ? openWindow(readWindowState(config?.window), (state) => {
+        if (!config) return;
+        config = { ...config, window: state };
+        persist(0);
+      })
+    : fitWindow(app);
+  opened.catch((err: unknown) => {
     say(`Could not size the window: ${err instanceof Error ? err.message : String(err)}`, true);
   });
   await fillHosts();
