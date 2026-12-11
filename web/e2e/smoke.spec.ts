@@ -484,6 +484,73 @@ test('the pedals play', async ({ app: page }) => {
   expect(inTurns).toBeGreaterThan(together + 6);
 });
 
+test('the looper records, plays on its own, and does not lose the loop', async ({ app: page }) => {
+  test.slow(); // it has to listen to the loop again and again
+  await openRig(page);
+  await addTo(page, 'Noise Gate Out → Amp In', 'Looper');
+  const looper = node(page, 'Looper');
+  const says = looper.locator('.rig-readout');
+  const press = (name: string) => looper.getByRole('button', { name }).click();
+  const rms = async () => dbfs((await measure(page, LOOP_MS)).output.maxRms);
+  await expect(says).toHaveText('AUDIO IS OFF');
+  await expect(looper.getByRole('button', { name: 'Looper: Record' })).toBeDisabled();
+
+  await engage(page);
+  await expect(says).toHaveText('NO LOOP YET');
+  await press('Looper: Record');
+  await expect(says).toHaveText(/^REC 2\.\d s$/); // long enough to have a note in it
+  await press('Looper: Play');
+  await expect(says).toHaveText(/^PLAY \d\.\d \/ [23]\.\d s$/);
+
+  // Without the guitar, the loop plays on.
+  await drag(page, jackOf(page, 'Looper', 'in'), looper, 160);
+  await expect(page.locator('.rig-cable')).toHaveCount(6);
+  await expect(says).toHaveText(/^PLAY/);
+  expect(await rms()).toBeGreaterThan(-30);
+
+  // A loop cannot change its channels.
+  await looper.locator('.rig-title').click();
+  const channels = page.getByRole('group', { name: 'Selection' }).getByLabel('Channels');
+  await channels.selectOption('stereo');
+  await expect(channels).toHaveValue('mono');
+  await expect(says).toHaveText(/^PLAY/);
+
+  // Out altogether, it goes on unheard, and is there again when it is plugged in.
+  await drag(page, jackOf(page, 'Looper', 'out'), looper, 160);
+  await expect(page.locator('.rig-cable')).toHaveCount(5);
+  await page.waitForTimeout(300);
+  expect(await rms()).toBeLessThan(-60);
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.rig-cable')).toHaveCount(6);
+  expect(await rms()).toBeGreaterThan(-30);
+
+  // Overdubs, with undo and redo.
+  await expect(looper.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await press('Looper: Overdub');
+  await expect(says).toHaveText(/^DUB/);
+  await press('Looper: Play');
+  await press('Undo');
+  await press('Redo');
+  await expect(looper.getByRole('button', { name: 'Undo' })).toBeEnabled();
+
+  await press('Stop');
+  await expect(says).toHaveText(/^STOP/);
+  await page.waitForTimeout(1000);
+  expect(await rms()).toBeLessThan(-60);
+  // Bypassed, it keeps the loop.
+  const led = looper.getByRole('button', { name: 'Looper: on or bypassed' });
+  await led.click();
+  await expect(looper.getByRole('button', { name: 'Looper: Play' })).toBeDisabled();
+  await led.click();
+  await press('Looper: Play');
+  expect(await rms()).toBeGreaterThan(-30);
+  await press('Clear');
+  await expect(says).toHaveText('NO LOOP YET');
+
+  await page.locator('#stop').click();
+  await expect(says).toHaveText('AUDIO IS OFF');
+});
+
 /** Puts a node into the cable `index`. */
 async function addInto(page: Page, index: number, name: string): Promise<void> {
   // In its middle, which is not the middle of its bounding box when it goes to another row.

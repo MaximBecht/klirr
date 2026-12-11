@@ -29,6 +29,7 @@ export type ToWorklet =
   | { type: 'rig'; rig: Utf8 }
   | { type: 'node-params'; changes: [node: Utf8, name: Utf8, value: number][] }
   | { type: 'node-bypass'; node: Utf8; bypass: boolean }
+  | { type: 'node-action'; node: Utf8; action: Utf8 }
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
   | { type: 'ir'; samples: Float32Array; sampleRate: number }
@@ -46,7 +47,7 @@ export type FromWorklet =
   | { type: 'ready'; latencySamples: number }
   | { type: 'error'; message: string }
   | ({ type: 'meters' } & Meters)
-  /** What analyzer nodes heard, for `parseTaps`. */
+  /** What analyzer nodes heard, and the state of loopers, for `parseTaps`. */
   | { type: 'taps'; data: ArrayBuffer }
   | { type: 'ir-result'; code: number }
   /** Whether the rig graph was taken: null, or why not. */
@@ -57,5 +58,5 @@ export type FromWorklet =
   | { type: 'latency'; samples: number }
   | { type: 'latency-result'; result: ProbeResult };
 
-/** How often the worklet reports meters, and what analyzer nodes heard. */
+/** How often the worklet reports meters, and what nodes have to show. */
 export const METER_HZ = 30;

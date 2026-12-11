@@ -14,6 +14,33 @@ pub const TAP_BYTES: usize = 256 * 1024;
 /// Bytes of a packet before the node's id.
 const HEADER: usize = 12;
 
+/// Writes a packet of node `id` (see [`crate::Rig::take_taps`]) to the start of `out`: `frames`
+/// samples of each of `channels`, channel by channel. Returns its length in bytes, or 0 if there
+/// is not enough room.
+pub(crate) fn write_packet(
+    id: &str,
+    channels: usize,
+    frames: usize,
+    samples: impl Iterator<Item = f32>,
+    out: &mut [u8],
+) -> usize {
+    let samples_at = HEADER + id.len().next_multiple_of(4);
+    let size = samples_at + channels * frames * 4;
+    if size > out.len() {
+        return 0;
+    }
+    let header = [id.len(), channels, frames];
+    for (bytes, v) in out.chunks_exact_mut(4).zip(header) {
+        bytes.copy_from_slice(&(v as u32).to_le_bytes());
+    }
+    out[HEADER..samples_at].fill(0);
+    out[HEADER..HEADER + id.len()].copy_from_slice(id.as_bytes());
+    for (bytes, v) in out[samples_at..size].chunks_exact_mut(4).zip(samples) {
+        bytes.copy_from_slice(&v.to_le_bytes());
+    }
+    size
+}
+
 /// An analyzer: what comes in goes out again, sample for sample. It may have more inputs, which it
 /// only listens to.
 pub struct AnalyzerNode {
@@ -42,26 +69,15 @@ impl AnalyzerNode {
     /// if there is not enough room, in which case the samples are lost.
     pub(crate) fn take(&mut self, id: &str, out: &mut [u8]) -> usize {
         let frames = std::mem::take(&mut self.len);
-        let samples_at = HEADER + id.len().next_multiple_of(4);
-        let size = samples_at + self.heard.len() * frames * 4;
-        if frames == 0 || size > out.len() {
+        if frames == 0 {
             return 0;
         }
-        let header = [id.len(), self.heard.len(), frames];
-        for (bytes, v) in out.chunks_exact_mut(4).zip(header) {
-            bytes.copy_from_slice(&(v as u32).to_le_bytes());
-        }
-        out[HEADER..samples_at].fill(0);
-        out[HEADER..HEADER + id.len()].copy_from_slice(id.as_bytes());
         let start = (self.pos + KEPT - frames) % KEPT;
         let samples = self
             .heard
             .iter()
             .flat_map(|ring| ring.iter().cycle().skip(start).take(frames));
-        for (bytes, v) in out[samples_at..size].chunks_exact_mut(4).zip(samples) {
-            bytes.copy_from_slice(&v.to_le_bytes());
-        }
-        size
+        write_packet(id, self.heard.len(), frames, samples.copied(), out)
     }
 }
 

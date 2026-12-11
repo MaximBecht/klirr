@@ -22,6 +22,7 @@ import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, spec } from '../params
 import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import * as fmt from '../ui/format';
 import type { KnobOptions } from '../ui/knob';
+import type { LooperAction } from './looper';
 
 // ── Ports ──────────────────────────────────────────────────
 
@@ -234,6 +235,17 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     params: tone,
     defaultConfig: { stereo: false },
     size: { w: 224, h: 176 },
+  },
+  {
+    key: 'looper',
+    label: 'Looper',
+    category: 'pedal',
+    ports: inOut,
+    params: [plain('level_db', 'Level', -60, 12, 0, 'dB')],
+    actions: ['press', 'stop', 'undo', 'clear'] satisfies LooperAction[],
+    holdsSound: true,
+    defaultConfig: { stereo: false },
+    size: { w: 208, h: 208 },
   },
   {
     key: 'split',
@@ -473,6 +485,7 @@ const LOOKS: Readonly<Record<string, Look>> = {
   'reverb.size': { ...dial, color: 'green' },
   'reverb.damping': { ...dial, color: 'green' },
   'reverb.mix': { ...dial, color: 'green' },
+  'looper.level_db': { kind: 'knob', format: fmt.level, color: 'red' },
   'eq.bass_db': bipolarDb,
   'eq.mid_db': bipolarDb,
   'eq.treble_db': bipolarDb,
@@ -507,8 +520,10 @@ export function canBeStereo(def: NodeTypeDef): boolean {
   return STEREO in def.defaultConfig && def.category !== 'input' && !def.followsSignal;
 }
 
-/** What an analyzer shows, for the inspector. */
-export const ANALYZER_NOTES: Readonly<Record<string, string>> = {
+/** What an analyzer shows, or what else there is to know of a node, for the inspector. */
+export const NODE_NOTES: Readonly<Record<string, string>> = {
+  looper:
+    'The footswitch records, then plays the loop, then adds to it and plays by turns. A loop is at most a minute long, and is not saved: it is gone when the audio stops or the node is deleted.',
   level:
     'The last 10 seconds in dB: peaks (filled) and the average (line). Over 0 dB is fine here: only the final output is limited.',
   spectrum:

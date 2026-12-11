@@ -35,11 +35,12 @@ import {
 import { RigEditor } from './editor';
 import { button, CATEGORY_NAMES, describe, hasCab, Inspector, type LaneLibrary } from './inspector';
 import { JackMenu } from './jack-menu';
+import { Loopers } from './looper';
 import { RigLink, type RigEngine } from './link';
 import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig } from './store';
 
 export interface RigOptions {
-  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate'>;
+  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction'>;
   storage: Storage | undefined;
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
@@ -90,19 +91,28 @@ export class Rig {
     );
     this.editor = editor;
     const analyzers = new Analyzers(() => engine.sampleRate());
+    const loopers = new Loopers((node, action) => {
+      engine.nodeAction(node, action);
+    });
     engine.onTaps = (taps) => {
       analyzers.hear(taps);
+      loopers.hear(taps);
     };
-    this.canvas = new RigCanvas(editor, analyzers);
+    this.canvas = new RigCanvas(editor, analyzers, loopers);
     let interfaceDbu = loadInterfaceDbu(storage);
-    const inspector = new Inspector(editor, this.library, {
-      info: (id) => this.models.find((m) => m.id === id),
-      interfaceDbu: () => interfaceDbu,
-      setInterfaceDbu: (dbu) => {
-        interfaceDbu = dbu;
-        saveInterfaceDbu(storage, dbu);
+    const inspector = new Inspector(
+      editor,
+      this.library,
+      {
+        info: (id) => this.models.find((m) => m.id === id),
+        interfaceDbu: () => interfaceDbu,
+        setInterfaceDbu: (dbu) => {
+          interfaceDbu = dbu;
+          saveInterfaceDbu(storage, dbu);
+        },
       },
-    });
+      (id) => loopers.hasLoop(id),
+    );
     this.inspector = inspector;
     const link = new RigLink({
       engine,

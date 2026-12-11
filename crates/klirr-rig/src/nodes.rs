@@ -115,12 +115,13 @@ pub(crate) fn build(
         }
         NodeKind::Compare => Box::new(AnalyzerNode::new(2, ch)),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
+        NodeKind::Looper => unreachable!("built on its own: there may be no memory for it"),
         NodeKind::Nam => unreachable!("built from its model"),
     }
 }
 
 /// Clamps a value with the parameter's range; None for NaN or an unknown index.
-fn sanitise(info: &[ParamInfo], index: usize, value: f32) -> Option<f32> {
+pub(crate) fn sanitise(info: &[ParamInfo], index: usize, value: f32) -> Option<f32> {
     info.get(index)?.sanitise(value)
 }
 
@@ -140,7 +141,7 @@ impl<S> Channels<S> {
 }
 
 /// Runs a stereo stage over a node's first input and output.
-fn stereo(
+pub(crate) fn stereo(
     inputs: &[Bus<'_>],
     outputs: &mut [BusMut<'_>],
     frames: usize,
@@ -159,7 +160,7 @@ fn stereo(
 }
 
 /// Runs a mono stage over every channel of a node with one stage per channel.
-fn per_channel<S>(
+pub(crate) fn per_channel<S>(
     stages: &mut [S],
     inputs: &[Bus<'_>],
     outputs: &mut [BusMut<'_>],

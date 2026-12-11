@@ -47,6 +47,9 @@
 //!    node has that parameter, else 0.
 //! 10. `klirr_set_node_bypass(id_len, on)`: the text buffer holds a node id; `on` = 1
 //!     bypasses it (a 10 ms crossfade to its dry input), 0 engages it. Returns 1 if found.
+//!     `klirr_node_action(id_len, name_len)`: the text buffer holds a node id, then the name of
+//!     an action (such as a looper's `press`), which the node does. Returns 1 if the node has that
+//!     action and is not bypassed, else 0.
 //! 11. `klirr_topology()` leaves the current description (with the node changes made since)
 //!     as text and returns its length.
 //! 12. `klirr_catalogue()` leaves the node catalogue (`klirr_rig::catalogue_json`) as text and
@@ -72,8 +75,8 @@
 //!
 //! ### Analyzers
 //!
-//! 16. `klirr_take_taps()` collects what the analyzer nodes heard since the previous call (call it
-//!     about 30 times a second), leaves it at `klirr_taps_ptr()` and returns its length in bytes.
+//! 16. `klirr_take_taps()` collects what the analyzer nodes heard since the previous call, and the
+//!     state of loopers (call it about 30 times a second), leaves it at `klirr_taps_ptr()` and returns its length in bytes.
 //!     The format is that of `klirr_rig::Rig::take_taps`. Real-time safe.
 //!
 //! Every function is a no-op (or returns 0 / null / NaN) before `klirr_init`.
@@ -468,6 +471,20 @@ pub extern "C" fn klirr_set_node_bypass(id_len: u32, on: u32) -> u32 {
     })
 }
 
+/// Has node `id` do action `name` (the text buffer holds `id`, then `name`). Returns 1 if the
+/// node has that action and is not bypassed, 0 otherwise.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_node_action(id_len: u32, name_len: u32) -> u32 {
+    read_text(id_len, name_len, |text| {
+        let Some((id, name)) = text else { return 0 };
+        with_state(0, |s| match s.control.action(id, name) {
+            Some((handle, index)) => u32::from(s.rig.node_action(handle, index)),
+            None => 0,
+        })
+    })
+}
+
 /// Leaves the current graph description as text and returns its length (0 before init).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -769,6 +786,36 @@ mod tests {
         assert!(json.contains("\"bypass\":true"), "{json}");
         assert!(json.contains("\"mix\":0.0"), "{json}");
         klirr_collect();
+    }
+
+    #[test]
+    fn actions_reach_the_looper() {
+        assert_eq!(klirr_init(48_000.0), 1);
+        let json = DELAY_ONLY
+            .replace("delay", "looper")
+            .replace(r#""time_ms": 10, "mix": 1, "feedback": 0"#, "");
+        put_text(&[&json]);
+        assert_eq!(klirr_set_topology(json.len() as u32), 0, "{}", take_text());
+        for _ in 0..10 {
+            run_block(0.0); // through the dip
+        }
+        let press = || {
+            put_text(&["echo", "press"]);
+            klirr_node_action(4, 5)
+        };
+        assert_eq!(press(), 1);
+        for _ in 0..100 {
+            run_block(0.25);
+        }
+        assert_eq!(press(), 1);
+        for _ in 0..50 {
+            run_block(0.0);
+        }
+        assert!((run_block(0.0)[127] - 0.25).abs() < 1e-6);
+        put_text(&["echo", "dance"]);
+        assert_eq!(klirr_node_action(4, 5), 0);
+        put_text(&["nope", "press"]);
+        assert_eq!(klirr_node_action(4, 5), 0);
     }
 
     #[test]

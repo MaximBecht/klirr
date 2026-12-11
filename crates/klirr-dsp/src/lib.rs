@@ -51,6 +51,7 @@ pub mod fuzz;
 pub mod gate;
 pub mod lfo;
 pub mod limiter;
+pub mod looper;
 pub mod overdrive;
 pub mod oversample;
 mod params;

@@ -71,13 +71,20 @@ impl PortSpec {
     }
 }
 
-/// The outside of one node: its ports and its parameters' names.
+/// The outside of one node: its ports and the names of its parameters and actions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeSpec {
     /// Every port. The processor sees its inputs and its outputs each in this order.
     pub ports: Vec<PortSpec>,
     /// Parameter names; a parameter's index is its position here.
     pub params: Vec<String>,
+    /// What the node can be told to do, by name; an action's index is its position here. Unlike a
+    /// parameter, an action has no value that a description could hold.
+    pub actions: Vec<String>,
+    /// The node holds sound that must not get lost (a recorded loop). It stays in the graph even
+    /// when it is not on a path from a device input to a device output, and what it plays into
+    /// a device output is heard without an input.
+    pub holds_sound: bool,
 }
 
 impl NodeSpec {

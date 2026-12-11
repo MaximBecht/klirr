@@ -9,6 +9,7 @@ use klirr_graph::{Config, ConfigValue, Factory, NodeSpec, PortSpec, Processor};
 use klirr_nam::Model;
 use serde::Serialize;
 
+use crate::looper::LooperNode;
 use crate::models::{ModelStore, NAM_PREFIX};
 use crate::nodes::{self, NamNode};
 
@@ -52,6 +53,8 @@ pub enum NodeKind {
     LeftRightSplit,
     /// Two mono signals to the left and right side of a stereo one.
     LeftRightJoin,
+    /// Looper pedal: records a phrase and plays it over and over.
+    Looper,
     /// Analyzer: how loud the signal is.
     Level,
     /// Analyzer: the frequencies in the signal.
@@ -193,6 +196,10 @@ fn switch(name: &'static str) -> ParamInfo {
     }
 }
 
+/// The looper's actions: the footswitch, which records, plays and overdubs by turns, and its
+/// other buttons (see [`klirr_dsp::looper::Looper`]).
+pub const LOOPER_ACTIONS: [&str; 4] = ["press", "stop", "undo", "clear"];
+
 /// Mixer input level names, by input.
 pub const MIX_LEVELS: [&str; 4] = ["in_db", "in2_db", "in3_db", "in4_db"];
 /// Mixer pan names, by input (in stereo).
@@ -202,7 +209,7 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Input,
         Self::Gate,
         Self::Compressor,
@@ -216,6 +223,7 @@ impl NodeKind {
         Self::Delay,
         Self::Reverb,
         Self::Eq,
+        Self::Looper,
         Self::Split,
         Self::Mix,
         Self::LeftRightSplit,
@@ -244,6 +252,7 @@ impl NodeKind {
             Self::Delay => "delay",
             Self::Reverb => "reverb",
             Self::Eq => "eq",
+            Self::Looper => "looper",
             Self::Split => "split",
             Self::Mix => "mix",
             Self::LeftRightSplit => "lr_split",
@@ -279,6 +288,7 @@ impl NodeKind {
             Self::Delay => "Delay",
             Self::Reverb => "Reverb",
             Self::Eq => "EQ",
+            Self::Looper => "Looper",
             Self::Split => "A/B-Y",
             Self::Mix => "Mixer",
             Self::LeftRightSplit => "Left/Right Split",
@@ -309,7 +319,8 @@ impl NodeKind {
             | Self::Tremolo
             | Self::Delay
             | Self::Reverb
-            | Self::Eq => Category::Pedal,
+            | Self::Eq
+            | Self::Looper => Category::Pedal,
             Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
                 Category::Utility
             }
@@ -333,6 +344,7 @@ impl NodeKind {
             | Self::Delay
             | Self::Reverb
             | Self::Eq
+            | Self::Looper
             | Self::Split
             | Self::Level
             | Self::Spectrum
@@ -430,6 +442,7 @@ impl NodeKind {
             | Self::Delay
             | Self::Reverb
             | Self::Eq
+            | Self::Looper
             | Self::Level
             | Self::Spectrum
             | Self::Stereo
@@ -557,11 +570,19 @@ impl NodeKind {
             | Self::Stereo
             | Self::Compare
             | Self::Oscilloscope => Vec::new(),
-            Self::Output => vec![level("level_db", 0.0)],
+            Self::Looper | Self::Output => vec![level("level_db", 0.0)],
             Self::Nam => vec![
                 plain("input_db", -24.0, 24.0, 0.0, "dB"),
                 plain("output_db", -24.0, 24.0, 0.0, "dB"),
             ],
+        }
+    }
+
+    /// What a node can be told to do; an action's index is its position.
+    pub fn actions(self) -> &'static [&'static str] {
+        match self {
+            Self::Looper => &LOOPER_ACTIONS,
+            _ => &[],
         }
     }
 
@@ -631,6 +652,8 @@ impl Factory for RigFactory {
                 .iter()
                 .map(|p| p.name.to_owned())
                 .collect(),
+            actions: kind.actions().iter().map(|&a| a.to_owned()).collect(),
+            holds_sound: kind == NodeKind::Looper,
         })
     }
 
@@ -642,8 +665,12 @@ impl Factory for RigFactory {
     ) -> Result<Box<dyn Processor>, String> {
         let kind = kind_of(node_type)?;
         let shape = kind.shape(config)?;
-        let mut node = match self.model(node_type)? {
+        let mut node: Box<dyn Processor> = match self.model(node_type)? {
             Some(model) => Box::new(NamNode::new(&model, sample_rate)),
+            None if kind == NodeKind::Looper => {
+                let node = LooperNode::new(&shape, sample_rate);
+                Box::new(node.map_err(|_| "there is not enough memory for another looper")?)
+            }
             None => {
                 let custom_ir = self.custom_ir.get();
                 nodes::build(kind, &shape, sample_rate, custom_ir.as_deref())
@@ -683,6 +710,7 @@ struct TypeJson<'a> {
     config: &'static [ConfigDef],
     ports: Vec<PortJson>,
     params: Vec<ParamJson>,
+    actions: &'static [&'static str],
 }
 
 fn type_json<'a>(node_type: &'a str, kind: NodeKind, shape: &Shape) -> TypeJson<'a> {
@@ -716,18 +744,20 @@ fn type_json<'a>(node_type: &'a str, kind: NodeKind, shape: &Shape) -> TypeJson<
                 stepped: p.stepped,
             })
             .collect(),
+        actions: kind.actions(),
     }
 }
 
 /// The catalogue as JSON, for the web UI to mirror: every type with its configuration keys,
-/// and its patchable ports and parameters for the default configuration.
+/// its patchable ports and parameters for the default configuration, and its actions.
 ///
 /// ```json
 /// { "version": 1, "types": [{ "type": "mix", "label": "Mixer", "category": "utility",
 ///   "config": [{ "kind": "bool", "key": "stereo", "default": false }, ...],
 ///   "ports": [{ "id": "in", "direction": "in", "channels": 1 }, ...],
 ///   "params": [{ "name": "in_db", "min": -60, "max": 12, "default": 0, "unit": "dB",
-///                "stepped": false }, ...] }] }
+///                "stepped": false }, ...],
+///   "actions": [] }] }
 /// ```
 pub fn catalogue_json() -> String {
     #[derive(Serialize)]

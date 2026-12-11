@@ -95,6 +95,11 @@ pub trait Processor: AsAny + Send {
     fn set_param(&mut self, index: usize, value: f32) {
         let _ = (index, value);
     }
+
+    /// Does action `index` (its position in [`NodeSpec::actions`]).
+    fn action(&mut self, index: usize) {
+        let _ = index;
+    }
 }
 
 /// Lets a host reach the concrete type behind a `dyn Processor` (for meters and the like).

@@ -232,6 +232,7 @@ struct Known {
     handle: Handle,
     kind: String,
     params: Vec<String>,
+    actions: Vec<String>,
     /// Its processor's latency, which the executor has by then.
     latency: usize,
 }
@@ -290,6 +291,13 @@ impl Patcher {
         Some((k.handle, index))
     }
 
+    /// The handle and action index of action `name` of node `id`.
+    pub fn action(&self, id: &str, name: &str) -> Option<(Handle, usize)> {
+        let k = self.known.get(id)?;
+        let index = k.actions.iter().position(|a| a == name)?;
+        Some((k.handle, index))
+    }
+
     /// Parses `json` and compiles it; see [`Patcher::compile`].
     ///
     /// # Errors
@@ -304,7 +312,8 @@ impl Patcher {
     /// Validates `description`, sorts it into signal order, builds the processors of new
     /// nodes and preallocates every buffer. Allocates; call it off the audio thread.
     ///
-    /// Nodes that are not on a path from a device input to a device output are left out.
+    /// Nodes that are not on a path from a device input to a device output are left out, apart
+    /// from those that hold sound ([`NodeSpec::holds_sound`]).
     ///
     /// # Errors
     ///
@@ -371,7 +380,7 @@ impl Patcher {
 
         let order =
             sort(nodes.len(), &feeds).map_err(|i| GraphError::Cycle(nodes[i].id.clone()))?;
-        let keep = on_a_path(&specs, &feeds);
+        let keep = in_use(&specs, &feeds);
 
         // Build the topology in signal order.
         let mut topology = Topology::empty();
@@ -485,6 +494,7 @@ impl Patcher {
                     handle,
                     kind,
                     params: spec.params.clone(),
+                    actions: spec.actions.clone(),
                     latency: own_latency,
                 },
             );
@@ -585,8 +595,9 @@ fn sort(
     Ok(order)
 }
 
-/// Which nodes lie on a path from a device input to a device output.
-fn on_a_path(specs: &[NodeSpec], feeds: &HashMap<(usize, usize), (usize, usize)>) -> Vec<bool> {
+/// Which nodes lie on a path from a device input, or a node that holds sound, to a device output;
+/// and all that hold sound.
+fn in_use(specs: &[NodeSpec], feeds: &HashMap<(usize, usize), (usize, usize)>) -> Vec<bool> {
     let count = specs.len();
     let reach = |start: &dyn Fn(&NodeSpec) -> bool, forward: bool| {
         let mut seen: Vec<bool> = specs.iter().map(start).collect();
@@ -602,7 +613,10 @@ fn on_a_path(specs: &[NodeSpec], feeds: &HashMap<(usize, usize), (usize, usize)>
         }
         seen
     };
-    let from_input = reach(&|s| s.inputs().any(|p| p.device.is_some()), true);
+    let is_source = |s: &NodeSpec| s.holds_sound || s.inputs().any(|p| p.device.is_some());
+    let from_source = reach(&is_source, true);
     let to_output = reach(&|s| s.outputs().any(|p| p.device.is_some()), false);
-    (0..count).map(|i| from_input[i] && to_output[i]).collect()
+    (0..count)
+        .map(|i| specs[i].holds_sound || (from_source[i] && to_output[i]))
+        .collect()
 }

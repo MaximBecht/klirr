@@ -283,6 +283,73 @@
 .rig-footswitch:active {
   transform: translateY(1px);
 }
+/* The looper. */
+.rig-loop,
+.rig-loop-pedal {
+  --loop: var(--text-dim);
+}
+[data-state='recording'] {
+  --loop: var(--red-glow);
+}
+[data-state='playing'] {
+  --loop: var(--green);
+}
+[data-state='overdubbing'] {
+  --loop: var(--amber-glow);
+}
+.rig-loop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.rig-loop .rig-readout {
+  color: var(--loop);
+}
+.rig-loop-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: #08080a;
+  overflow: hidden;
+}
+.rig-loop-bar {
+  height: 100%;
+  background: var(--loop);
+}
+.rig-loop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  width: 100%;
+}
+.rig-loop-pedal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  width: 64px;
+}
+.rig-loop-pedal .rig-footswitch {
+  width: 34px;
+  height: 34px;
+  box-shadow:
+    0 0 0 3px #26262e,
+    0 0 0 5px var(--loop),
+    0 2px 4px 5px #0008;
+}
+.rig-loop-pedal .rig-footswitch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rig-loop-next {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
 
 /* ── Lanes ─────────────────────────────────────────────── */
 .rig-layer {

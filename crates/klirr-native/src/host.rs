@@ -503,12 +503,24 @@ impl Duplex {
         )
     }
 
+    /// Has node `id` do action `name`, such as a looper's `press`. None if there is no such node or
+    /// action; Some(false) if the audio thread has not taken the earlier commands yet.
+    pub fn node_action(&mut self, id: &str, name: &str) -> Option<bool> {
+        self.collect();
+        let (handle, index) = self.control.action(id, name)?;
+        Some(
+            self.commands
+                .push(Command::NodeAction { handle, index })
+                .is_ok(),
+        )
+    }
+
     /// The running graph as a JSON description, with the node changes made since.
     pub fn topology(&self) -> String {
         self.control.description().to_json()
     }
 
-    /// What the analyzer nodes heard since the last call, as [`klirr_rig::Rig::take_taps`] gives it.
+    /// What the analyzer nodes heard since the last call, and the state of loopers, as [`klirr_rig::Rig::take_taps`] gives it.
     pub fn take_taps(&mut self) -> Vec<u8> {
         let Ok(chunk) = self.taps.read_chunk(self.taps.slots()) else {
             return Vec::new();

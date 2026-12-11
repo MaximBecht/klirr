@@ -155,6 +155,32 @@ impl Executor {
         found
     }
 
+    /// Has the node with `handle` do an action. Returns false if no node has that handle, or it
+    /// is bypassed: what it does would not be heard.
+    pub fn action(&mut self, handle: Handle, index: usize) -> bool {
+        let act = |nodes: &mut [Node]| {
+            let node = nodes
+                .iter_mut()
+                .find(|n| n.handle == handle && n.processor.is_some())?;
+            let on = node.bypass.target() == 0.0;
+            if on {
+                node.processor.as_mut()?.action(index);
+            }
+            Some(on)
+        };
+        if let Some(done) = act(&mut self.topology.nodes) {
+            return done;
+        }
+        let mut next = self.pending.as_deref_mut();
+        while let Some(patch) = next {
+            if let Some(done) = act(&mut patch.topology.nodes) {
+                return done;
+            }
+            next = patch.next.as_deref_mut();
+        }
+        false
+    }
+
     /// Bypasses (footswitch off) or engages the node with `handle`; the change crossfades
     /// over [`crate::BYPASS_FADE_MS`]. Returns false if no node has that handle.
     pub fn set_bypass(&mut self, handle: Handle, bypass: bool) -> bool {

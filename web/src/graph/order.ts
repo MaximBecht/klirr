@@ -1,6 +1,6 @@
 // Execution order: the graph as the engine runs it. Lanes are flattened away (a signal
-// through a lane jack is one cable), nodes off every Input → Output path are left out, and
-// the rest are sorted so each node comes after everything that feeds it. The footswitches of
+// through a lane jack is one cable), nodes off every Input → Output path are left out (unless they
+// hold sound), and the rest are sorted so each node comes after everything that feeds it. The footswitches of
 // lanes become nodes (see footswitch.ts).
 
 import { activeParams, type Catalogue } from './catalogue';
@@ -79,8 +79,8 @@ export function resolveCables(g: Graph, cat: Catalogue): FlatCable[] {
 }
 
 /**
- * Nodes on a path from an Input node to an Output node: the ones that make sound. The
- * others are "unplugged" (shown dimmed, not processed).
+ * Nodes on a path from an Input node, or one that holds sound, to an Output node: the ones that
+ * make sound. The others are "unplugged" (shown dimmed, not processed).
  */
 export function liveNodes(g: Graph, cat: Catalogue): Set<string> {
   const switched = withFootswitches(g, cat);
@@ -112,15 +112,19 @@ function onPath(g: Graph, cat: Catalogue, cables: readonly FlatCable[]): Set<str
     push(back, c.to.node, c.from.node);
   }
   const ids = Object.keys(g.nodes);
-  const fromInputs = walk(
-    ids.filter((id) => isCat(id, 'input')),
+  const fromSources = walk(
+    ids.filter((id) => isCat(id, 'input') || holdsSound(g, cat, id)),
     fwd,
   );
   const toOutputs = walk(
     ids.filter((id) => isCat(id, 'output')),
     back,
   );
-  return new Set([...fromInputs].filter((id) => toOutputs.has(id)));
+  return new Set([...fromSources].filter((id) => toOutputs.has(id)));
+}
+
+function holdsSound(g: Graph, cat: Catalogue, id: string): boolean {
+  return cat.get(g.nodes[id]?.type ?? '')?.holdsSound === true;
 }
 
 /**
@@ -163,11 +167,15 @@ export function topoOrder(nodes: readonly GraphNode[], cables: readonly FlatCabl
   return out;
 }
 
-/** The graph as the engine runs it: live nodes in signal order and their cables. */
+/**
+ * The graph as the engine runs it: live nodes, and those that hold sound, in signal order and their
+ * cables.
+ */
 export function flatten(graph: Graph, cat: Catalogue): FlatGraph {
   const g = withFootswitches(graph, cat);
   const cables = resolveCables(g, cat);
   const live = onPath(g, cat, cables);
+  for (const id of Object.keys(g.nodes)) if (holdsSound(g, cat, id)) live.add(id);
   const liveCables = cables.filter((c) => live.has(c.from.node) && live.has(c.to.node));
   const nodes = topoOrder(
     Object.values(g.nodes).filter((n) => live.has(n.id)),

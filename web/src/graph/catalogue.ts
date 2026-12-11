@@ -45,6 +45,13 @@ export interface NodeTypeDef {
    * the editor sees to it. For a type that must not change the signal.
    */
   followsSignal?: string;
+  /** What a node can be told to do, as the engine calls it: presses of buttons, not settings. */
+  actions?: readonly string[];
+  /**
+   * The node holds sound that must not get lost (a recorded loop): the engine gets it even when it
+   * is unplugged, and it is heard without an Input.
+   */
+  holdsSound?: true;
   /** Every config key the type uses, with its default. */
   defaultConfig: Config;
   /**

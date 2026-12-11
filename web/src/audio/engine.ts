@@ -300,6 +300,10 @@ export class AudioEngine implements AmpEngine {
     if (this.node) this.post({ type: 'node-bypass', node: utf8(node), bypass });
   }
 
+  nodeAction(node: string, action: string): void {
+    if (this.node) this.post({ type: 'node-action', node: utf8(node), action: utf8(action) });
+  }
+
   private flushSoon(): void {
     this.flushTimer ??= setTimeout(() => {
       this.flushTimer = null;
