@@ -226,8 +226,13 @@ node whose type this machine lacks (a model file that is not here) is kept with 
 The canvas is behind a flag, and nothing links to it, until it is tested well and offers
 enough to become the normal view: `?rig` in the address, or (desktop)
 `klirr.rig-canvas` set to `on` in the window's storage. The rig being edited is kept in the
-window's storage. Only a change of the patch itself is sent to the engine as a graph; knobs
+window's storage; on the desktop in `settings.json`, which takes over one that an earlier build
+left in the storage. Only a change of the patch itself is sent to the engine as a graph; knobs
 and footswitches are sent as such, and moving nodes changes nothing there.
+
+The desktop window around the canvas is the user's to size and maximize, and opens as they left
+it; the canvas takes what the menus, the toolbar and the inspector leave. It is never narrower
+than the amp, whose header it has. Around the amp the window stays as large as the amp.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
@@ -582,7 +587,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] Canvas, behind a flag: node faces, knob-styled cables with plug-in animation,
   inspector, Tidy up, copy and paste, undo
 - [x] Presets on the canvas store rigs (amp presets open as the default rig)
-- [ ] The desktop window becomes resizable
+- [x] The desktop window is resizable around the canvas, and remembers its size
+- [x] Desktop: the rig being edited is kept in `settings.json`
 - [x] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph
 - [x] NAM models as amp and pedal nodes: a model library,
   resampling when the device rate differs, levels from the file's metadata

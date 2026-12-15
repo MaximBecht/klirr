@@ -37,11 +37,14 @@ import { button, CATEGORY_NAMES, describe, hasCab, Inspector, type LaneLibrary }
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
 import { RigLink, type RigEngine } from './link';
-import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig } from './store';
+import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig, type RigStore } from './store';
+
+export { configRigStore, storageRigStore } from './store';
 
 export interface RigOptions {
   engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction'>;
-  storage: Storage | undefined;
+  /** Where the rig is kept between visits. */
+  store: RigStore;
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
   say: (message: string, isError?: boolean) => void;
@@ -80,11 +83,11 @@ export class Rig {
   private readonly refresh: () => void;
 
   constructor(opts: RigOptions) {
-    const { engine, storage, say } = opts;
+    const { engine, store, say } = opts;
     this.library = opts.lanes;
     this.modelLibrary = opts.models;
     this.say = say;
-    const stored = loadRig(storage, this.cat);
+    const stored = loadRig(store, this.cat);
     const editor = new RigEditor(
       this.cat,
       withoutCustomIr(stored ?? defaultRig(this.cat, opts.params())),
@@ -99,7 +102,7 @@ export class Rig {
       loopers.hear(taps);
     };
     this.canvas = new RigCanvas(editor, analyzers, loopers);
-    let interfaceDbu = loadInterfaceDbu(storage);
+    let interfaceDbu = loadInterfaceDbu(store);
     const inspector = new Inspector(
       editor,
       this.library,
@@ -108,7 +111,7 @@ export class Rig {
         interfaceDbu: () => interfaceDbu,
         setInterfaceDbu: (dbu) => {
           interfaceDbu = dbu;
-          saveInterfaceDbu(storage, dbu);
+          saveInterfaceDbu(store, dbu);
         },
       },
       (id) => loopers.hasLoop(id),
@@ -232,7 +235,7 @@ export class Rig {
       link.update(known);
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
-        saveRig(storage, editor.graph);
+        saveRig(store, editor.graph);
       }, SAVE_MS);
     };
     editor.onMessage = say;

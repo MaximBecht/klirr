@@ -54,8 +54,14 @@ export interface DesktopConfig {
   rigPresets?: unknown;
   /** Lanes saved on the rig canvas, likewise. */
   rigLanes?: unknown;
+  /** The rig as it was left (`rig/store.ts`). */
+  rig?: unknown;
+  /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
+  interfaceDbu?: unknown;
   /** The folder the user chose for their NAM models. */
   modelFolder?: unknown;
+  /** The window around the rig canvas, as the user left it (`window.ts`). */
+  window?: unknown;
   [other: string]: unknown;
 }
 
