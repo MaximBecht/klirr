@@ -8,11 +8,15 @@ import {
   PANEL_WIDTH,
   placeOf,
   readLayout,
+  outside,
   setOpen,
+  setOut,
   setSplit,
   setWidth,
+  setWindow,
   splitOf,
   type DockLayout,
+  windowFor,
 } from './dock-layout';
 
 const both = setOpen(DEFAULT_LAYOUT, 'library', true);
@@ -91,6 +95,40 @@ describe('where a dragged panel goes', () => {
     const wide = { left: 0.4, right: 0.6 };
     expect(dropAt(both, 'library', { x: 0.38, y: 0.2 }, wide)?.side).toBe('left');
     expect(dropAt(both, 'library', { x: 0.62, y: 0.2 }, wide)?.side).toBe('right');
+  });
+});
+
+describe('a panel in a window of its own', () => {
+  const place = { x: -1500, y: 40, width: 400, height: 700 };
+
+  it('leaves its place to the others, and comes back to it open', () => {
+    const out = setOut(stacked, 'inspector', true);
+    expect(openOn(out, 'right')).toEqual(['library']);
+    expect(outside(out)).toEqual(['inspector']);
+    // The others are moved about as if it was not there.
+    expect(dropAt(out, 'library', { x: 0.9, y: 0.9 }, { left: 0, right: 0.7 })?.others).toBe(0);
+    const back = setOut(out, 'inspector', false);
+    expect(openOn(back, 'right')).toEqual(openOn(stacked, 'right'));
+    expect(outside(back)).toEqual([]);
+  });
+
+  it('opens where the last window was, or else near the panel, and not too small', () => {
+    const at = { x: 10.4, y: 20.6, width: 200, height: 100 };
+    expect(windowFor(stacked, 'library', at)).toEqual({ x: 10, y: 21, width: 240, height: 320 });
+    const known = setWindow(stacked, 'library', place);
+    expect(windowFor(known, 'library', at)).toEqual(place);
+  });
+
+  it('is back in its place on the next visit, and its window is known', () => {
+    const out = setOut(setWindow(stacked, 'library', place), 'library', true);
+    const read = readLayout(JSON.parse(JSON.stringify(out)));
+    expect(outside(read)).toEqual([]);
+    expect(openOn(read, 'right')).toEqual(openOn(stacked, 'right'));
+    expect(placeOf(read, 'library').window).toEqual(place);
+    for (const window of [null, 'large', {}, { ...place, x: null }, { ...place, width: 0 }]) {
+      const panels = [{ id: 'library', side: 'left', open: true, share: 1, window }];
+      expect(placeOf(readLayout({ panels }), 'library')).not.toHaveProperty('window');
+    }
   });
 });
 

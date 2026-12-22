@@ -43,6 +43,7 @@ import { describe, hasCab, NAM_PREFIX, type ModelInfo, type ModelLibrary } from 
 import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
 import { SOUND_FILES, type Samples } from '../samples/library';
 import { readSound } from '../samples/sound';
+import { isElement, isField } from '../ui/dom';
 import { el } from '../ui/knob';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
@@ -391,11 +392,21 @@ export class Rig {
         inspector: { title: 'Inspector', content: inspector.element },
       },
       loadLayout(store),
-      (layout) => {
-        saveLayout(store, layout);
+      {
+        keep: (layout) => {
+          saveLayout(store, layout);
+        },
+        say,
+        join: (view) => {
+          this.canvas.listenTo(view);
+          this.takeDrops(view);
+          view.addEventListener('focus', () => void this.listFiles());
+        },
       },
     );
     this.dock = dock;
+    // A browser asks for files only in the window where the user clicked.
+    panel.element.append(anyPicker);
     const libraryButton = toolButton(
       'library',
       'LIBRARY',
@@ -557,7 +568,6 @@ export class Rig {
       picker,
       samplePicker,
       irPicker,
-      anyPicker,
     );
     this.bindDrop();
 
@@ -615,6 +625,7 @@ export class Rig {
     status.classList.add('rig-toast');
     place.append(status);
     this.view.append(place);
+    this.dock.setStatus(status);
   }
 
   // ── The library ──────────────────────────────────────────
@@ -700,7 +711,9 @@ export class Rig {
     const failed: string[] = [];
     for (const file of files) {
       try {
-        added.push(await this.addFile(file, opts.kind));
+        // A file from another window has other bytes: the desktop app would not know them as such.
+        const own = new File([file], file.name, { type: file.type });
+        added.push(await this.addFile(own, opts.kind));
       } catch (err) {
         failed.push(`${file.name}: ${messageOf(err)}`);
       }
@@ -752,16 +765,41 @@ export class Rig {
     return !isHere && this.filesInRig().some((f) => f.kind === kind && f.id === id);
   }
 
-  /** Files that were dropped on the window. */
-  dropFiles(files: readonly File[], e: MouseEvent): void {
-    if (e.target instanceof Element && e.target.closest('[data-panel="library"]')) {
+  /** Files that were dropped on this window, or on that of a panel. */
+  dropFiles(files: readonly File[], e: MouseEvent, isHere = true): void {
+    if (isElement(e.target) && e.target.closest('[data-panel="library"]')) {
       const { kind } = this.panel;
       const sound = kind === 'ir' || kind === 'sample' ? kind : undefined;
       void this.addFiles(files, { use: false, kind: sound });
       return;
     }
-    const spot = this.canvas.spotAt({ x: e.clientX, y: e.clientY });
+    // A point of another window is none of the canvas.
+    const spot = isHere ? this.canvas.spotAt({ x: e.clientX, y: e.clientY }) : null;
     void this.addFiles(files, { node: spot?.node });
+  }
+
+  /** Takes files that are dropped on a panel's window; a browser would open them in it. */
+  private takeDrops(view: Window): void {
+    const { body } = view.document;
+    const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
+    const mark = (visible: boolean) => {
+      body.classList.toggle('is-receiving', visible);
+    };
+    view.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer || (isField(e.target) && !hasFiles(e))) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = hasFiles(e) ? 'copy' : 'none';
+      mark(hasFiles(e));
+    });
+    view.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget === null) mark(false);
+    });
+    view.addEventListener('drop', (e) => {
+      mark(false);
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      this.dropFiles([...(e.dataTransfer?.files ?? [])], e, false);
+    });
   }
 
   /** Takes what is dragged from the library onto the canvas. */

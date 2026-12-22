@@ -3,6 +3,7 @@
 
 import './panel.css';
 
+import { isElement } from '../ui/dom';
 import { kindIcon, setIcon, setLabel, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
 import {
@@ -388,7 +389,7 @@ function nothingChosen(): HTMLElement {
 const rowId = (at: number) => `asset-${at}`;
 
 function rowOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>('.assets-row') : null;
+  return isElement(target) ? target.closest<HTMLElement>('.assets-row') : null;
 }
 
 /** An entry of the list; `withKind` says what it is, too. */

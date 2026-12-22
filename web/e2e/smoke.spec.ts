@@ -78,34 +78,39 @@ test('a latency measurement reports back and the amp plays on', async ({ app: pa
   expect(dbfs(output.maxRms)).toBeGreaterThan(-30);
 });
 
-test('a stall the browser catches up on is not counted as a dropout', async ({ app: page }) => {
-  await engage(page);
-  // A second processor on the same audio thread blocks it once for 150 ms. Chrome's fake
-  // output device then renders faster until it has caught up, so no latency is added: the
-  // dropout counter must stay at zero. (A real device that falls behind for good is covered
-  // by the unit tests.)
-  await page.evaluate(async () => {
-    const ctx = window.__probes?.contexts[0];
-    if (!ctx) throw new Error('no audio context');
-    // Past the counter's warm-up, so the stall is not simply ignored.
-    while (ctx.currentTime < 3) await new Promise((r) => setTimeout(r, 100));
-    const code = `registerProcessor('stall', class extends AudioWorkletProcessor {
+test.describe('with code of the test in the audio thread', () => {
+  // The site's rules allow only its own.
+  test.use({ bypassCSP: true });
+
+  test('a stall the browser catches up on is not counted as a dropout', async ({ app: page }) => {
+    await engage(page);
+    // A second processor on the same audio thread blocks it once for 150 ms. Chrome's fake
+    // output device then renders faster until it has caught up, so no latency is added: the
+    // dropout counter must stay at zero. (A real device that falls behind for good is covered
+    // by the unit tests.)
+    await page.evaluate(async () => {
+      const ctx = window.__probes?.contexts[0];
+      if (!ctx) throw new Error('no audio context');
+      // Past the counter's warm-up, so the stall is not simply ignored.
+      while (ctx.currentTime < 3) await new Promise((r) => setTimeout(r, 100));
+      const code = `registerProcessor('stall', class extends AudioWorkletProcessor {
       process() {
         if (!this.done) { const end = Date.now() + 150; while (Date.now() < end); this.done = true; }
         return true;
       }
     });`;
-    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-    await ctx.audioWorklet.addModule(url);
-    // No outputs: the browser runs it without it being connected to anything.
-    new AudioWorkletNode(ctx, 'stall', { numberOfInputs: 1, numberOfOutputs: 0 });
-    // Long enough for the counter to settle on a verdict (two windows of a second each).
-    await new Promise((r) => setTimeout(r, 3500));
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      // No outputs: the browser runs it without it being connected to anything.
+      new AudioWorkletNode(ctx, 'stall', { numberOfInputs: 1, numberOfOutputs: 0 });
+      // Long enough for the counter to settle on a verdict (two windows of a second each).
+      await new Promise((r) => setTimeout(r, 3500));
+    });
+    await expect(page.locator('#driver-line')).not.toHaveText(/dropout/);
+    await expect(page.locator('#driver-line')).not.toHaveClass(/is-warning/);
+    await page.locator('#latency').click();
+    await expect(page.locator('#lat-dropouts')).toHaveText('No dropouts since Engage.');
   });
-  await expect(page.locator('#driver-line')).not.toHaveText(/dropout/);
-  await expect(page.locator('#driver-line')).not.toHaveClass(/is-warning/);
-  await page.locator('#latency').click();
-  await expect(page.locator('#lat-dropouts')).toHaveText('No dropouts since Engage.');
 });
 
 test('with audio off, the latency section offers to engage', async ({ app: page }) => {

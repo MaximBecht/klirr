@@ -1,0 +1,44 @@
+/* A panel in a window of its own: the window has nothing else in it. */
+
+/* The attribute is there for its weight: the app has rules of its own for the main window's body. */
+:root[data-platform] body.panel-window {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 100vh;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.panel-window > .rig-panel {
+  min-width: 0;
+}
+/* Files over it would go into the library. */
+.panel-window.is-receiving {
+  box-shadow: inset 0 0 0 2px var(--amber);
+}
+
+/* The window's own title bar moves and closes it. This one has the way back. */
+.panel-window .rig-panel-bar {
+  cursor: default;
+}
+.rig-panel-back,
+.panel-window .rig-panel-button:not(.rig-panel-back) {
+  display: none;
+}
+.panel-window .rig-panel-back {
+  display: grid;
+}
+
+/* The app does not open windows for panels yet. */
+:root[data-platform='desktop'] .rig-panel-out {
+  display: none;
+}
+
+/* There is only one window on a phone or a tablet. */
+@media (max-width: 600px), (hover: none) and (pointer: coarse) {
+  .rig-panel-out {
+    display: none;
+  }
+}

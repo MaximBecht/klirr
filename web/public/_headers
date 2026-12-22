@@ -1,5 +1,5 @@
 # Response headers for the Cloudflare deploy (wrangler.jsonc). Vite copies this file into dist/
-# as it is; `vite dev` and `vite preview` ignore it.
+# as it is; `vite preview` sends the first group (see vite.config.ts), `vite dev` none.
 #
 # The CSP allows only the site's own files. 'wasm-unsafe-eval' lets the audio worklet compile
 # the DSP module; data: images are the SVG icons inlined in the CSS. The microphone is the only

@@ -96,6 +96,12 @@ In the amp view, with delay and reverb off. First gain at 5.0 and tone flat, the
 - [ ] Undo and redo bring back both the picture and the sound
 - [ ] **Tidy Up** and **Fit** leave a rig you can read
 
+**Two displays**
+
+- [ ] Open the inspector and the library in windows of their own, and move them to the other display
+- [ ] Turn settings there while you play, and drag a sample or a cabinet from there onto the canvas
+- [ ] Close the windows and open them again: they are where they were
+
 **Keeping**
 
 - [ ] Save the rig as a preset, open another, come back: it sounds the same

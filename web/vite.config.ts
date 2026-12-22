@@ -17,6 +17,20 @@ function commit(): string {
   }
 }
 
+/** The headers that the site has on every page (`public/_headers`), the CSP among them. */
+function siteHeaders(): Record<string, string> {
+  const text = readFileSync(new URL('./public/_headers', import.meta.url), 'utf8');
+  const lines = text.split(/\r?\n/);
+  const start = lines.indexOf('/*') + 1;
+  const headers: Record<string, string> = {};
+  for (const line of lines.slice(start)) {
+    const [, name, value] = /^ {2}([\w-]+): (.+)$/.exec(line) ?? [];
+    if (name === undefined || value === undefined) break;
+    headers[name] = value;
+  }
+  return headers;
+}
+
 export default defineConfig(({ mode }) => ({
   define: {
     __KLIRR_VERSION__: JSON.stringify(pkg.version),
@@ -31,6 +45,8 @@ export default defineConfig(({ mode }) => ({
     assetsInlineLimit: (file) => (file.endsWith('.wasm') ? false : undefined),
   },
   worker: { format: 'es' },
+  // So that the end-to-end tests run under the site's rules.
+  preview: { headers: siteHeaders() },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

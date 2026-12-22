@@ -40,6 +40,7 @@ import {
   type Rect,
   type Size,
 } from '../graph';
+import { isElement, isField } from '../ui/dom';
 import { isMac } from '../ui/keys';
 import { el } from '../ui/knob';
 import type { Analyzers } from './analyzers';
@@ -217,7 +218,7 @@ export class RigCanvas {
     this.world.append(this.backLayer, this.cableLayer, this.frontLayer);
     this.element.append(this.world, this.handLayer, this.box, this.gatherBar.element);
     this.bindPointer();
-    this.bindKeys();
+    this.listenTo(window);
     new ResizeObserver(() => {
       if (!this.viewTouched) this.fit();
     }).observe(this.element);
@@ -699,10 +700,7 @@ export class RigCanvas {
       const id = itemOf(t);
       if (!this.drag && !this.returning && id !== null) this.editor.selectItems([id]);
     });
-    // A knob turn ends where the pointer lets go, or the keyboard moves on.
-    window.addEventListener('pointerup', () => {
-      this.editor.seal();
-    });
+    // A knob turn ends where the pointer lets go (`listenTo`), or the keyboard moves on.
     e.addEventListener('focusout', () => {
       this.editor.seal();
     });
@@ -1148,14 +1146,20 @@ export class RigCanvas {
 
   // ── Keyboard and clipboard ───────────────────────────────
 
-  private bindKeys(): void {
+  /** Hears the keys and the clipboard of a window: this one, or that of a panel. */
+  listenTo(view: Window): void {
+    const { document } = view;
+    const elsewhere = (target: EventTarget | null) => isField(target) || isPanelOpen(document);
+    view.addEventListener('pointerup', () => {
+      this.editor.seal();
+    });
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
         // Never the browser's, which would open its search: not from a field either, where the
         // key means nothing else.
         e.preventDefault();
-        if (isPanelOpen()) return;
+        if (isPanelOpen(document)) return;
         // What was typed into the field counts, before the field goes.
         if (isField(e.target)) e.target.blur();
         if (e.shiftKey) this.editor.ungroup();
@@ -1221,7 +1225,7 @@ export class RigCanvas {
         return e.shiftKey && this.onMenuKey(e.target);
     }
     const step = ARROWS[e.key];
-    if (!step || !(e.target instanceof Element) || !e.target.matches(FOCUSABLE)) return false;
+    if (!step || !isElement(e.target) || !e.target.matches(FOCUSABLE)) return false;
     const by = GRID * (e.shiftKey ? 4 : 1);
     editor.nudge(step.x * by, step.y * by);
     return true;
@@ -1232,7 +1236,7 @@ export class RigCanvas {
     const [id] = this.editor.selectedItems;
     const none = target === document.body && id !== undefined ? this.itemElement(id) : null;
     const on = none ?? target;
-    if (!(on instanceof Element) || !this.element.contains(on)) return false;
+    if (!isElement(on) || !this.element.contains(on)) return false;
     const r = (on.querySelector('.rig-head') ?? on).getBoundingClientRect();
     return this.openMenuOf(on, { x: r.left + Math.min(12, r.width / 2), y: r.bottom }, true);
   }
@@ -1247,18 +1251,9 @@ const ARROWS: Readonly<Record<string, Point>> = {
 
 // ── Helpers ────────────────────────────────────────────────
 
-/** Whether keys and clipboard belong to something else: a text field, an open panel. */
-function elsewhere(target: EventTarget | null): boolean {
-  return isField(target) || isPanelOpen();
-}
-
-/** Whether an element is in the library beside the rig. */
+/** Whether an element is in the library, beside the rig or anywhere in its window. */
 function inLibrary(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('.assets') !== null;
-}
-
-function isField(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLElement && target.matches('input, textarea, select');
+  return isElement(target) && target.closest('[data-panel="library"]') !== null;
 }
 
 /**
@@ -1269,7 +1264,8 @@ function canRestOn(target: EventTarget | null): boolean {
   return !isField(target) && !(target instanceof Element && target.closest('.rig-loop-pedal'));
 }
 
-function isPanelOpen(): boolean {
+/** Whether something lies over the page, such as the presets. */
+function isPanelOpen(document: Document): boolean {
   return document.querySelector(':popover-open') !== null;
 }
 

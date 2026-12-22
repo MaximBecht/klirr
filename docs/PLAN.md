@@ -254,8 +254,14 @@ side or one below the other: dragged there by the title bar, or moved with the b
 lines between them size them. In a narrow window one panel at a time lies over the canvas. The
 inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
 with many of them; what is done with a node is in the node's menu. The layout is kept as `layout`,
-next to the rig. A panel is one element, put in place and taken away by `attach` and `detach` only, and
-what is in it asks its own element for the document: so a panel can later go into a window of its own.
+next to the rig.
+
+Each panel can go into a window of its own (`web/src/rig/popout.ts`), for users with several
+displays. The window is an empty page without scripts: the panel's element moves into it, and the
+main window's code goes on working on it. So what is in a panel asks its own element for the document
+and the window, and tests elements with `web/src/ui/dom.ts`, as `instanceof` fails between windows. The
+windows close with the main one, are not opened again on the next visit (browsers block that), and
+their size and place are kept in `layout`.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
