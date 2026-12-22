@@ -181,7 +181,7 @@
     width: auto !important;
     box-shadow: none;
   }
-  .rig-dock:is([data-panels='inspector'], [data-panels='tuner']) {
+  .rig-dock:is([data-panels='inspector'], [data-panels='tuner'], [data-panels='metronome']) {
     position: relative;
     inset: auto;
     order: 1;

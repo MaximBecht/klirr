@@ -4,7 +4,13 @@
 // Until the engine is ready the processor outputs silence.
 
 import { KlirrDsp, instantiate } from './dsp';
-import { METER_HZ, type FromWorklet, type ToWorklet, type TunerState } from './messages';
+import {
+  METER_HZ,
+  type FromWorklet,
+  type MetronomeState,
+  type ToWorklet,
+  type TunerState,
+} from './messages';
 import { PROCESSOR_NAME } from './messages';
 import { LoopbackProbe } from './probe';
 
@@ -33,6 +39,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
   private inputChannel = 0;
   /** The latest tuner setting; one that arrives while the engine loads applies once it is ready. */
   private tuner: TunerState = { on: false, mute: false };
+  /** The latest metronome setting; as above. */
+  private metronome: MetronomeState | null = null;
   /** Changes to the rig that arrived while the engine loads, for when it is ready. */
   private early: ToWorklet[] = [];
   /** The latency last reported. */
@@ -61,12 +69,14 @@ class KlirrProcessor extends AudioWorkletProcessor {
     switch (msg.type) {
       case 'init':
         this.tuner = msg.tuner;
+        this.metronome = msg.metronome;
         try {
           const dsp = new KlirrDsp(await instantiate(msg.wasm), sampleRate);
           msg.params.forEach((v, i) => {
             dsp.setParam(i, v);
           });
           dsp.setTuner(this.tuner.on, this.tuner.mute);
+          dsp.setMetronome(this.metronome.on, this.metronome.rhythm);
           for (const m of msg.models) dsp.loadModel(m.id, m.prepared);
           for (const r of msg.recordings) {
             dsp.loadRecording(r.key, r.samples, r.channels, r.sampleRate);
@@ -124,6 +134,10 @@ class KlirrProcessor extends AudioWorkletProcessor {
       case 'tuner':
         this.tuner = { on: msg.on, mute: msg.mute };
         this.dsp?.setTuner(msg.on, msg.mute);
+        break;
+      case 'metronome':
+        this.metronome = { on: msg.on, rhythm: msg.rhythm };
+        this.dsp?.setMetronome(msg.on, msg.rhythm);
         break;
       case 'measure-latency':
         // Created here, between process() calls, so the audio thread never allocates.

@@ -45,6 +45,7 @@ import { SOUND_FILES, type Samples } from '../samples/library';
 import { readSound } from '../samples/sound';
 import { isElement, isField } from '../ui/dom';
 import { el } from '../ui/knob';
+import type { Metronome } from '../ui/metronome-panel';
 import type { Tuner } from '../ui/tuner-panel';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
@@ -106,6 +107,8 @@ export interface RigOptions {
   say: (message: string, isError?: boolean) => void;
   /** What is in the panel of the tuner. */
   tuner: Pick<Tuner, 'element' | 'opened' | 'setView'>;
+  /** What is in the panel of the metronome, and the lamp on its button. */
+  metronome: Pick<Metronome, 'element' | 'lamp'>;
   /** Opens the setting for the level that the audio interface clips at. */
   askInterfaceDbu: () => void;
   lanes: LaneLibrary;
@@ -218,7 +221,7 @@ export class Rig {
   /** The preset that was opened last, and the rig it was then. */
   private opened: { id: string; graph: Graph } | null = null;
   private readonly panel: AssetPanel;
-  /** The library, the inspector and the tuner, beside the canvas. */
+  /** The library, the inspector, the tuner and the metronome, beside the canvas. */
   private readonly dock: Dock;
   /** What the panel shows, or would. */
   private assets: Asset[] = [];
@@ -400,7 +403,7 @@ export class Rig {
     this.panel = panel;
     // Before the canvas, as the Tab key would otherwise have to go through the whole rig first.
     this.view.append(this.foot, this.canvas.element);
-    const { tuner } = opts;
+    const { metronome, tuner } = opts;
     const dock = new Dock(
       this.view,
       {
@@ -419,6 +422,7 @@ export class Rig {
             tuner.setView(view);
           },
         },
+        metronome: { title: 'Metronome', content: metronome.element },
       },
       loadLayout(store),
       {
@@ -446,6 +450,9 @@ export class Rig {
       const isNew = !dock.isShown('tuner');
       if (dock.toggle('tuner') && isNew) tuner.opened();
     };
+    const toggleMetronome = () => {
+      dock.toggle('metronome');
+    };
     const libraryButton = toolButton('library', 'LIBRARY', toggleLibrary, {
       title: 'NAM models, cabinets, samples, presets and lanes',
     });
@@ -458,6 +465,11 @@ export class Rig {
       title: 'Names the note you play, and keeps the amp silent meanwhile',
     });
     dock.setToggle('tuner', tunerButton);
+    const metronomeButton = toolButton('metronome', 'METRONOME', toggleMetronome, {
+      title: 'Clicks in time. It goes on while its panel is closed.',
+    });
+    metronomeButton.append(metronome.lamp);
+    dock.setToggle('metronome', metronomeButton);
 
     const iconOnly = true;
     const undo = toolButton(
@@ -537,6 +549,7 @@ export class Rig {
       libraryButton,
       inspectorButton,
       tunerButton,
+      metronomeButton,
       el('span', 'rig-between'),
       add,
       undo,
@@ -571,6 +584,12 @@ export class Rig {
             name: 'Tuner',
             isShown: () => dock.isShown('tuner'),
             toggle: toggleTuner,
+          },
+          {
+            icon: 'metronome',
+            name: 'Metronome',
+            isShown: () => dock.isShown('metronome'),
+            toggle: toggleMetronome,
           },
         ],
       }),

@@ -1,6 +1,7 @@
 // The browser's audio engine: devices, the AudioContext and the worklet node, which runs the
 // wasm engine on the audio thread.
 
+import { DEFAULT_PREFS, toRhythm, type Rhythm } from '../metronome';
 import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
 import type { FlatGraph } from '../graph';
@@ -14,6 +15,7 @@ import {
   type CustomIr,
   type Recording,
   type ToWorklet,
+  type MetronomeState,
   type TunerState,
 } from './messages';
 import { DropoutWatch } from './dropouts';
@@ -104,6 +106,7 @@ export class AudioEngine implements AmpEngine {
   private readonly recordings = new Map<string, Sound>();
   private recordingWaiters: ((error: Utf8 | null) => void)[] = [];
   private tuner: TunerState = { on: false, mute: false };
+  private metronome: MetronomeState = { on: false, rhythm: toRhythm(DEFAULT_PREFS) };
   private irWaiters: ((code: number) => void)[] = [];
   private abortStart: (() => void) | null = null;
   private measureWaiter: ((m: Measurement) => void) | null = null;
@@ -201,6 +204,7 @@ export class AudioEngine implements AmpEngine {
           params: opts.params,
           inputChannel: opts.inputChannel,
           tuner: this.tuner,
+          metronome: this.metronome,
           models: this.rig ? this.unsentModels(this.rig) : [],
           recordings,
           irs,
@@ -359,6 +363,11 @@ export class AudioEngine implements AmpEngine {
     this.tuner = { on, mute };
     // Before the worklet exists, `init` takes it along.
     if (this.node) this.post({ type: 'tuner', on, mute });
+  }
+
+  setMetronome(on: boolean, rhythm: Rhythm): void {
+    this.metronome = { on, rhythm };
+    if (this.node) this.post({ type: 'metronome', on, rhythm });
   }
 
   setInputChannel(channel: number): Promise<void> {

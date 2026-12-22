@@ -1326,6 +1326,136 @@ input {
   }
 }
 
+/* ── Metronome ─────────────────────────────────────────── */
+.metronome {
+  container-type: inline-size;
+}
+.rig-panel-content.metronome {
+  padding: 12px;
+  overflow-y: auto;
+}
+.metronome-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 14px 10px;
+  background: radial-gradient(ellipse at 50% 120%, #1c1a14 0%, #0b0b0d 70%);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 2px 14px #000c,
+    inset 0 0 0 1px #000;
+}
+.metronome-lamps {
+  display: flex;
+  justify-content: center;
+  gap: clamp(5px, 3cqi, 14px);
+}
+.metronome-lamps > i,
+.metronome-lamp {
+  --lit: var(--green-glow);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--lit) calc(var(--light, 0) * 100%), #2c2c36);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--lit) calc(var(--light, 0) * 70%), transparent);
+}
+.metronome-lamps > i:first-child:not(:only-child),
+.metronome-lamp.is-first {
+  --lit: var(--amber-glow);
+}
+.metronome-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.metronome-tempo {
+  width: 3.4ch;
+  padding: 0;
+  background: none;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font-family: var(--font-display);
+  font-size: 3.6rem;
+  line-height: 1;
+  text-align: center;
+  color: var(--amber-glow);
+  text-shadow: 0 0 18px #ff9d2055;
+  appearance: textfield;
+}
+.metronome-tempo::-webkit-inner-spin-button {
+  appearance: none;
+}
+.metronome-tempo:hover {
+  border-color: var(--border-hi);
+}
+.metronome-tempo:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+/* In a window of its own, to be read from further away. */
+.panel-window .metronome-tempo {
+  font-size: clamp(3.6rem, min(24cqi, 26vh), 14rem);
+}
+.panel-window .metronome-lamps > i {
+  width: clamp(12px, 4.5cqi, 40px);
+  height: clamp(12px, 4.5cqi, 40px);
+}
+.metronome-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.metronome-buttons > .btn {
+  flex: 1;
+  justify-content: center;
+  padding: 10px 8px;
+  touch-action: manipulation;
+}
+.metronome-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.metronome-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.metronome .knob-wrap {
+  gap: 3px;
+}
+.metronome .knob {
+  width: 48px;
+  height: 48px;
+}
+.metronome .knob-cap {
+  width: 34px;
+  height: 34px;
+}
+.metronome .knob-mark {
+  top: 3px;
+  height: 8px;
+}
+/* On its button, where it takes no room from the name. */
+.btn:has(> .metronome-lamp) {
+  position: relative;
+}
+.btn > .metronome-lamp {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid #000;
+}
+
 /* ── Headings and notes in a panel ─────────────────────── */
 .settings-heading {
   display: flex;

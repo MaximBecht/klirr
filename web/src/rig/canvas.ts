@@ -1184,7 +1184,7 @@ export class RigCanvas {
       }
       if (elsewhere(e.target)) return;
       // In the library, keys are its own, but what it did to the rig can be undone from there. The
-      // tuner has nothing to do with the rig at all.
+      // tuner and the metronome have nothing to do with the rig at all.
       const isUndo = (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
       if (hasOwnKeys(e.target) && !isUndo) return;
       if (this.onKey(e)) e.preventDefault();
@@ -1268,10 +1268,13 @@ const ARROWS: Readonly<Record<string, Point>> = {
 
 // ── Helpers ────────────────────────────────────────────────
 
-/** Whether an element is in the library or the tuner, beside the rig or anywhere in their window. */
+/** Whether an element is in a panel with keys of its own, beside the rig or in another window. */
 function hasOwnKeys(target: EventTarget | null): boolean {
   return (
-    isElement(target) && target.closest('[data-panel="library"], [data-panel="tuner"]') !== null
+    isElement(target) &&
+    target.closest(
+      ':is([data-panel="library"], [data-panel="tuner"], [data-panel="metronome"])',
+    ) !== null
   );
 }
 

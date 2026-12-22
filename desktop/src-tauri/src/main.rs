@@ -505,6 +505,25 @@ fn set_tuner(audio: State<'_, Audio>, on: bool, mute: bool) -> Result<(), String
     audio.tuner(on, mute)
 }
 
+/// Starts the metronome, changes what it plays, or stops it (see `klirr_dsp::Rhythm`).
+#[tauri::command]
+fn set_metronome(
+    audio: State<'_, Audio>,
+    on: bool,
+    bpm: f32,
+    beats: u8,
+    clicks: u8,
+    level: f32,
+) -> Result<(), String> {
+    let rhythm = klirr_dsp::Rhythm {
+        bpm,
+        beats,
+        clicks,
+        level,
+    };
+    audio.metronome(on, rhythm)
+}
+
 /// Opens the hardware setup for a host and output device (empty strings: the defaults). An
 /// ASIO driver's panel can keep it waiting until the user closes it, so it runs off the main
 /// thread.
@@ -705,6 +724,7 @@ fn main() {
             measure,
             test_tone,
             set_tuner,
+            set_metronome,
             hardware_setup,
             diagnostics,
             log_ui,

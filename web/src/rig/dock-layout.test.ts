@@ -155,7 +155,7 @@ describe('reading a layout that was kept', () => {
       ],
       width: { left: Infinity, right: 1e9 },
     });
-    expect(layout.panels.map((p) => p.id)).toEqual(['inspector', 'library', 'tuner']);
+    expect(layout.panels.map((p) => p.id)).toEqual(['inspector', 'library', 'tuner', 'metronome']);
     expect(placeOf(layout, 'inspector')).toEqual(placeOf(DEFAULT_LAYOUT, 'inspector'));
     expect(layout.width).toEqual({ left: DEFAULT_LAYOUT.width.left, right: PANEL_WIDTH.max });
   });

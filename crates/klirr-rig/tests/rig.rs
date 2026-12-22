@@ -663,3 +663,27 @@ fn a_cabinet_plays_the_ir_that_its_setting_names() {
     assert_eq!(heard("far"), [false, true]);
     assert_eq!(heard("neither"), [false, false]);
 }
+
+#[test]
+fn the_metronome_is_heard_past_the_bypass_and_the_tuners_mute() {
+    let rhythm = klirr_dsp::Rhythm {
+        level: 1.0,
+        ..klirr_dsp::Rhythm::default()
+    };
+    let play = |bypass: f32, mute: bool, on: bool| {
+        let mut rig = Rig::new(SR);
+        rig.set_param(Param::Bypass, bypass);
+        rig.set_tuner(mute, mute);
+        rig.reset();
+        rig.set_metronome(on, rhythm);
+        let mut out = vec![0.0; 4800];
+        rig.process(&vec![0.0; 4800], &mut out);
+        out
+    };
+    let peak = |out: &[f32]| out.iter().fold(0.0_f32, |p, y| p.max(y.abs()));
+    assert!(peak(&play(0.0, false, false)) < 1e-3);
+    let clicks = play(0.0, true, true);
+    assert!(peak(&clicks) > 0.3);
+    // The same one, whatever the rest does.
+    assert_eq!(play(1.0, false, true), play(1.0, true, true));
+}

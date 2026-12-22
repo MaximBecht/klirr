@@ -149,6 +149,7 @@ fn the_audio_thread_never_allocates() {
     let mut left = vec![0.0; LEN];
     let mut right = vec![0.0; LEN];
     rig.set_tuner(true, false);
+    rig.set_metronome(true, klirr_dsp::Rhythm::default());
     // Warm up once (lazy one-time set-up in the standard library, if any).
     rig.process_channels(&[&input[..256]], &mut [&mut left[..256], &mut right[..256]]);
 

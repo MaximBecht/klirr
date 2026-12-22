@@ -57,6 +57,13 @@ Compare with a tuner you trust. Do it once in the browser and once on the deskto
 - [ ] Canvas: the header says **Amp muted** meanwhile, and a click there brings the sound back
 - [ ] Canvas: in a window of its own, the needle keeps moving while the main window is minimized
 
+### Metronome (canvas)
+
+- [ ] It is easy to play along: loud enough over high gain, and still in time after some minutes
+- [ ] The first beat stands out, and eighths, triplets and sixteenths are quieter than the beats
+- [ ] **TAP** finds the tempo of a song within a few BPM
+- [ ] It goes on with its panel closed, and the lamp on its button blinks with what is heard
+
 ## 4. Amp and cabinet sound
 
 In the amp view, with delay and reverb off. First gain at 5.0 and tone flat, then set to taste.

@@ -3,6 +3,7 @@
 // the native audio host, over Tauri's IPC).
 
 import type { FlatGraph } from '../graph';
+import type { Rhythm } from '../metronome';
 import type { Sound } from '../samples/sound';
 import type { Meters } from './dsp';
 import type { Measurement } from './probe';
@@ -150,6 +151,12 @@ export interface AmpEngine {
    * switched off.
    */
   setTuner(on: boolean, mute: boolean): void;
+
+  /**
+   * Starts the metronome at the first beat of a bar, changes what it plays, or stops it. Where in
+   * the bar it is comes with the meters (`beat`). Kept across starts until it is stopped.
+   */
+  setMetronome(on: boolean, rhythm: Rhythm): void;
 
   /**
    * Decodes an impulse response (any format the webview decodes, normally WAV) and loads it for

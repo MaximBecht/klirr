@@ -81,6 +81,30 @@ describe('KlirrDsp', () => {
     expect(d.takeMeters().pitchHz).toBe(0);
   });
 
+  it('plays the metronome past the tuner, and says where in the bar it is', async () => {
+    const d = await dsp();
+    const run = (blocks: number) => {
+      let peak = 0;
+      for (let i = 0; i < blocks; i++)
+        for (const v of d.process(new Float32Array(128), 128)[1])
+          peak = Math.max(peak, Math.abs(v));
+      return peak;
+    };
+    d.setTuner(true, true);
+    run(20);
+    expect(d.takeMeters().beat).toBe(0);
+    const rhythm = { bpm: 120, beats: 3, clicks: 1, level: 1 };
+    d.setMetronome(true, rhythm);
+    expect(run(20)).toBeGreaterThan(0.3);
+    expect(Math.floor(d.takeMeters().beat)).toBe(1);
+    run(190);
+    expect(Math.floor(d.takeMeters().beat)).toBe(2);
+    d.setMetronome(false, rhythm);
+    run(100);
+    expect(run(200)).toBeLessThan(1e-3);
+    expect(d.takeMeters().beat).toBe(0);
+  });
+
   it('plays in stereo', async () => {
     const d = await dsp();
     const input = sine(128, 1000, 0.3);

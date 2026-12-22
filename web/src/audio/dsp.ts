@@ -1,6 +1,8 @@
 // Thin typed wrapper around the klirr-wasm C ABI. Used inside the AudioWorklet, and directly
 // in tests (Node can instantiate the same module).
 
+import type { Rhythm } from '../metronome';
+
 interface KlirrExports {
   memory: WebAssembly.Memory;
   klirr_init(sampleRate: number): number;
@@ -19,6 +21,7 @@ interface KlirrExports {
   klirr_take_taps(): number;
   klirr_taps_ptr(): number;
   klirr_set_tuner(on: number, mute: number): void;
+  klirr_set_metronome(on: number, bpm: number, beats: number, clicks: number, level: number): void;
   klirr_latency_samples(): number;
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
@@ -48,13 +51,15 @@ export interface Meters {
   pitchHz: number;
   /** How clear that pitch is, 0..1. */
   pitchClarity: number;
+  /** Where in the bar the metronome is, in beats from 1 on; 0 while it is off. */
+  beat: number;
 }
 
 /** A block of output. */
 export type Stereo = readonly [left: Float32Array, right: Float32Array];
 
 /** Floats `klirr_take_meters` writes. */
-const METER_COUNT = 6;
+const METER_COUNT = 7;
 
 /**
  * UTF-8 text. It is encoded and decoded on the main thread: a worklet has no `TextEncoder`
@@ -231,6 +236,7 @@ export class KlirrDsp {
       limiterDb: m[3] ?? 0,
       pitchHz: m[4] ?? 0,
       pitchClarity: m[5] ?? 0,
+      beat: m[6] ?? 0,
     };
   }
 
@@ -241,6 +247,11 @@ export class KlirrDsp {
     if (length === 0) return null;
     const at = this.x.klirr_taps_ptr();
     return this.x.memory.buffer.slice(at, at + length);
+  }
+
+  /** Starts the metronome, changes what it plays, or stops it. */
+  setMetronome(on: boolean, { bpm, beats, clicks, level }: Rhythm): void {
+    this.x.klirr_set_metronome(on ? 1 : 0, bpm, beats, clicks, level);
   }
 
   /** Switches the tuner; `mute` silences the output while it listens. */

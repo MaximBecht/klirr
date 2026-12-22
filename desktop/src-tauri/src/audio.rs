@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use klirr_dsp::{CustomIr, Param};
+use klirr_dsp::{CustomIr, Param, Rhythm};
 use klirr_native::duplex::Stats;
 use klirr_native::host::{Duplex, MeasureError, Options};
 use klirr_native::probe::Failure;
@@ -97,6 +97,8 @@ pub enum Event {
         /// The tuner's pitch in Hz; 0 while it is off or hears no clear note.
         pitch_hz: f32,
         pitch_clarity: f32,
+        /// Where in the bar the metronome is, in beats from 1 on; 0 while it is off.
+        beat: f32,
     },
     /// Latency as the backend reports it, and the dropouts since audio started.
     Status {
@@ -158,6 +160,10 @@ enum Request {
     Tuner {
         on: bool,
         mute: bool,
+    },
+    Metronome {
+        on: bool,
+        rhythm: Rhythm,
     },
     Topology(String, Reply<Result<(), String>>),
     Node(NodeChange),
@@ -264,6 +270,13 @@ impl Audio {
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
+    /// Starts, changes or stops the metronome, now if audio runs and on every start.
+    pub fn metronome(&self, on: bool, rhythm: Rhythm) -> Result<(), String> {
+        self.requests
+            .send(Request::Metronome { on, rhythm })
+            .map_err(|_| "the audio controller has stopped".to_owned())
+    }
+
     /// Replaces the rig graph with a JSON description (see `klirr_graph::Description`), now
     /// if audio runs and on every start.
     pub fn set_topology(&self, json: String) -> Result<(), String> {
@@ -338,6 +351,10 @@ struct Controller {
     tuner: (bool, bool),
     /// The tuner command did not fit in the queue yet.
     tuner_unsent: bool,
+    /// Whether the metronome runs, and what it plays.
+    metronome: (bool, Rhythm),
+    /// The metronome command did not fit in the queue yet.
+    metronome_unsent: bool,
     /// The rig graph, if one was set (otherwise the default rig), with the node changes
     /// made since, for the next start.
     topology: Option<Description>,
@@ -431,6 +448,13 @@ impl Controller {
                     None => false, // set up with the engine on the next start
                 };
             }
+            Request::Metronome { on, rhythm } => {
+                self.metronome = (on, rhythm);
+                self.metronome_unsent = match &mut self.running {
+                    Some(r) => !r.duplex.set_metronome(on, rhythm),
+                    None => false,
+                };
+            }
             Request::Topology(json, reply) => {
                 let result = self.set_topology(&json);
                 match &result {
@@ -515,10 +539,12 @@ impl Controller {
             ..Options::default()
         };
         self.tuner_unsent = false;
+        self.metronome_unsent = false;
         let params = &self.params;
         let irs = &self.irs;
         let recordings = &self.recordings;
         let (tuner_on, tuner_mute) = self.tuner;
+        let (metronome_on, rhythm) = self.metronome;
         let topology = &self.topology;
         let models = &self.models;
         let setup = |engine: &mut Rig, control: &mut RigControl| {
@@ -538,6 +564,7 @@ impl Controller {
                 }
             }
             engine.set_tuner(tuner_on, tuner_mute);
+            engine.set_metronome(metronome_on, rhythm);
             for (key, (samples, rate)) in irs {
                 // Checked when it was loaded; it can only fail for a broken sample rate.
                 let _ = engine.load_custom_ir(control, key, samples, *rate);
@@ -675,6 +702,10 @@ impl Controller {
             let (on, mute) = self.tuner;
             self.tuner_unsent = !r.duplex.set_tuner(on, mute);
         }
+        if self.metronome_unsent {
+            let (on, rhythm) = self.metronome;
+            self.metronome_unsent = !r.duplex.set_metronome(on, rhythm);
+        }
 
         if let Some(result) = r.duplex.poll_measure() {
             let reply = match result {
@@ -708,6 +739,7 @@ impl Controller {
                 limiter_db: Stats::take(&stats.limiter_db),
                 pitch_hz: f32::from_bits(stats.pitch_hz.load(Ordering::Relaxed)),
                 pitch_clarity: f32::from_bits(stats.pitch_clarity.load(Ordering::Relaxed)),
+                beat: f32::from_bits(stats.beat.load(Ordering::Relaxed)),
             });
             let taps = r.duplex.take_taps();
             if !taps.is_empty() {

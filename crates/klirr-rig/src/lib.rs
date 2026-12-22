@@ -8,7 +8,7 @@
 //!   `input → player → gate → amp → cab → delay → reverb → output`, which sounds like the fixed
 //!   chain of [`klirr_dsp::Engine`] while the sample player is silent, and still takes the engine's global [`Param`]s, so a host can
 //!   swap one for the other. It adds what belongs to the whole rig: the bypass switch, the
-//!   tuner's mute, the meters and the final clamp.
+//!   tuner's mute, the metronome, the meters and the final clamp.
 //! - [`RigControl`] lives off the audio thread. It compiles graph descriptions (the JSON the
 //!   editor sends) into patches for [`Rig::submit`] and resolves node ids and parameter names
 //!   to the handles the audio thread uses.
@@ -64,7 +64,7 @@ pub use catalogue::{
     NodeKind, PLAYER_ACTIONS, RigFactory, Shape, catalogue_json, node_type_json,
 };
 pub use klirr_dsp::player::{Recording, RecordingError, Tape};
-pub use klirr_dsp::{Meters, Param};
+pub use klirr_dsp::{Meters, Metronome, Param, Rhythm};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
 pub use klirr_nam::Model;
 pub use looper::LooperNode;
@@ -307,6 +307,7 @@ pub struct Rig {
     bypass: Smoothed,
     tuner_on: bool,
     tuner_mute: Smoothed,
+    metronome: Metronome,
     output_peak: f32,
     generation: u64,
     scratch: Vec<f32>,
@@ -376,6 +377,7 @@ impl Rig {
             bypass: Smoothed::new(0.0, BYPASS_FADE_MS, sr),
             tuner_on: false,
             tuner_mute: Smoothed::new(1.0, BYPASS_FADE_MS, sr),
+            metronome: Metronome::new(sr),
             output_peak: 0.0,
             generation: 0,
             scratch: vec![0.0; klirr_graph::BLOCK],
@@ -474,6 +476,12 @@ impl Rig {
         self.tuner_on
     }
 
+    /// Starts the metronome at the first beat of a bar, changes what it plays, or stops it. It is
+    /// heard on every output, also while the rig is bypassed or the tuner mutes it.
+    pub fn set_metronome(&mut self, on: bool, rhythm: Rhythm) {
+        self.metronome.set(on, rhythm);
+    }
+
     fn apply_tuner(&mut self) {
         let mut first = true;
         for (_, node_type, p) in self.executor.nodes_mut() {
@@ -564,6 +572,7 @@ impl Rig {
         let mut meters = Meters {
             output_peak: std::mem::take(&mut self.output_peak),
             gate_open: true,
+            beat: self.metronome.beat(),
             ..Meters::default()
         };
         let (mut first_input, mut first_gate) = (true, true);
@@ -671,6 +680,7 @@ impl Rig {
             let b = self.bypass.tick();
             let [left, right] = self.dry.get(i).copied().unwrap_or_default();
             let mute = self.tuner_mute.tick();
+            let click = self.metronome.tick();
             let mut broken = false;
             for (c, out) in outputs.iter_mut().enumerate() {
                 let x = inputs.get(c).or(inputs.first()).map_or(0.0, |s| s[i]);
@@ -680,7 +690,7 @@ impl Rig {
                     0 => left,
                     _ => right,
                 };
-                let y = ((out[i] * (1.0 - b) + x * b) * mute).clamp(-1.0, 1.0);
+                let y = ((out[i] * (1.0 - b) + x * b) * mute + click).clamp(-1.0, 1.0);
                 if y.is_finite() {
                     out[i] = y;
                     self.output_peak = self.output_peak.max(y.abs());

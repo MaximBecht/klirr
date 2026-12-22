@@ -20,15 +20,16 @@
 //! 4. `klirr_set_param(index, value)` with the indices of [`klirr_dsp::Param`]: the global
 //!    parameters, which go to the nodes of the default rig by id (`amp`, `delay`, ...; see
 //!    [`klirr_rig::global_param`]); `Bypass` bypasses the whole rig.
-//! 5. `klirr_take_meters()` returns the address of six `f32`s: input peak, output peak,
-//!    gate open (0/1), limiter gain reduction in dB, the tuner's pitch in Hz (0 for none)
-//!    and its clarity (0..1).
+//! 5. `klirr_take_meters()` returns the address of seven `f32`s: input peak, output peak,
+//!    gate open (0/1), limiter gain reduction in dB, the tuner's pitch in Hz (0 for none),
+//!    its clarity (0..1) and where in the bar the metronome is (in beats, from 1 on; 0 while off).
 //! 6. Custom cabinet IR: `klirr_ir_buffer(len)` returns the address to write `len` samples
 //!    to, then `klirr_ir_load(key_len, ir_sample_rate)` loads them for the cabinets whose `ir`
 //!    setting is the key in the text buffer (none, or an empty one, for the default rig's).
 //!    It allocates: call it from the worklet's message handler, never inside `process`.
 //! 7. `klirr_set_tuner(on, mute)` switches the tuner on or off (0/1 each); its reading
-//!    comes with the meters.
+//!    comes with the meters. `klirr_set_metronome(on, bpm, beats, clicks, level)` starts, changes
+//!    or stops the metronome (see [`klirr_dsp::Rhythm`]).
 //!
 //! ### Rig graph
 //!
@@ -94,7 +95,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use klirr_dsp::{IrError, Param};
+use klirr_dsp::{IrError, Param, Rhythm};
 use klirr_rig::{Recording, Rig, RigControl, TAP_BYTES};
 
 /// Largest block `klirr_process` accepts. Web Audio uses 128-sample render quanta today;
@@ -105,7 +106,7 @@ pub const MAX_BLOCK: usize = 2048;
 pub const OUTPUTS: usize = 2;
 
 /// Number of values written by [`klirr_take_meters`].
-pub const METER_COUNT: usize = 6;
+pub const METER_COUNT: usize = 7;
 
 struct State {
     rig: Rig,
@@ -268,6 +269,7 @@ pub extern "C" fn klirr_take_meters() -> *const f32 {
             m.limiter_reduction_db,
             m.pitch.map_or(0.0, |p| p.hz),
             m.pitch.map_or(0.0, |p| p.clarity),
+            m.beat.unwrap_or(0.0),
         ];
         s.meters.as_ptr()
     })
@@ -294,6 +296,21 @@ pub extern "C" fn klirr_taps_ptr() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn klirr_set_tuner(on: u32, mute: u32) {
     with_state((), |s| s.rig.set_tuner(on != 0, mute != 0));
+}
+
+/// Starts the metronome (`on` = 1), changes what it plays, or stops it (0). Values out of range are
+/// clamped (see [`klirr_dsp::Rhythm`]). Real-time safe.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_set_metronome(on: u32, bpm: f32, beats: u32, clicks: u32, level: f32) {
+    let small = |n: u32| u8::try_from(n).unwrap_or(u8::MAX);
+    let rhythm = Rhythm {
+        bpm,
+        beats: small(beats),
+        clicks: small(clicks),
+        level,
+    };
+    with_state((), |s| s.rig.set_metronome(on != 0, rhythm));
 }
 
 /// Processing latency of the rig in samples (0 before init). It changes with the graph.
@@ -766,6 +783,35 @@ mod tests {
 
         klirr_set_tuner(0, 0);
         assert_eq!(read(klirr_take_meters(), METER_COUNT)[4], 0.0);
+    }
+
+    #[test]
+    fn metronome_is_heard_and_reports_its_beat() {
+        assert_eq!(klirr_init(48_000.0), 1);
+        write(klirr_input_ptr(), &[0.0; 128]);
+        klirr_set_tuner(1, 1); // mutes the amp, not the metronome
+        let run = |blocks: u32| {
+            (0..blocks).fold(0.0_f32, |peak, _| {
+                klirr_process(128);
+                read(klirr_output_ptr(1), 128)
+                    .iter()
+                    .fold(peak, |p, s| p.max(s.abs()))
+            })
+        };
+        run(20);
+        assert_eq!(read(klirr_take_meters(), METER_COUNT)[6], 0.0);
+        klirr_set_metronome(1, 120.0, 4, 1, 1.0);
+        assert!(run(20) > 0.3);
+        let beat = read(klirr_take_meters(), METER_COUNT)[6];
+        assert!((beat - 1.107).abs() < 0.01, "{beat}"); // 20 blocks are 53 ms
+        run(180);
+        let beat = read(klirr_take_meters(), METER_COUNT)[6];
+        assert!((beat - 2.067).abs() < 0.01, "{beat}");
+        klirr_set_metronome(0, 120.0, 4, 1, 1.0);
+        run(100);
+        assert!(run(300) < 1e-3);
+        assert_eq!(read(klirr_take_meters(), METER_COUNT)[6], 0.0);
+        klirr_set_tuner(0, 0);
     }
 
     #[test]

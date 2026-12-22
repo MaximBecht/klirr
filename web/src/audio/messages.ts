@@ -1,5 +1,6 @@
 // Messages between the main thread and the AudioWorklet (over the node's MessagePort).
 
+import type { Rhythm } from '../metronome';
 import type { Meters, Utf8 } from './dsp';
 import type { ProbeResult } from './probe';
 
@@ -34,6 +35,7 @@ export type ToWorklet =
       params: number[];
       inputChannel: number;
       tuner: TunerState;
+      metronome: MetronomeState;
       /** The models the rig graph uses. */
       models: PreparedModel[];
       recordings: Recording[];
@@ -52,12 +54,19 @@ export type ToWorklet =
   | ({ type: 'ir' } & CustomIr)
   | ({ type: 'recording' } & Recording)
   | { type: 'measure-latency' }
-  | ({ type: 'tuner' } & TunerState);
+  | ({ type: 'tuner' } & TunerState)
+  | ({ type: 'metronome' } & MetronomeState);
 
 /** Whether the tuner listens, and whether it mutes the amp meanwhile. */
 export interface TunerState {
   on: boolean;
   mute: boolean;
+}
+
+/** Whether the metronome runs, and what it plays. */
+export interface MetronomeState {
+  on: boolean;
+  rhythm: Rhythm;
 }
 
 /** Worklet → main thread. */

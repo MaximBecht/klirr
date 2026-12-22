@@ -54,6 +54,7 @@ const PATHS = {
   inspector:
     'M1.5 5H8M12 5h2.5M8 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M1.5 11H4M8 11h6.5M4 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
   tuner: 'M1.5 11.5a6.5 6.5 0 0 1 13 0M8 11.5l2-4.8M8 5V3.5M3.4 6.9l1 1M12.6 6.9l-1 1',
+  metronome: 'M5.7 1.5h4.6l2.7 13H3zM3.8 10.5h8.4M8 10.5l5-7',
   dockLeft: 'M1.5 2.5h13v11h-13zM5.5 2.5v11',
   dockRight: 'M1.5 2.5h13v11h-13zM10.5 2.5v11',
   popOut: 'M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5v4h-9v-9h4',

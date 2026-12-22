@@ -54,6 +54,7 @@ import { Meter } from './ui/meter';
 import { PagedWindow } from './ui/paged-window';
 import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
+import { Metronome } from './ui/metronome-panel';
 import { Tuner } from './ui/tuner-panel';
 
 /**
@@ -340,6 +341,21 @@ tunerEngage.addEventListener('click', () => {
   startBtn.click();
 });
 
+// The metronome, which is only beside the rig.
+const metronome = rigModule
+  ? new Metronome({
+      storage,
+      apply: (on, rhythm) => {
+        engine.setMetronome(on, rhythm);
+      },
+      start: async () => {
+        // It needs no guitar, so nobody has to let the browser have the microphone.
+        if (!engine.running) await engage(false, 'The metronome runs.');
+        return engine.running;
+      },
+    })
+  : null;
+
 let limitUntil = 0;
 engine.onMeters = (m) => {
   const now = performance.now();
@@ -348,6 +364,7 @@ engine.onMeters = (m) => {
   gateLed.classList.toggle('is-on', m.gateOpen);
   if (m.limiterDb > 0.5) limitUntil = now + 500;
   tuner.hear(m.pitchHz);
+  metronome?.hear(m.beat);
 };
 function frame(now: number): void {
   inMeter.draw(now);
@@ -599,7 +616,7 @@ function setupRigSettings(rig: Rig): void {
   });
 }
 
-if (rigModule) {
+if (rigModule && metronome) {
   /** Saved lanes, sorted by name; kept where the presets are. */
   let lanes = config ? lanesFromRaw(config.rigLanes) : loadLanes(storage);
   // Another tab may save lanes too.
@@ -659,6 +676,7 @@ if (rigModule) {
     params: () => settings.params,
     say,
     tuner,
+    metronome,
     askInterfaceDbu: () => {
       // It may be asked for in the window of a panel.
       window.focus();
@@ -1179,6 +1197,7 @@ engine.onStateChange = (state) => {
     inMeter.reset();
     outMeter.reset();
     gateLed.classList.remove('is-on');
+    metronome?.stop();
   }
   if (state !== 'running') measurement = null;
   dropouts = engine.dropouts();
@@ -1236,17 +1255,17 @@ function renderInput(): void {
 /**
  * Starts the audio. Call it from a click: the browser only lets audio start in one (the
  * context is created before the first await). Resolves once audio runs, or once it failed
- * (the error is shown in the settings). Without `input`, only samples are heard until
- * the guitar is connected.
+ * (the error is shown in the settings). Without `input`, only what Klirr plays by itself is heard
+ * until the guitar is connected; `what` says what that is.
  */
-function engage(input = true): Promise<void> {
+function engage(input = true, what = 'Playing a sample.'): Promise<void> {
   say('Starting…');
   return engine
     .start(startOptions(input))
     .then(async () => {
       if (!engine.running) return;
       clearAudioError();
-      say(engine.hasInput ? 'Ready. Play!' : 'Playing a sample. ENGAGE connects your guitar.');
+      say(engine.hasInput ? 'Ready. Play!' : `${what} ENGAGE connects your guitar.`);
       reportBuffer();
       await refreshDevices();
     })

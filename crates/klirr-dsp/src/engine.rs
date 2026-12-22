@@ -28,6 +28,9 @@ pub struct Meters {
     pub limiter_reduction_db: f32,
     /// The pitch the tuner heard last; None while it is off or hears no clear note.
     pub pitch: Option<Pitch>,
+    /// Where in the bar the metronome is (see [`crate::Metronome::beat`]); None while it is off, and
+    /// always in [`Engine`], which has none.
+    pub beat: Option<f32>,
 }
 
 /// The Klirr amp engine (mono in, mono out).
@@ -212,6 +215,7 @@ impl Engine {
             gate_open: self.gate.is_open(),
             limiter_reduction_db: 0.0 - gain_to_db(self.limiter.take_min_gain()).min(0.0),
             pitch: self.tuner.pitch(),
+            beat: None,
         };
         self.input_peak = 0.0;
         self.output_peak = 0.0;

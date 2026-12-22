@@ -261,8 +261,8 @@ never narrower than the amp. Around the amp the window stays as large as the amp
 
 What opens is one of three kinds:
 
-- A **panel** is for what one uses with the rig in view: the library, the inspector, the tuner. It
-  docks beside the canvas, stays open, can go into a window of its own, and is open again on the next
+- A **panel** is for what one uses with the rig in view: the library, the inspector, the tuner,
+  the metronome. It docks beside the canvas, stays open, can go into a window of its own, and is open again on the next
   visit. It has a button in the toolbar, which is lit while it is open, and an entry in *View*.
 - A **window** is for what one opens, finishes and leaves: the settings, the help, the presets. It
   lies over the dimmed app, and Escape or a click beside it closes it.
@@ -272,7 +272,7 @@ Each has one button that opens it, and its menu entry; what else leads there onl
 it. Nothing else opens over the rig. What the app has to say is a line at the lower edge of the
 canvas, and covers nothing that can be clicked.
 
-The **library**, the **inspector** and the **tuner** are panels beside the canvas
+The **library**, the **inspector**, the **tuner** and the **metronome** are panels beside the canvas
 (`web/src/rig/dock.ts`), on either side or one below the other: dragged there by the title bar, or moved with the button in it. The
 lines between them size them. In a narrow window one panel at a time lies over the canvas. The
 inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
@@ -308,6 +308,11 @@ The tuner (`web/src/ui/tuner-panel.ts`) keeps the amp silent from when the user 
 closed, unless *Mute amp* is off. The header says *Amp muted* meanwhile, and a click there lets the amp
 play again for this time. A tuner that is still open on the next visit does not mute. On the amp page
 the same tuner opens over the amp.
+
+The metronome (`web/src/ui/metronome-panel.ts`) clicks in the engine (`klirr-dsp`'s `metronome`
+module), sample by sample, so it does not drift. `Rig` mixes it in at the very end: neither the
+tuner's mute nor *Bypass all* silences it, and no effect changes it. It goes on while its panel is
+closed, and a lamp on its button blinks with it. It needs no guitar, and stops with the audio.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
@@ -775,6 +780,9 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - Tuner: first version is in (pitch detection in `klirr-dsp`, reported with the meters;
   tuner panel with tunings, reference pitch and mute). Next: test with a real guitar on
   both platforms, then decide on extras (strobe view, reference tones, flats)
+- Metronome: first version is in (tempo with tap, beats in a bar, clicks to a beat, volume). Next, if
+  they are missed: a count-in for the looper, delay times in time with it, a choice of sounds, and
+  to start and stop it with a key
 - NAM models (nodes on the rig canvas, section 4.6): `crates/klirr-nam` (pure Rust, no
   dependency on `klirr-dsp`) loads `.nam` files of format 0.5 to 0.7 (WaveNet A1 and A2, LSTM, `SlimmableContainer` with
   A2's Full and Lite sizes) and runs them per sample without allocating. Checked against

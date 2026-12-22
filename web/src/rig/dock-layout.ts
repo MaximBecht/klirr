@@ -4,7 +4,7 @@
 export const SIDES = ['left', 'right'] as const;
 export type Side = (typeof SIDES)[number];
 
-export const PANEL_IDS = ['library', 'inspector', 'tuner'] as const;
+export const PANEL_IDS = ['library', 'inspector', 'tuner', 'metronome'] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
 
 export interface PanelPlace {
@@ -52,6 +52,7 @@ export const DEFAULT_LAYOUT: DockLayout = {
     { id: 'library', side: 'left', open: false, share: 1 },
     { id: 'inspector', side: 'right', open: true, share: 1 },
     { id: 'tuner', side: 'right', open: false, share: 1 },
+    { id: 'metronome', side: 'right', open: false, share: 1 },
   ],
   width: { left: 320, right: 290 },
 };

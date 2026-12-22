@@ -1,5 +1,5 @@
-//! The windows of the rig's panels: the UI can move its library, its inspector and its tuner into
-//! windows of their own, for users with several displays. It opens them with `window.open` and fills them
+//! The windows of the rig's panels: the UI can move its library, its inspector, its tuner and
+//! its metronome into windows of their own, for users with several displays. It opens them with `window.open` and fills them
 //! itself; what is here gives them a window, and nothing else one.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,6 +32,7 @@ fn title_of(url: &Url) -> Option<&'static str> {
         "about:blank#klirr-library" => Some("Klirr: Library"),
         "about:blank#klirr-inspector" => Some("Klirr: Inspector"),
         "about:blank#klirr-tuner" => Some("Klirr: Tuner"),
+        "about:blank#klirr-metronome" => Some("Klirr: Metronome"),
         _ => None,
     }
 }
@@ -170,6 +171,10 @@ mod tests {
             Some("Klirr: Inspector")
         );
         assert_eq!(title("about:blank#klirr-tuner"), Some("Klirr: Tuner"));
+        assert_eq!(
+            title("about:blank#klirr-metronome"),
+            Some("Klirr: Metronome")
+        );
         assert_eq!(title("about:blank"), None);
         assert_eq!(title("about:blank#klirr-other"), None);
         assert_eq!(title("https://example.org/#klirr-library"), None);

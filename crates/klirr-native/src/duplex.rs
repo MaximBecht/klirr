@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use klirr_dsp::{CustomIr, Param};
+use klirr_dsp::{CustomIr, Param, Rhythm};
 use klirr_rig::{Handle, Patch, Rig, TAP_BYTES, Tape};
 
 use crate::probe::{LoopbackProbe, ProbeResult};
@@ -68,6 +68,13 @@ pub enum Command {
         on: bool,
         /// Whether the amp is silent meanwhile.
         mute: bool,
+    },
+    /// Start, change or stop the metronome; see [`klirr_rig::Rig::set_metronome`].
+    Metronome {
+        /// Whether it runs.
+        on: bool,
+        /// What it plays.
+        rhythm: Rhythm,
     },
     /// Re-patch the rig. The graph it replaces comes back as [`Event::Retired`].
     Patch(Box<Patch>),
@@ -151,6 +158,9 @@ pub struct Stats {
     pub pitch_hz: AtomicU32,
     /// How clear that pitch was, 0..1 (f32 bits).
     pub pitch_clarity: AtomicU32,
+    /// Where in the bar the metronome was at the last meter reading, in beats from 1 on; 0 while it
+    /// is off (f32 bits).
+    pub beat: AtomicU32,
     /// The rig's own latency, in frames: it changes with the graph and its bypasses.
     pub engine_latency: AtomicU32,
 }
@@ -275,6 +285,7 @@ impl Processor {
                 }
                 Command::TestTone(on) => self.tone.set(on),
                 Command::Tuner { on, mute } => self.engine.set_tuner(on, mute),
+                Command::Metronome { on, rhythm } => self.engine.set_metronome(on, rhythm),
                 Command::Patch(patch) => self.engine.submit(patch),
                 Command::NodeParam {
                     handle,
@@ -380,6 +391,9 @@ impl Processor {
             self.stats
                 .pitch_clarity
                 .store(clarity.to_bits(), Ordering::Relaxed);
+            self.stats
+                .beat
+                .store(m.beat.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
             self.send_taps();
         }
 
@@ -744,6 +758,37 @@ mod tests {
         assert!((hz - 146.83).abs() < 0.05, "{hz} Hz");
         assert!(clarity > 0.9, "{clarity}");
         assert!(out.iter().all(|y| y.abs() < 1e-4), "muted while tuning");
+    }
+
+    #[test]
+    fn the_metronome_is_heard_and_reports_its_beat() {
+        let mut rig = Rig::new(0, 300);
+        let rhythm = Rhythm {
+            bpm: 120.0,
+            level: 1.0,
+            ..Rhythm::default()
+        };
+        let command = Command::Metronome { on: true, rhythm };
+        rig.commands.push(command).unwrap();
+        let mut run = |blocks: usize| {
+            let mut peak = 0.0_f32;
+            for _ in 0..blocks {
+                for _ in 0..128 {
+                    rig.input.push(0.0).unwrap();
+                }
+                let (left, right) = rig.output(128);
+                assert!(left == right);
+                peak = left.iter().fold(peak, |p, y| p.max(y.abs()));
+            }
+            (
+                peak,
+                f32::from_bits(rig.stats.beat.load(Ordering::Relaxed)) as u32,
+            )
+        };
+        let (peak, beat) = run(SR / 4 / 128);
+        assert!(peak > 0.3, "{peak}");
+        assert_eq!(beat, 1);
+        assert_eq!(run(SR / 2 / 128).1, 2);
     }
 
     #[test]

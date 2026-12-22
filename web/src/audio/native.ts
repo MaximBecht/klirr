@@ -2,6 +2,7 @@
 // over Tauri's IPC. The webview only shows the UI; audio never passes through it.
 
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { Rhythm } from '../metronome';
 import type { DesktopConfig, LoadedConfig } from '../config';
 import type { FlatGraph } from '../graph';
 import type { NativeDiagnostics } from '../report';
@@ -407,6 +408,10 @@ export class NativeEngine implements AmpEngine {
   setTuner(on: boolean, mute: boolean): void {
     // The native side keeps it for every start.
     void invoke('set_tuner', { on, mute });
+  }
+
+  setMetronome(on: boolean, rhythm: Rhythm): void {
+    void invoke('set_metronome', { on, ...rhythm });
   }
 
   measureLatency(): Promise<Measurement> {

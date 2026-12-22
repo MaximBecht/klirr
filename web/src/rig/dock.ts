@@ -130,6 +130,7 @@ export class Dock {
       library: this.framed('library', panels.library),
       inspector: this.framed('inspector', panels.inspector),
       tuner: this.framed('tuner', panels.tuner),
+      metronome: this.framed('metronome', panels.metronome),
     };
     this.sides = { left: this.side('left'), right: this.side('right') };
     const { left, right } = this.sides;
