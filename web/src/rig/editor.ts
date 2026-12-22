@@ -2,6 +2,7 @@
 // the canvas can make. No DOM; the canvas draws it and calls it.
 
 import {
+  activeParams,
   addLaneJack,
   addNode,
   autoLayout,
@@ -21,6 +22,7 @@ import {
   endInfo,
   followSignals,
   groupWithRoom,
+  hasFootswitch,
   History,
   isEmptySnippet,
   isHidden,
@@ -74,6 +76,7 @@ import {
   type EndInfo,
   type Graph,
   type IdGen,
+  type ParamDef,
   type Point,
   type PortSpec,
   type Reconciled,
@@ -82,7 +85,7 @@ import {
   type Result,
   type Snippet,
 } from '../graph';
-import { canBeStereo, STEREO } from './catalogue';
+import { canBeStereo, canBypass, lookOf, STEREO } from './catalogue';
 
 /** Nodes and lanes, or one cable. */
 export interface Selection {
@@ -135,6 +138,7 @@ export class RigEditor {
 
   private readonly history: History;
   private selected: Selection = NOTHING;
+  private clip: string | null = null;
 
   constructor(
     readonly cat: Catalogue,
@@ -621,6 +625,59 @@ export class RigEditor {
     if (item) this.commit(setBypass(this.graph, id, !item.bypass));
   }
 
+  isBypassed(id: string): boolean {
+    return (this.graph.nodes[id] ?? this.graph.lanes[id])?.bypass === true;
+  }
+
+  /**
+   * Which of these nodes and lanes can be bypassed. For an analyzer that means to freeze its
+   * picture, which is something else: they count only if there is nothing but analyzers.
+   */
+  switchable(items: readonly string[]): { ids: string[]; freezes: boolean } {
+    const { graph: g, cat } = this;
+    const defOf = (id: string) => cat.get(g.nodes[id]?.type ?? '');
+    const freezes = (id: string) => defOf(id)?.category === 'analyzer';
+    const all = items.filter((id) => {
+      const lane = g.lanes[id];
+      const def = defOf(id);
+      return lane ? hasFootswitch(g, cat, lane) : def !== undefined && canBypass(def);
+    });
+    const devices = all.filter((id) => !freezes(id));
+    return devices.length > 0
+      ? { ids: devices, freezes: false }
+      : { ids: all, freezes: all.length > 0 };
+  }
+
+  /** Bypasses nodes and lanes, or switches them on, as one step. */
+  setBypassed(items: readonly string[], bypass: boolean): void {
+    this.commit(items.reduce((g, id) => setBypass(g, id, bypass), this.graph));
+  }
+
+  /** What a node has knobs for just now. Its switches and menus are not among them. */
+  knobsOf(node: string): readonly ParamDef[] {
+    const n = this.graph.nodes[node];
+    const def = n && this.cat.get(n.type);
+    if (!def) return [];
+    return activeParams(def, n.config).filter((p) => lookOf(def.key, p).kind === 'knob');
+  }
+
+  /** Whether a node has a knob that is not where it is in a new one. */
+  canResetKnobs(node: string): boolean {
+    return this.withKnobsReset(node) !== this.graph;
+  }
+
+  /** Turns a node's knobs back to where they are in a new one, as one step. */
+  resetKnobs(node: string): void {
+    this.commit(this.withKnobsReset(node));
+  }
+
+  private withKnobsReset(node: string): Graph {
+    return this.knobsOf(node).reduce(
+      (g, p) => setParam(g, this.cat, node, p.name, p.default),
+      this.graph,
+    );
+  }
+
   /** Whether bypassing a lane cuts off echoes in it, or lets them ring out. */
   setCutOff(lane: string, cutOff: boolean): void {
     this.commit(setCutOff(this.graph, lane, cutOff));
@@ -716,6 +773,17 @@ export class RigEditor {
     this.commit(disconnect(this.graph, cable));
   }
 
+  cablesOf(node: string): string[] {
+    return Object.values(this.graph.cables)
+      .filter((c) => c.from.id === node || c.to.id === node)
+      .map((c) => c.id);
+  }
+
+  /** Takes every cable out of a node, as one step. What was before and after it is not joined. */
+  unplug(node: string): void {
+    this.commit(disconnect(this.graph, ...this.cablesOf(node)));
+  }
+
   private without(cable: string | null): Graph {
     return cable === null ? this.graph : disconnect(this.graph, cable);
   }
@@ -755,7 +823,14 @@ export class RigEditor {
   /** What is selected as clipboard text; null if that is no node and no lane. */
   copy(): string | null {
     const s = this.copied();
-    return s && snippetToText(s);
+    if (!s) return null;
+    this.clip = snippetToText(s);
+    return this.clip;
+  }
+
+  /** What was last copied from this rig, for where the clipboard cannot be read. */
+  get lastCopy(): string | null {
+    return this.clip;
   }
 
   private copied(): Snippet | null {

@@ -1,0 +1,76 @@
+/* The menu of a right click on a node or a lane. */
+
+.rig-context {
+  inset: auto;
+  margin: 0;
+  min-width: 212px;
+  max-height: calc(100vh - 16px);
+  padding: 5px;
+  overflow: hidden auto;
+  background: #151519;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 40px #000c;
+  color: var(--text);
+  user-select: none;
+}
+.rig-context:focus {
+  outline: none;
+}
+.rig-context-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-hi);
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rig-context-entry .icon {
+  color: var(--metal);
+}
+.rig-context-name {
+  flex: 1;
+}
+.rig-context-keys {
+  margin-left: 14px;
+  color: var(--metal);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+.rig-context-entry:focus {
+  outline: none;
+  background: #e8820a33;
+  color: var(--amber-glow);
+}
+.rig-context-entry:focus .icon {
+  color: inherit;
+}
+.rig-context-entry.is-danger:focus {
+  background: var(--red-dim);
+  color: var(--red-glow);
+}
+.rig-context-entry[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.rig-context-line {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border-hi);
+}
+/* For fingers. */
+@media (pointer: coarse) {
+  .rig-context-entry {
+    height: 40px;
+    font-size: 0.95rem;
+  }
+}

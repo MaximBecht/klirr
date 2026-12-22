@@ -263,6 +263,69 @@ describe('copy and paste', () => {
   });
 });
 
+describe('what the menu of a node does', () => {
+  /** Whether undo takes back what was done, in one step. */
+  const isOneStep = (before: unknown) => {
+    editor.undo();
+    return editor.graph === before && !editor.canUndo;
+  };
+
+  it('takes out all the cables of a node, and leaves its neighbours apart', () => {
+    const before = editor.graph;
+    expect(editor.cablesOf('amp')).toHaveLength(2);
+    editor.unplug('amp');
+    expect(editor.cablesOf('amp')).toEqual([]);
+    expect(Object.keys(editor.graph.cables)).toHaveLength(4);
+    expect(editor.graph.nodes.amp).toBe(before.nodes.amp);
+    expect(isOneStep(before)).toBe(true);
+  });
+
+  it('turns the knobs of a node back, but not its switches', () => {
+    expect(editor.canResetKnobs('amp')).toBe(false);
+    editor.setParam('amp', 'gain', 0.9);
+    editor.setParam('amp', 'bass_db', 6);
+    editor.setParam('amp', 'channel', 2);
+    expect(editor.canResetKnobs('amp')).toBe(true);
+    const before = editor.graph;
+    editor.resetKnobs('amp');
+    const { params } = ampRig(cat, defaults()).nodes.amp ?? {};
+    expect(editor.graph.nodes.amp?.params).toEqual({ ...params, channel: 2 });
+    editor.undo();
+    expect(editor.graph).toBe(before);
+  });
+
+  it('has no knobs to turn back on a cabinet', () => {
+    editor.setParam('cab', 'cabinet', 1);
+    expect(editor.knobsOf('cab')).toEqual([]);
+    expect(editor.canResetKnobs('cab')).toBe(false);
+  });
+
+  it('bypasses several in one step, all but what has no switch', () => {
+    const before = editor.graph;
+    const { ids, freezes } = editor.switchable(['input', 'gate', 'amp']);
+    expect(ids).toEqual(['gate', 'amp']);
+    expect(freezes).toBe(false);
+    editor.setBypassed(ids, true);
+    expect(ids.every((id) => editor.isBypassed(id))).toBe(true);
+    expect(isOneStep(before)).toBe(true);
+  });
+
+  it('freezes analyzers only when there is nothing else', () => {
+    const spectrum = editor.addNode('spectrum', { x: 0, y: 900 }) ?? '';
+    expect(editor.switchable([spectrum])).toEqual({ ids: [spectrum], freezes: true });
+    expect(editor.switchable([spectrum, 'amp'])).toEqual({ ids: ['amp'], freezes: false });
+  });
+
+  it('remembers what was copied last', () => {
+    expect(editor.lastCopy).toBeNull();
+    editor.selectItems(['amp']);
+    const text = editor.copy();
+    editor.clearSelection();
+    expect(editor.copy()).toBeNull();
+    expect(editor.lastCopy).toBe(text);
+  });
+});
+
 describe('tidy up', () => {
   it('lays the rig out in one row, and is undone in one step', () => {
     editor.tidy();

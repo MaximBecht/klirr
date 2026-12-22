@@ -1,14 +1,19 @@
-// The menu of a lane's jack: its name, and a button to remove it.
+// The menu of a lane's jack: its name, and a button to remove it. Without the button, it asks for
+// the name of the lane.
 
-import { MAX_JACK_LABEL, type Point } from '../graph';
+import type { Point } from '../graph';
 import { el } from '../ui/knob';
 
 export interface JackMenuOptions {
-  /** What the jack is, for assistive technology. */
+  /** What is named, for assistive technology. */
   what: string;
+  /** What the field is called. */
+  field: string;
   label: string;
+  /** How long the name may be. */
+  max: number;
   rename: (label: string) => void;
-  remove: () => void;
+  remove?: () => void;
 }
 
 /** How far below the pointer the menu opens, clear of the jack. */
@@ -16,29 +21,30 @@ const BELOW = 14;
 /** Space left to the edges of the window. */
 const MARGIN = 8;
 
+/** What gets the keyboard back. */
+type Focusable = Pick<HTMLElement, 'focus'>;
+
 export class JackMenu {
   readonly element = el('div', 'rig-jack-menu');
   private readonly field = el('input', 'text-input rig-text');
+  private readonly remove = el('button', 'btn btn--ghost');
   private options: JackMenuOptions | null = null;
-  private opener: HTMLElement | null = null;
+  private opener: Focusable | null = null;
   /** Ends listening to the page, while the menu is open. */
   private listening: AbortController | null = null;
 
   constructor() {
-    const { element, field } = this;
+    const { element, field, remove } = this;
     // Not `auto`: the browser would close it as soon as the press that opens it ends.
     element.popover = 'manual';
     element.setAttribute('role', 'group');
     field.type = 'text';
-    field.maxLength = MAX_JACK_LABEL;
-    field.setAttribute('aria-label', 'Jack name');
-    const remove = el('button', 'btn btn--ghost');
     remove.type = 'button';
     remove.textContent = 'REMOVE JACK';
     remove.addEventListener('click', () => {
       const { options } = this;
       this.close(false);
-      options?.remove();
+      options?.remove?.();
     });
     element.append(field, remove);
     element.addEventListener('keydown', (e) => {
@@ -59,13 +65,16 @@ export class JackMenu {
   }
 
   /** Opens the menu at a point of the window; `opener` gets the keyboard back. */
-  open(at: Point, opener: HTMLElement | null, options: JackMenuOptions): void {
+  open(at: Point, opener: Focusable | null, options: JackMenuOptions): void {
     this.close(true);
-    const { element, field } = this;
+    const { element, field, remove } = this;
     this.options = options;
     this.opener = opener;
     element.setAttribute('aria-label', options.what);
+    field.setAttribute('aria-label', options.field);
+    field.maxLength = options.max;
     field.value = options.label;
+    remove.hidden = options.remove === undefined;
     element.showPopover();
     const inside = (v: number, size: number, end: number) =>
       Math.max(MARGIN, Math.min(v, end - size - MARGIN));

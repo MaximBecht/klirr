@@ -1,0 +1,212 @@
+// The menu of a right click: what can be done with what is under the pointer. It is for the
+// keyboard as well: arrow keys, Home and End move, a letter jumps to the next entry that starts
+// with it, and Escape or Tab gives the keyboard back.
+
+import './context-menu.css';
+
+import type { Point } from '../graph';
+import { icon, type IconName } from '../ui/icons';
+import type { Shortcut } from '../ui/keys';
+import { el } from '../ui/knob';
+
+export interface ContextEntry {
+  icon: IconName;
+  name: string;
+  /** The keys that do the same. */
+  keys?: Shortcut;
+  /** Whether there is nothing for it to do now. */
+  disabled?: boolean;
+  /** Whether it takes something away. */
+  danger?: boolean;
+  run: () => void;
+}
+
+/** How the menu was opened. */
+export interface MenuOrigin {
+  /** With the keyboard, which then starts at the first entry. */
+  byKeyboard: boolean;
+  /** Gives the keyboard back to what had it. */
+  back: () => void;
+}
+
+/** Space left to the edges of the window. */
+const MARGIN = 8;
+
+export class ContextMenu {
+  readonly element = el('div', 'rig-context');
+  private items: { element: HTMLButtonElement; entry: ContextEntry }[] = [];
+  private back: () => void = () => undefined;
+  /** Ends listening to the page, while the menu is open. */
+  private listening: AbortController | null = null;
+
+  constructor() {
+    const { element } = this;
+    // Not `auto`: the browser would close it as soon as the press that opens it ends.
+    element.popover = 'manual';
+    element.tabIndex = -1;
+    element.setAttribute('role', 'menu');
+    element.addEventListener('keydown', (e) => {
+      if (this.onKey(e)) e.preventDefault();
+    });
+    element.addEventListener('focusout', (e) => {
+      // (Without a target, it is the window that lost the focus.)
+      if (e.relatedTarget instanceof Node && !element.contains(e.relatedTarget)) this.close();
+    });
+    // A press beside the entries leaves the keyboard where it is.
+    element.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    element.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+    // The highlight follows the pointer, and goes with it.
+    element.addEventListener('pointermove', (e) => {
+      const on = this.items.find(
+        (i) => e.target instanceof Node && i.element.contains(e.target),
+      )?.element;
+      if (on?.ariaDisabled === 'true' || !on) element.focus();
+      else if (on !== element.ownerDocument.activeElement) on.focus();
+    });
+    element.addEventListener('pointerleave', () => {
+      if (this.listening) element.focus();
+    });
+  }
+
+  /** Opens the menu at a point of the window; between the groups of entries is a line. */
+  open(
+    at: Point,
+    label: string,
+    groups: readonly (readonly ContextEntry[])[],
+    { byKeyboard, back }: MenuOrigin,
+  ): void {
+    this.close();
+    this.back = back;
+    this.items = [];
+    const { element } = this;
+    element.setAttribute('aria-label', label);
+    element.replaceChildren();
+    for (const group of groups) {
+      if (group.length === 0) continue;
+      if (this.items.length > 0) {
+        const line = el('div', 'rig-context-line');
+        line.setAttribute('role', 'separator');
+        element.append(line);
+      }
+      for (const entry of group) {
+        const item = this.draw(entry);
+        this.items.push({ element: item, entry });
+        element.append(item);
+      }
+    }
+    element.showPopover();
+    this.fit(at);
+    if (byKeyboard) this.step(0, 1);
+    else element.focus();
+    this.listen();
+  }
+
+  private draw(entry: ContextEntry): HTMLButtonElement {
+    const item = el('button', 'rig-context-entry');
+    item.type = 'button';
+    item.tabIndex = -1;
+    item.setAttribute('role', 'menuitem');
+    // Not `disabled`: a screen reader is to find it, and say so.
+    if (entry.disabled) item.setAttribute('aria-disabled', 'true');
+    if (entry.danger) item.classList.add('is-danger');
+    const name = el('span', 'rig-context-name');
+    name.textContent = entry.name;
+    item.append(icon(entry.icon), name);
+    if (entry.keys) {
+      const keys = el('span', 'rig-context-keys');
+      keys.textContent = entry.keys.text;
+      keys.setAttribute('aria-hidden', 'true');
+      item.setAttribute('aria-keyshortcuts', entry.keys.aria);
+      item.append(keys);
+    }
+    item.addEventListener('click', () => {
+      if (entry.disabled) return;
+      this.closeWithKeyboard();
+      entry.run();
+    });
+    return item;
+  }
+
+  private close(): void {
+    if (!this.listening) return;
+    this.listening.abort();
+    this.listening = null;
+    this.element.hidePopover();
+  }
+
+  private closeWithKeyboard(): void {
+    this.close();
+    this.back();
+  }
+
+  /** At the point, on the side of it where there is room, and inside the window. */
+  private fit(at: Point): void {
+    const { element } = this;
+    const { clientWidth, clientHeight } = element.ownerDocument.documentElement;
+    const place = (v: number, size: number, end: number) =>
+      Math.max(MARGIN, v + size <= end - MARGIN ? v : Math.min(v, end - MARGIN) - size);
+    element.style.left = `${place(at.x, element.offsetWidth, clientWidth)}px`;
+    element.style.top = `${place(at.y, element.offsetHeight, clientHeight)}px`;
+  }
+
+  private listen(): void {
+    this.listening = new AbortController();
+    const { signal } = this.listening;
+    const { element } = this;
+    const closeOutside = (e: Event) => {
+      if (!(e.target instanceof Node && element.contains(e.target))) this.close();
+    };
+    const page = element.ownerDocument;
+    page.addEventListener('pointerdown', closeOutside, { capture: true, signal });
+    page.addEventListener('wheel', closeOutside, { capture: true, passive: true, signal });
+    page.defaultView?.addEventListener(
+      'resize',
+      () => {
+        this.close();
+      },
+      { signal },
+    );
+  }
+
+  private onKey(e: KeyboardEvent): boolean {
+    const { items } = this;
+    const now = items.findIndex((i) => i.element === this.element.ownerDocument.activeElement);
+    switch (e.key) {
+      case 'ArrowDown':
+        return this.step(now + 1, 1);
+      case 'ArrowUp':
+        return this.step(now < 0 ? items.length - 1 : now - 1, -1);
+      case 'Home':
+        return this.step(0, 1);
+      case 'End':
+        return this.step(items.length - 1, -1);
+      case 'Escape':
+      case 'Tab':
+        this.closeWithKeyboard();
+        return true;
+    }
+    if (e.key.length !== 1 || e.key === ' ' || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const starts = (i: number) =>
+      items[i]?.entry.name.toLowerCase().startsWith(e.key.toLowerCase());
+    const next = items.map((_, i) => (now + 1 + i) % items.length).find(starts);
+    if (next !== undefined) items[next]?.element.focus();
+    return true;
+  }
+
+  /** Goes to the entry `i`, or the next one in this direction that can be chosen, around the end. */
+  private step(i: number, by: 1 | -1): boolean {
+    const { items } = this;
+    const n = items.length;
+    for (let k = 0; k < n; k++) {
+      const item = items[(i + by * k + n) % n];
+      if (!item || item.entry.disabled) continue;
+      item.element.focus();
+      break;
+    }
+    return true;
+  }
+}

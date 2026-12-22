@@ -40,9 +40,11 @@ import {
   type Rect,
   type Size,
 } from '../graph';
+import { isMac } from '../ui/keys';
 import { el } from '../ui/knob';
 import type { Analyzers } from './analyzers';
 import type { Cabinets } from './cabinet';
+import type { MenuOrigin } from './context-menu';
 import type { RigEditor } from './editor';
 import { faceKey, NodeFace } from './face';
 import { LaneFace, laneKey, type LaneState } from './lane-face';
@@ -129,6 +131,8 @@ export class RigCanvas {
   /** Called to show the menu of a lane's jack, at a point of the window. */
   onJack: (lane: string, jack: string, screen: Point, opener: HTMLElement | null) => void = () =>
     undefined;
+  /** Called to show the menu of what is selected, at a point of the window. */
+  onItems: (screen: Point, origin: MenuOrigin) => void = () => undefined;
   onZoom: (zoom: number) => void = () => undefined;
 
   private readonly world = el('div', 'rig-world');
@@ -151,6 +155,8 @@ export class RigCanvas {
   /** Whether the right button, going down, meant something else than to add a node. */
   private rightUsed = false;
   private dragCount = 0;
+  /** While the keyboard goes back to a node or a lane from its menu, which selects nothing. */
+  private returning = false;
   private pan: Point = { x: 0, y: 0 };
   private zoom = 1;
   /** Whether the user has moved the view; until then the rig is kept in frame. */
@@ -617,7 +623,7 @@ export class RigCanvas {
       const t = ev.target;
       if (!(t instanceof HTMLElement) || !t.matches(`:is(${FOCUSABLE}):focus-visible`)) return;
       const id = itemOf(t);
-      if (!this.drag && id !== null) this.editor.selectItems([id]);
+      if (!this.drag && !this.returning && id !== null) this.editor.selectItems([id]);
     });
     // A knob turn ends where the pointer lets go, or the keyboard moves on.
     window.addEventListener('pointerup', () => {
@@ -654,20 +660,17 @@ export class RigCanvas {
     return this.isBackground(p) ? cableNear(g, cat, p, NEAR / this.zoom) : null;
   }
 
-  /** Adds a node: into the cable that is there, or on the empty canvas. A lane's jack has a menu. */
+  /**
+   * Opens the menu of a node, a lane or a lane's jack. On a cable or the empty canvas, that is
+   * the one of nodes to add, into the cable or there.
+   */
   private onRightClick(e: MouseEvent): void {
     const { drag } = this;
     if (this.rightUsed) return;
-    // Where the left button (with Ctrl, on a Mac) or a long touch means the right one.
-    if (drag?.kind === 'box' || (drag?.kind === 'pan' && !drag.moved)) this.cancelDrag();
-    else if (drag) return;
-    const end = endOf(e.target);
-    if (end && this.editor.graph.lanes[end.id]) {
-      this.editor.selectItems([end.id]);
-      const opener = this.jack(end);
-      this.onJack(end.id, end.port, { x: e.clientX, y: e.clientY }, opener ?? null);
-      return;
-    }
+    // A long touch means the right button, and has begun a drag.
+    if (drag && 'moved' in drag && drag.moved) return;
+    if (drag) this.cancelDrag();
+    if (this.openMenuOf(e.target, { x: e.clientX, y: e.clientY }, false)) return;
     const p = this.toWorld(this.local(e));
     const cable = this.cableOf(e.target, p);
     if (cable !== null) this.editor.selectCable(cable);
@@ -676,13 +679,44 @@ export class RigCanvas {
     this.onAdd(p, { x: e.clientX, y: e.clientY }, null);
   }
 
+  /** Opens the menu of the jack, node or lane that `target` is part of; false if it is none. */
+  private openMenuOf(target: EventTarget | null, screen: Point, byKeyboard: boolean): boolean {
+    const { editor } = this;
+    const end = endOf(target);
+    if (end && editor.graph.lanes[end.id]) {
+      editor.selectItems([end.id]);
+      this.onJack(end.id, end.port, screen, this.jack(end) ?? null);
+      return true;
+    }
+    const id = target instanceof Element ? itemOf(target) : null;
+    if (id === null) return false;
+    // On one of several that are selected, it is for all of them.
+    if (!editor.isSelected(id)) editor.selectItems([id]);
+    this.onItems(screen, {
+      byKeyboard,
+      back: () => {
+        this.returning = true;
+        this.itemElement(id)?.focus({ preventScroll: true });
+        this.returning = false;
+      },
+    });
+    return true;
+  }
+
+  /** What the keyboard reaches of a node or a lane. */
+  private itemElement(id: string): HTMLElement | null {
+    const node = this.faces.get(id)?.element;
+    return node ?? this.lanes.get(id)?.front.querySelector<HTMLElement>('.rig-lane-head') ?? null;
+  }
+
   private onDown(e: PointerEvent): void {
     const at = this.local(e);
     this.rightUsed = false;
+    const isRight = e.button === 2 || (e.button === 0 && e.ctrlKey && isMac());
     if (this.drag?.kind === 'cable' && this.drag.loose) {
       // The second click of click-to-plug. With the right button, the cable goes away.
       e.preventDefault();
-      if (e.button === 2) {
+      if (isRight) {
         this.rightUsed = true;
         this.cancelDrag();
         return;
@@ -698,7 +732,7 @@ export class RigCanvas {
       this.begin(e, { kind: 'pan', start: at, pan: this.pan, moved: false });
       return;
     }
-    if (e.button !== 0 || !(e.target instanceof Element)) return;
+    if (isRight || e.button !== 0 || !(e.target instanceof Element)) return;
     const adding = e.shiftKey || e.ctrlKey || e.metaKey;
 
     const end = endOf(e.target);
@@ -1007,12 +1041,26 @@ export class RigCanvas {
       case 'Backspace':
         editor.removeSelected();
         return true;
+      case 'ContextMenu':
+        return this.onMenuKey(e.target);
+      case 'F10':
+        return e.shiftKey && this.onMenuKey(e.target);
     }
     const step = ARROWS[e.key];
     if (!step || !(e.target instanceof Element) || !e.target.matches(FOCUSABLE)) return false;
     const by = GRID * (e.shiftKey ? 4 : 1);
     editor.nudge(step.x * by, step.y * by);
     return true;
+  }
+
+  /** Opens the menu of what has the keyboard, or, if nothing on the page has, of the selection. */
+  private onMenuKey(target: EventTarget | null): boolean {
+    const [id] = this.editor.selectedItems;
+    const none = target === document.body && id !== undefined ? this.itemElement(id) : null;
+    const on = none ?? target;
+    if (!(on instanceof Element) || !this.element.contains(on)) return false;
+    const r = (on.querySelector('.rig-head') ?? on).getBoundingClientRect();
+    return this.openMenuOf(on, { x: r.left + Math.min(12, r.width / 2), y: r.bottom }, true);
   }
 }
 

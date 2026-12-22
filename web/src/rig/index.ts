@@ -30,6 +30,8 @@ import {
   isHidden,
   isMissing,
   itemRect,
+  MAX_JACK_LABEL,
+  MAX_LANE_NAME,
   type Catalogue,
   type End,
   type Graph,
@@ -47,6 +49,7 @@ import { Analyzers } from './analyzers';
 import { builtInLanes, builtInRigs, type BuiltInLane, type BuiltInRig } from './built-in';
 import { Cabinets } from './cabinet';
 import { RigCanvas, type Spot } from './canvas';
+import { ContextMenu } from './context-menu';
 import {
   CAB,
   defaultRig,
@@ -61,6 +64,7 @@ import {
 import { RigEditor } from './editor';
 import { PresetGallery, type PresetCard } from './gallery';
 import { CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
+import { itemMenu } from './item-menu';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
 import { miniature } from './miniature';
@@ -473,7 +477,9 @@ export class Rig {
       if (!l || !j) return;
       jackMenu.open(screen, opener, {
         what: `${l.name}, ${j.dir === 'in' ? 'input' : 'output'} ${j.label}`,
+        field: 'Jack name',
         label: j.label,
+        max: MAX_JACK_LABEL,
         rename: (label) => {
           editor.renameJack(lane, jack, label);
         },
@@ -481,6 +487,32 @@ export class Rig {
           editor.removeJack(lane, jack);
         },
       });
+    };
+    const contextMenu = new ContextMenu();
+    this.canvas.onItems = (screen, origin) => {
+      const { label, groups } = itemMenu(editor, this.library, {
+        copy: () => this.copy(),
+        save: ({ id, name }) => {
+          this.library.save(name, editor.storedLane(id));
+          this.refresh();
+        },
+        rename: ({ id, name }) => {
+          jackMenu.open(
+            screen,
+            { focus: origin.back },
+            {
+              what: `Rename lane ${name}`,
+              field: 'Lane name',
+              label: name,
+              max: MAX_LANE_NAME,
+              rename: (to) => {
+                editor.renameLane(id, to);
+              },
+            },
+          );
+        },
+      });
+      contextMenu.open(screen, label, groups, origin);
     };
     const stage = el('div', 'rig-stage');
     stage.append(panel.element, this.canvas.element);
@@ -490,6 +522,7 @@ export class Rig {
       inspector.element,
       this.menu.element,
       jackMenu.element,
+      contextMenu.element,
       picker,
       samplePicker,
       irPicker,
@@ -1034,6 +1067,18 @@ export class Rig {
     return usesLostSample(g, this.hasSample) ? 'no-sample' : 'ok';
   }
 
+  /** Puts what is selected on the clipboard, without the keyboard; whether there was something. */
+  private copy(): boolean {
+    const text = this.editor.copy();
+    if (text === null) return false;
+    const { clipboard } = navigator as { clipboard?: Clipboard };
+    const done = clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+    done.catch(() => {
+      this.say('Copied for this rig only: Paste is at the top of the Add menu.');
+    });
+    return true;
+  }
+
   // ── The menu of nodes to add ─────────────────────────────
 
   /**
@@ -1049,6 +1094,7 @@ export class Rig {
   ): void {
     const spot = () => at ?? this.freeSpot();
     const entries = [
+      ...(plug ? [] : this.pasteEntry(spot)),
       ...this.nodeEntries(plug, spot),
       ...this.laneEntries(plug, spot),
       ...(plug ? [] : this.fileEntries()),
@@ -1057,6 +1103,23 @@ export class Rig {
     const onCable = plug !== null || this.editor.selection.cable !== null;
     const none = onCable ? 'Nothing that fits the cable' : 'Nothing found';
     this.menu.open(entries, place, { none, opener });
+  }
+
+  /** What was copied here. Not into a cable: it may be more than one node. */
+  private pasteEntry(spot: () => Point): MenuEntry[] {
+    const { editor } = this;
+    const { lastCopy, selection } = editor;
+    if (lastCopy === null || selection.cable !== null) return [];
+    const paste: MenuEntry = {
+      category: 'Clipboard',
+      icon: 'copy',
+      name: 'Paste',
+      about: 'Puts in what you copied last in this rig.',
+      run: () => {
+        editor.paste(lastCopy, spot());
+      },
+    };
+    return [paste];
   }
 
   /** The built-in nodes. */

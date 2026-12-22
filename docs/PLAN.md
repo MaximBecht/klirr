@@ -270,7 +270,15 @@ The Add menu opens with a right click: on the canvas, or on a cable, to put a no
 also opens where a new cable is let go, and the node is then plugged in. It lists what fits
 there, as category and name, and says at the bottom what the highlighted entry does (`NODE_ABOUT`
 in `web/src/rig/catalogue.ts`; a test wants a line for every node type). A search finds all three,
-names first. A double click on a cable, or a plug dragged out of its jack, unplugs.
+names first. A double click on a cable, or a plug dragged out of its jack, unplugs. After something
+was copied, the menu can paste it, which on a phone is the only way.
+
+On a node, a lane's title bar or a closed lane, a right click opens the menu of what can be done
+with it: bypass, reset the knobs, unplug, duplicate, copy, cut, group and delete; for a lane also
+fold, rename and save. On one of several that are selected, it is for all of them. The menu key
+and Shift+F10 open it for what has the keyboard. Each entry is one step to undo, and shows the
+keys that do the same. *Unplug* takes the cables out and does not join what was on either side:
+deleting a node does not either. The entries are in `web/src/rig/item-menu.ts`.
 
 **Icons** are in `web/src/ui/icons.ts`: drawn for Klirr, in one line style on a grid of 16 pixels.
 An icon stands alone only where everyone knows it (undo, redo, zoom, fit, stop, delete, close), and

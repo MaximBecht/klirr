@@ -20,8 +20,8 @@ export const GESTURES: readonly Gesture[] = [
   },
   {
     how: 'Right-click',
-    what: 'add a node',
-    more: 'On a cable, the node goes into that cable. A double-click on an empty spot, or + ADD, opens the same menu.',
+    what: 'add / node menu',
+    more: 'On a node or a lane: all that can be done with it, such as bypass, duplicate, group and delete. On an empty spot it adds a node, on a cable it puts one into it. A double-click on an empty spot, or + ADD, adds one too.',
   },
   {
     how: 'Drag jack to jack',
