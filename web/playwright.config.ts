@@ -5,7 +5,8 @@ import { defineConfig, devices } from '@playwright/test';
 import { join } from 'node:path';
 import { writeFakeMicWav } from './e2e/signal';
 
-const PORT = 4174;
+/** Another one lets several checkouts be tested at once. */
+const PORT = Number(process.env.KLIRR_E2E_PORT ?? 4174);
 const fakeMic = join(import.meta.dirname, 'e2e', '.generated', 'fake-mic.wav');
 writeFakeMicWav(fakeMic);
 
