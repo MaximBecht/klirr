@@ -246,10 +246,10 @@ fn set_node_bypass(audio: State<'_, Audio>, node: String, bypass: bool) -> Resul
     audio.change_node(NodeChange::Bypass(node, bypass))
 }
 
-/// Has rig node `node` do `action`, such as a looper's `press`; unknown ones are ignored.
+/// Has rig nodes do `action`, such as a looper's `press`, together; unknown ones are ignored.
 #[tauri::command]
-fn node_action(audio: State<'_, Audio>, node: String, action: String) -> Result<(), String> {
-    audio.node_action(node, action)
+fn node_action(audio: State<'_, Audio>, nodes: Vec<String>, action: String) -> Result<(), String> {
+    audio.node_action(nodes, action)
 }
 
 /// A custom IR: the raw body holds little-endian f32 samples, the headers their rate

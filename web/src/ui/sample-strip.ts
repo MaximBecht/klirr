@@ -70,12 +70,14 @@ export class SampleStrip {
   }
 
   private play(): void {
-    this.samples.play(NODE, this.e.menu.value, SETTING).catch((err: unknown) => {
-      this.say(
-        `Could not play the sample: ${err instanceof Error ? err.message : String(err)}`,
-        true,
-      );
-    });
+    this.samples
+      .play({ node: NODE, key: this.e.menu.value, setting: SETTING })
+      .catch((err: unknown) => {
+        this.say(
+          `Could not play the sample: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        );
+      });
   }
 
   private offer(): void {

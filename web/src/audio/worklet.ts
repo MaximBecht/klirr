@@ -105,7 +105,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
         this.dsp?.setNodeBypass(msg.node, msg.bypass);
         break;
       case 'node-action':
-        this.dsp?.nodeAction(msg.node, msg.action);
+        for (const node of msg.nodes) this.dsp?.nodeAction(node, msg.action);
         break;
       case 'input-channel':
         this.inputChannel = msg.channel;

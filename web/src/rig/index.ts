@@ -3,6 +3,7 @@
 import './rig.css';
 
 import {
+  builtInId,
   filesOf,
   listAssets,
   settingOf,
@@ -42,6 +43,7 @@ import { readSound } from '../samples/sound';
 import { el } from '../ui/knob';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
+import { builtInLanes, builtInRigs, type BuiltInLane, type BuiltInRig } from './built-in';
 import { Cabinets } from './cabinet';
 import { RigCanvas, type Spot } from './canvas';
 import {
@@ -154,6 +156,8 @@ export class Rig {
   private sounds: SoundFile[] = [];
   private readonly cabinets: Cabinets;
   private readonly presets: PresetLibrary;
+  /** What comes with Klirr. */
+  private readonly builtIn: { lanes: BuiltInLane[]; rigs: BuiltInRig[] };
   private readonly panel: AssetPanel;
   /** What the panel shows, or would. */
   private assets: Asset[] = [];
@@ -173,6 +177,7 @@ export class Rig {
     this.presets = opts.presets;
     this.isRunning = () => engine.running;
     this.say = say;
+    this.builtIn = { lanes: builtInLanes(this.cat), rigs: builtInRigs(this.cat) };
     const stored = loadRig(store, this.cat);
     const editor = new RigEditor(
       this.cat,
@@ -181,7 +186,7 @@ export class Rig {
     this.editor = editor;
     const analyzers = new Analyzers(() => engine.sampleRate());
     const loopers = new Loopers((node, action) => {
-      engine.nodeAction(node, action);
+      engine.nodeAction([node], action);
     });
     /** What the next file is chosen for: a node, or a missing file. */
     let asked: AddOptions = {};
@@ -217,7 +222,7 @@ export class Rig {
         this.playSample(node);
       },
       stop: (node) => {
-        this.samples.stop(node);
+        this.samples.stop(...this.playingWith(node));
       },
       choose: (node, key, playing) => {
         const file = this.sounds.find((f) => f.kind === 'sample' && soundKey(f) === key);
@@ -362,6 +367,13 @@ export class Rig {
         editor.replace(withoutUnnamedIr(defaultRig(this.cat, opts.params())));
         this.canvas.fit();
         say('Back to the default rig. Undo brings yours back.');
+      }),
+      ...this.builtIn.rigs.map((r) => {
+        const b = button('SHOWCASE', () => {
+          this.openBuiltIn(r);
+        });
+        b.title = r.about;
+        return b;
       }),
       el('span', 'rig-space'),
       zoomOut,
@@ -522,6 +534,7 @@ export class Rig {
       riffs: this.samples.riffs,
       presets: this.presets.list(),
       lanes: this.library.list(),
+      builtIn: this.builtIn,
       rig: this.filesInRig(),
     });
     this.panel.show(this.assets);
@@ -631,11 +644,17 @@ export class Rig {
   private use(asset: Asset, target: Target = {}): void {
     const { editor } = this;
     if (asset.place === 'missing') return;
-    if (asset.kind === 'preset') {
+    const isIt = (b: BuiltInLane | BuiltInRig) =>
+      asset.place === 'built-in' && builtInId(b) === asset.id;
+    const showcase = asset.kind === 'preset' ? this.builtIn.rigs.find(isIt) : undefined;
+    if (showcase) {
+      this.openBuiltIn(showcase);
+    } else if (asset.kind === 'preset') {
       const name = asset.id.slice(asset.id.indexOf(':') + 1);
       this.presets.open(asset.id.startsWith('rig:') ? 'rig' : 'amp', name);
     } else if (asset.kind === 'lane') {
-      const lane = this.library.list().find((l) => l.name === asset.id)?.lane;
+      const { lane } =
+        this.builtIn.lanes.find(isIt) ?? this.library.list().find((l) => l.name === asset.id) ?? {};
       this.selectCable(target);
       if (lane && editor.addStoredLane(lane, target.at ?? this.freeSpot())) return;
       this.say(`Could not add ${asset.name}: there is no usable lane in it.`, true);
@@ -781,12 +800,29 @@ export class Rig {
     }
   }
 
+  /** Plays what is in a sample player, along with the other parts of the piece that it is from. */
   private playSample(node: string): void {
-    const n = this.editor.graph.nodes[node];
-    if (n?.type !== PLAYER) return;
-    this.samples.play(node, sampleOf(n)).catch((err: unknown) => {
+    const { nodes } = this.editor.graph;
+    const players = this.playingWith(node).flatMap((id) => {
+      const n = nodes[id];
+      return n ? [{ node: id, key: sampleOf(n) }] : [];
+    });
+    if (players.length === 0) return;
+    this.samples.play(...players).catch((err: unknown) => {
       this.say(`Could not play the sample: ${messageOf(err)}`, true);
     });
+  }
+
+  /** A sample player, and those with other parts of the same piece: they start and stop as one. */
+  private playingWith(node: string): string[] {
+    const { nodes } = this.editor.graph;
+    const n = nodes[node];
+    if (n?.type !== PLAYER) return [];
+    const key = sampleOf(n);
+    const others = Object.values(nodes).filter(
+      (o) => o.id !== node && o.type === PLAYER && this.samples.areParts(key, sampleOf(o)),
+    );
+    return [node, ...others.map((o) => o.id)];
   }
 
   // ── Presets ──────────────────────────────────────────────
@@ -805,6 +841,12 @@ export class Rig {
   /** Opens an amp preset: the default rig with the amp's knobs where `params` has them. */
   openAmp(params: readonly number[]): Opened {
     return this.open(defaultRig(this.cat, params));
+  }
+
+  /** Opens a rig that comes with Klirr. */
+  private openBuiltIn({ rig }: BuiltInRig): void {
+    this.openRig(rig);
+    this.say('Four guitars at once: press Play on any of them. Undo brings your rig back.');
   }
 
   private open(g: Graph): Opened {
@@ -859,7 +901,7 @@ export class Rig {
     );
   }
 
-  /** An empty lane, and the ones saved by now. */
+  /** An empty lane, the ones that come with Klirr, and the ones saved by now. */
   private laneEntries(plug: End | null, spot: () => Point): MenuEntry[] {
     const { editor, library } = this;
     const entries: MenuEntry[] = [];
@@ -872,16 +914,21 @@ export class Rig {
         },
       });
     }
+    const add = (name: string, lane: object) => () => {
+      if (!editor.addStoredLane(lane, spot(), plug)) {
+        this.say(`Could not add ${name}: there is no usable lane in it.`, true);
+      }
+    };
+    for (const { name, about, lane } of this.builtIn.lanes) {
+      if (!editor.fitsLane(plug, lane)) continue;
+      entries.push({ category: 'Lane', name, title: about, run: add(name, lane) });
+    }
     for (const { name, lane } of library.list()) {
       if (!editor.fitsLane(plug, lane)) continue;
       entries.push({
         category: 'Lane',
         name,
-        run: () => {
-          if (!editor.addStoredLane(lane, spot(), plug)) {
-            this.say(`Could not add ${name}: there is no usable lane in it.`, true);
-          }
-        },
+        run: add(name, lane),
         forget: {
           what: `saved lane ${name}`,
           run: () => {

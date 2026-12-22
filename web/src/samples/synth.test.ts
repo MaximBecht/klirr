@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ARPEGGIO, BLUES, HEAVY } from './riffs';
-import { render, type Riff } from './synth';
+import {
+  ARPEGGIO,
+  BLUES,
+  HEAVY,
+  NORDLICHT_CLEAN,
+  NORDLICHT_LEAD,
+  NORDLICHT_RHYTHM,
+  NORDLICHT_SECOND,
+} from './riffs';
+import { render, type Note, type Riff } from './synth';
 
 const peak = (x: Float32Array) => x.reduce((p, v) => Math.max(p, Math.abs(v)), 0);
 
@@ -50,6 +58,34 @@ describe('the riffs', () => {
       expect(Math.abs((samples[0] ?? 0) - (samples.at(-1) ?? 0))).toBeLessThan(step / 2);
     },
   );
+
+  it.each([
+    ['lead', NORDLICHT_LEAD],
+    ['second voice', NORDLICHT_SECOND],
+    ['rhythm', NORDLICHT_RHYTHM],
+    ['clean', NORDLICHT_CLEAN],
+  ])('Nordlicht, %s: eight bars, like the other parts, that loop', (_, riff) => {
+    const { samples } = render(riff);
+    expect(samples).toHaveLength(16 * 48000);
+    expect(samples.every(Number.isFinite)).toBe(true);
+    expect(peak(samples)).toBeCloseTo(0.5, 5);
+    for (const { at, length } of riff.notes) expect(at + length).toBeLessThanOrEqual(riff.beats);
+    // No gap: something sounds in every beat (half a second), if only the end of a long note.
+    for (let i = 0; i < samples.length; i += 24000) {
+      expect(peak(samples.subarray(i, i + 24000)), `at ${String(i)}`).toBeGreaterThan(0.02);
+    }
+  });
+
+  it('go together: the two leads move as one, in thirds, fourths and sixths', () => {
+    const OPEN = [64, 59, 55, 50, 45, 40];
+    const pitchOf = (n: Note) => (OPEN[n.string - 1] ?? 0) + n.fret + (n.bend ?? 0);
+    const [lead, second] = [NORDLICHT_LEAD.notes, NORDLICHT_SECOND.notes];
+    expect(second.map((n) => n.at)).toEqual(lead.map((n) => n.at));
+    lead.forEach((n, i) => {
+      const below = second[i];
+      expect([3, 4, 5, 8, 9]).toContain(pitchOf(n) - (below ? pitchOf(below) : 0));
+    });
+  });
 
   it('sound the same every time', () => {
     expect(render(HEAVY).samples).toEqual(render(HEAVY).samples);

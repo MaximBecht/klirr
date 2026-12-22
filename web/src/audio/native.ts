@@ -365,8 +365,8 @@ export class NativeEngine implements AmpEngine {
     void this.rigCall('set_node_bypass', { node, bypass });
   }
 
-  nodeAction(node: string, action: string): void {
-    if (this.state === 'running') void this.rigCall('node_action', { node, action });
+  nodeAction(nodes: readonly string[], action: string): void {
+    if (this.state === 'running') void this.rigCall('node_action', { nodes, action });
   }
 
   private rigCall(command: string, args: Record<string, unknown>): Promise<unknown> {

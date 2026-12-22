@@ -41,6 +41,7 @@ const EMPTY: Inventory = {
   riffs: [],
   presets: [],
   lanes: [],
+  builtIn: { rigs: [], lanes: [] },
   rig: [],
 };
 const ALL: AssetFilter = { text: '', kind: null, place: null };
@@ -85,6 +86,22 @@ describe('the library', () => {
       ['sample', 'riff-b', 'Blues'],
     ]);
     expect(new Set(list.map((a) => a.place))).toEqual(new Set(['built-in']));
+  });
+
+  it('tells the lanes and rigs that come with Klirr from those of the user', () => {
+    const wide = { key: 'wide', name: 'Wide', about: 'Two amps' };
+    const list = listAssets({
+      ...EMPTY,
+      lanes: [{ name: 'Wide', lane: {} }],
+      builtIn: { rigs: [{ key: 'show', name: 'Show', about: 'All of it' }], lanes: [wide] },
+    }).filter((a) => a.kind === 'lane' || a.kind === 'preset');
+    expect(list.map((a) => [a.kind, a.id, a.place])).toEqual([
+      ['preset', 'klirr:show', 'built-in'],
+      ['lane', 'Wide', 'here'],
+      ['lane', 'klirr:wide', 'built-in'],
+    ]);
+    expect(list[2]).toMatchObject({ about: 'Lane · Built in', facts: [['About', 'Two amps']] });
+    expect(findAssets(list, { ...ALL, kind: 'lane', place: 'built-in' })).toHaveLength(1);
   });
 
   it('knows what uses a file, and which files are missing', () => {

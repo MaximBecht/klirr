@@ -46,7 +46,7 @@ export type ToWorklet =
   | { type: 'rig'; rig: Utf8 }
   | { type: 'node-params'; changes: [node: Utf8, name: Utf8, value: number][] }
   | { type: 'node-bypass'; node: Utf8; bypass: boolean }
-  | { type: 'node-action'; node: Utf8; action: Utf8 }
+  | { type: 'node-action'; nodes: Utf8[]; action: Utf8 }
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
   | ({ type: 'ir' } & CustomIr)

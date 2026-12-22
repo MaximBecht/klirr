@@ -4,7 +4,15 @@
 
 import { soundId, soundKey } from '../assets/sounds';
 import type { AmpEngine } from '../audio/types';
-import { ARPEGGIO, BLUES, HEAVY } from './riffs';
+import {
+  ARPEGGIO,
+  BLUES,
+  HEAVY,
+  NORDLICHT_CLEAN,
+  NORDLICHT_LEAD,
+  NORDLICHT_RHYTHM,
+  NORDLICHT_SECOND,
+} from './riffs';
 import { readSound, type Sound } from './sound';
 import { render, type Riff } from './synth';
 
@@ -15,6 +23,11 @@ export interface Sample {
   /** What a player's `sample` setting has for it. */
   key: string;
   name: string;
+  /**
+   * The piece it is a part of, if it is one of several to play at once: they are equally long, and
+   * the players that play them start and stop together.
+   */
+  piece?: string;
 }
 
 /** A sample, and what gets its sound. */
@@ -28,11 +41,28 @@ const riff = (key: string, name: string, notes: Riff): SampleSource => ({
   load: () => render(notes),
 });
 
+const nordlicht = (key: string, part: string, notes: Riff): SampleSource => ({
+  ...riff(`riff-nordlicht-${key}`, `Nordlicht: ${part}`, notes),
+  piece: 'nordlicht',
+});
+
 const RIFFS: readonly SampleSource[] = [
   riff('riff-arpeggio', 'Clean arpeggio', ARPEGGIO),
   riff('riff-blues', 'Blues riff', BLUES),
   riff('riff-heavy', 'Heavy riff', HEAVY),
+  nordlicht('lead', 'lead', NORDLICHT_LEAD),
+  nordlicht('second', 'second voice', NORDLICHT_SECOND),
+  nordlicht('rhythm', 'rhythm', NORDLICHT_RHYTHM),
+  nordlicht('clean', 'clean', NORDLICHT_CLEAN),
 ];
+
+/** What a sample player is to play: its node, the sample's key, and the player's setting. */
+export interface Playing {
+  node: string;
+  key: string;
+  /** The same as `key`, unless the player's setting stays as it is. */
+  setting?: string;
+}
 
 export interface SamplesOptions {
   engine: Pick<AmpEngine, 'loadRecording' | 'nodeAction' | 'running'>;
@@ -114,23 +144,30 @@ export class Samples {
   }
 
   /**
-   * Has the sample player `node`, whose setting is `setting`, play the sample `key` from the
-   * start. Starts the audio if it is off: call it from a click.
+   * Has sample players play their samples from the start, all at the same time. Starts the audio if
+   * it is off: call it from a click.
    */
-  async play(node: string, key: string, setting = key): Promise<void> {
+  async play(...players: readonly Playing[]): Promise<void> {
     const { engine, start } = this.opts;
+    const nodes = players.map((p) => p.node);
     if (engine.running) {
-      // What it plays now fades out before another recording takes its place.
-      engine.nodeAction(node, 'stop');
+      // What they play now fades out before another recording takes its place.
+      engine.nodeAction(nodes, 'stop');
       await new Promise((resolve) => setTimeout(resolve, FADE_MS));
     }
     const runs = engine.running || start();
-    await this.use(key, setting);
-    if (await runs) engine.nodeAction(node, 'play');
+    for (const { key, setting } of players) await this.use(key, setting);
+    if (await runs) engine.nodeAction(nodes, 'play');
   }
 
-  stop(node: string): void {
-    this.opts.engine.nodeAction(node, 'stop');
+  stop(...nodes: readonly string[]): void {
+    this.opts.engine.nodeAction(nodes, 'stop');
+  }
+
+  /** Whether two samples are parts of one piece, which play together. */
+  areParts(a: string, b: string): boolean {
+    const piece = this.entry(a)?.piece;
+    return piece !== undefined && this.entry(b)?.piece === piece;
   }
 
   private entry(key: string): SampleSource | undefined {

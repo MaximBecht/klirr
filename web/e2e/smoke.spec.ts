@@ -1475,11 +1475,11 @@ test('sound files play through the amp, and short ones are cabinets', async ({ a
   await expect(page.locator('#sample-play')).toHaveText('■ STOP SAMPLE');
   await dropFile(page, toneFile('Cab.wav', 0.1));
   await expect(says).toHaveText('Cabinet IR loaded: Cab.wav');
-  await expect(menu.locator('option')).toHaveCount(5);
+  await expect(menu.locator('option')).toHaveCount(9);
 
   await dropFile(page, { name: 'notes.mp3', buffer: Buffer.from('no sound at all') });
   await expect(says).toHaveText(/^Could not load notes\.mp3: this is no sound file/);
-  await expect(menu.locator('option')).toHaveCount(5);
+  await expect(menu.locator('option')).toHaveCount(9);
 });
 
 test('the sample player in the rig', async ({ app: page }) => {
@@ -1519,6 +1519,35 @@ test('the sample player in the rig', async ({ app: page }) => {
   await expect(time).toHaveText(/ \/ 0:01$/, { timeout: 15_000 });
 });
 
+test('the showcase plays four voices at once, in stereo', async ({ app: page }) => {
+  await openRig(page);
+  await page.getByRole('button', { name: 'SHOWCASE' }).click();
+  await expect(page.locator('.rig-lane')).toHaveCount(6);
+  await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
+  const players = node(page, 'Sample Player');
+  await expect(players).toHaveCount(4);
+  const all = (name: string) => page.getByRole('button', { name: `Sample player: ${name}` });
+
+  // Each starts and stops all of them.
+  await all('Play').nth(2).click();
+  await expect(all('Stop')).toHaveCount(4, { timeout: 15_000 });
+  expect(await heard(page)).toBeGreaterThan(-40);
+  const times = await players.locator('.rig-readout').allTextContents();
+  expect(new Set(times).size, times.join()).toBe(1);
+  await all('Stop').first().click();
+  await expect(all('Play')).toHaveCount(4);
+
+  // The lanes are there for other rigs as well.
+  await page.getByRole('button', { name: 'DEFAULT RIG' }).click();
+  await expect(page.locator('.rig-lane')).toHaveCount(0);
+  await page.getByRole('button', { name: 'LIBRARY' }).click();
+  const library = page.getByRole('region', { name: 'Library' });
+  await library.getByLabel('Search the library').fill('wide rhythm');
+  await library.getByRole('listbox').getByRole('option').dblclick();
+  await expect(lane(page, 'Wide Rhythm')).toHaveCount(1);
+  await expect(library.getByRole('button', { name: 'DELETE' })).toHaveCount(0);
+});
+
 test('the library keeps files, and puts them into the rig', async ({ app: page }) => {
   test.slow(); // it starts the audio twice
   await openRig(page);
@@ -1531,8 +1560,8 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   const cabFile = toneFile('Cab.wav', 0.1);
   await expect(library).toHaveCount(0);
   await page.getByRole('button', { name: 'LIBRARY' }).click();
-  // What comes with Klirr: two cabinets, three riffs.
-  await expect(list.getByRole('option')).toHaveCount(5);
+  // What comes with Klirr: two cabinets, seven riffs, a rig and six lanes.
+  await expect(list.getByRole('option')).toHaveCount(16);
 
   // Added, files do not change the rig.
   await picker.setInputFiles([
@@ -1541,7 +1570,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
     namFile('Loud Amp.nam', 4, { gear_type: 'amp' }),
   ]);
   await expect(says).toHaveText('Added to the library: 3 files.');
-  await expect(list.getByRole('option')).toHaveCount(8);
+  await expect(list.getByRole('option')).toHaveCount(19);
   await expect(page.locator('.rig-node')).toHaveCount(8);
   await expect(node(page, 'Amp')).toBeVisible();
 
@@ -1579,7 +1608,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   // It is all still there on the next visit, and plays.
   await page.waitForTimeout(500);
   await openRig(page);
-  await expect(list.getByRole('option')).toHaveCount(8);
+  await expect(list.getByRole('option')).toHaveCount(19);
   await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
   await expect(cabinetMenu(page)).not.toHaveClass(/is-lost/);
   await engage(page);

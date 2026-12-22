@@ -20,7 +20,8 @@ export interface Asset {
   kind: AssetKind;
   /**
    * One of its kind has it: a file's id, the number of a built-in cabinet, the key of a riff, the
-   * name of a lane, or of a preset with `rig:` or `amp:` in front.
+   * name of a lane, or of a preset with `rig:` or `amp:` in front. A lane or a rig that comes with
+   * Klirr has its key, with `klirr:` in front.
    */
   id: string;
   name: string;
@@ -105,6 +106,13 @@ export interface StoredPreset {
   rig?: object;
 }
 
+/** A lane or a rig that comes with Klirr. */
+export interface BuiltIn {
+  key: string;
+  name: string;
+  about: string;
+}
+
 export interface Inventory {
   models: readonly ModelInfo[];
   sounds: readonly SoundFile[];
@@ -112,9 +120,14 @@ export interface Inventory {
   riffs: readonly { key: string; name: string }[];
   presets: readonly StoredPreset[];
   lanes: readonly { name: string; lane: object }[];
+  /** What comes with Klirr of these two. */
+  builtIn: { rigs: readonly BuiltIn[]; lanes: readonly BuiltIn[] };
   /** The files that the rig on the canvas plays. */
   rig: readonly FileRef[];
 }
+
+/** The id of the asset that a built-in lane or rig is. */
+export const builtInId = ({ key }: Pick<BuiltIn, 'key'>) => `klirr:${key}`;
 
 /** Everything there is, and what is missing, by kind and then by name. */
 export function listAssets(inv: Inventory): Asset[] {
@@ -164,7 +177,15 @@ export function listAssets(inv: Inventory): Asset[] {
       facts: list.length > 0 ? ([['Plays', list.join(', ')]] as const) : [],
     };
   };
+  const ready =
+    (kind: 'preset' | 'lane', what: string) =>
+    (b: BuiltIn): Asset => ({
+      ...{ kind, id: builtInId(b), name: b.name, place: 'built-in', about: `${what} · Built in` },
+      ...{ facts: [['About', b.about]], usedIn: [] },
+    });
   const stored: Asset[] = [
+    ...inv.builtIn.rigs.map(ready('preset', 'Rig')),
+    ...inv.builtIn.lanes.map(ready('lane', 'Lane')),
     ...inv.presets.map((p): Asset => {
       const { lost, facts } = needs(p.rig ? filesOfStored(p.rig) : []);
       const about = [p.kind === 'rig' ? 'Rig' : 'Amp preset', ...lost].join(' · ');

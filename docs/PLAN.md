@@ -218,7 +218,7 @@ nodes have jacks; a cable runs from an output jack to an input jack.
 | Models | A node switches models within its category (another amp, another pedal). A cable stays only on a jack the new model also has (same id, direction and kind); others come out. Switching never plugs a cable in |
 | Lanes | Named, nestable (4 deep), closable containers for chains, with **their own jacks** on the edge: you plug into a lane like into a node. Grouping a selection into a lane routes its outside cables through new jacks, as does dragging a cable or a node across its edge; dissolving a lane joins them again. Lanes are an editor idea only: they are flattened away before the graph reaches the engine, down to the nodes that bypass them |
 | Copy and paste | Ctrl+C / Ctrl+V on nodes and lanes, also between graphs and tabs (versioned JSON on the system clipboard). Only cables wholly inside the copy come along |
-| Auto-align | "Tidy up" lays every chain out left to right in signal order (longest-path columns, rows ordered to keep cables from crossing), lane by lane from the inside out, on a 16 px grid |
+| Auto-align | "Tidy up" lays every chain out left to right in signal order (longest-path columns, rows ordered to keep cables from crossing; a chain that starts later than others lines up with them where they meet), lane by lane from the inside out, on a 16 px grid |
 | Limits | 64 nodes per graph, so the engine can size everything up front (it allows for the hidden ones that bypass lanes on top) |
 
 Layers, each tested on its own:
@@ -285,6 +285,14 @@ models, cabinets (the built-in ones and impulse responses), samples, presets and
 search, says of each asset where it is and which rigs and lanes use it, and puts it into the rig:
 into the selected node, or wherever it is dragged.
 
+- Six lanes come with Klirr, tuned to be about equally loud: *Wide Rhythm* (two amps, one on each
+  side), *Singing Lead*, *Swirling Fuzz*, *Glass Clean*, and for a whole mix *Open Space* and *Final
+  Polish*. They are also in the Add menu, and cannot be deleted; one that is changed and saved
+  becomes the user's own. `web/src/rig/built-in.ts` has them as nodes, settings and cables;
+  auto-align finds their places.
+- The *Showcase* (a rig in the library, and a button in the toolbar) shows what a rig can be: the
+  four parts of *Nordlicht*, a piece written for it, each through one of these lanes, mixed in
+  stereo. The guitar goes through the lane of the lead.
 - An asset **comes with Klirr**, is **on this computer**, or is **missing**: something uses it, but
   its file is not here. (`Place` in `web/src/assets/library.ts`. An online source would be one more
   place, and a store next to the ones for local files.)
@@ -330,7 +338,9 @@ rig is opened.
 The *Sample Player* plays a riff that comes with Klirr, or a sound file, along with whatever comes
 in. The default rig has one right after the Input, where a recording is heard like the guitar
 itself; further on it can play a backing track past the amp. It plays from the start to the end,
-once or round and round. Its files are kept in the library. (The web version's amp view has no
+once or round and round. Parts of one piece, which are equally long, belong together: players that
+have them start and stop as one, at the same sample in the browser, so two voices never drift apart.
+Bypassing a player leaves its part out. Its files are kept in the library. (The web version's amp view has no
 library: there, files are kept until the page is closed.)
 
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.

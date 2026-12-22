@@ -114,8 +114,11 @@ export interface AmpEngine {
   /** Changes a node of the rig set last; parameter changes are sent together, as above. */
   setNodeParam(node: string, name: string, value: number): void;
   setNodeBypass(node: string, bypass: boolean): void;
-  /** Has a node of the rig do something (a looper's footswitch, say), if audio runs. */
-  nodeAction(node: string, action: string): void;
+  /**
+   * Has nodes of the rig do something (a looper's footswitch, say), if audio runs: all of them at
+   * the same time.
+   */
+  nodeAction(nodes: readonly string[], action: string): void;
 
   /**
    * These switch while running (the desktop app restarts the audio to do it). A new input

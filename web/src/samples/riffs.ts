@@ -130,11 +130,11 @@ export const BLUES: Riff = {
   ],
 };
 
-/** Notes on the low E, damped: `length` beats each. */
-const chug = (at: number, length: number, count: number): Note[] =>
+/** The same note over and over, damped: `length` beats each. */
+const chug = (at: number, length: number, count: number, string = 6, fret = 0): Note[] =>
   Array.from({ length: count }, (_, i) => ({
-    string: 6,
-    fret: 0,
+    string,
+    fret,
     at: at + i * length,
     length: length * 0.92,
     muted: true,
@@ -168,5 +168,248 @@ export const HEAVY: Riff = {
     ...power(13, 0.96, 5, 2),
     ...chug(14, 0.25, 4),
     ...power(15, 0.96, 6, 1),
+  ],
+};
+
+// ── Nordlicht ──────────────────────────────────────────────
+//
+// One piece in four parts, to play at once: E minor, eight bars, a chord each: Em C G D, Em C Am B.
+// They are equally long, so they stay together as they go round.
+
+const NORDLICHT = { tempo: 120, beats: 32 } as const;
+
+/** A bar of the rhythm: the chord, damped eighths on its root, and the chord again, ahead of time. */
+const drive = (bar: number, string: number, fret: number): Note[] => {
+  const at = bar * 4;
+  return [
+    ...power(at, 0.95, string, fret),
+    ...chug(at + 1, 0.5, 2, string, fret),
+    ...power(at + 2, 0.48, string, fret, 0.9),
+    ...chug(at + 2.5, 0.5, 2, string, fret),
+    ...power(at + 3.5, 0.48, string, fret, 0.9),
+  ];
+};
+
+export const NORDLICHT_RHYTHM: Riff = {
+  ...NORDLICHT,
+  notes: [
+    ...drive(0, 6, 0),
+    ...drive(1, 5, 3),
+    ...drive(2, 6, 3),
+    ...drive(3, 5, 5),
+    ...drive(4, 6, 0),
+    ...drive(5, 5, 3),
+    ...drive(6, 5, 0),
+    // The last bar stops, and runs into the first.
+    ...power(28, 1.45, 5, 2),
+    ...power(29.5, 0.48, 5, 2, 0.9),
+    ...power(30, 0.95, 5, 2),
+    ...chug(31, 0.25, 4, 5, 2),
+  ],
+};
+
+/** A tune: `[string, fret, length]` each, one after the other. Long notes get a vibrato. */
+function tune(tab: readonly (readonly [number, number, number, Partial<Note>?])[]): Note[] {
+  let at = 0;
+  return tab.map(([string, fret, length, more]) => {
+    const note = { string, fret, at, length: length * 0.98, force: length < 1 ? 0.75 : 0.95 };
+    at += length;
+    return { ...note, vibrato: length >= 2, ...more };
+  });
+}
+
+const BEND = { bend: 2 } as const;
+
+/** The upper voice of the two leads. */
+export const NORDLICHT_LEAD: Riff = {
+  ...NORDLICHT,
+  notes: tune([
+    // G A B, C B G, D C B, A B C A B
+    ...([
+      [2, 8, 1.5],
+      [2, 10, 0.5],
+      [2, 12, 2],
+    ] as const),
+    ...([
+      [1, 8, 1.5],
+      [1, 7, 0.5],
+      [2, 8, 2],
+    ] as const),
+    ...([
+      [1, 8, 1.5, BEND],
+      [1, 8, 0.5],
+      [1, 7, 2],
+    ] as const),
+    ...([
+      [2, 10, 1],
+      [2, 12, 0.5],
+      [1, 8, 0.5],
+      [2, 10, 1.5],
+      [2, 12, 0.5],
+    ] as const),
+    // E D E, G F♯ E D, C D E, F♯ E D♯
+    ...([
+      [1, 12, 1.5],
+      [1, 10, 0.5],
+      [1, 12, 2],
+    ] as const),
+    ...([
+      [1, 15, 1],
+      [1, 14, 0.5],
+      [1, 12, 1.5],
+      [1, 10, 1],
+    ] as const),
+    ...([
+      [1, 8, 1],
+      [1, 10, 1],
+      [1, 10, 2, BEND],
+    ] as const),
+    ...([
+      [1, 14, 1.5],
+      [1, 12, 0.5],
+      [1, 11, 2],
+    ] as const),
+  ]),
+};
+
+/** The lower voice: the same tune, mostly a third below. */
+export const NORDLICHT_SECOND: Riff = {
+  ...NORDLICHT,
+  notes: tune([
+    // E F♯ G, A G E, B A G, F♯ G A F♯ G
+    ...([
+      [2, 5, 1.5],
+      [2, 7, 0.5],
+      [2, 8, 2],
+    ] as const),
+    ...([
+      [2, 10, 1.5],
+      [2, 8, 0.5],
+      [2, 5, 2],
+    ] as const),
+    ...([
+      [2, 10, 1.5, BEND],
+      [2, 10, 0.5],
+      [2, 8, 2],
+    ] as const),
+    ...([
+      [2, 7, 1],
+      [2, 8, 0.5],
+      [2, 10, 0.5],
+      [2, 7, 1.5],
+      [2, 8, 0.5],
+    ] as const),
+    // Sixths: G F♯ G. Then thirds again: E D C B, A B C, D♯ C♯ B
+    ...([
+      [2, 8, 1.5],
+      [2, 7, 0.5],
+      [2, 8, 2],
+    ] as const),
+    ...([
+      [1, 12, 1],
+      [1, 10, 0.5],
+      [1, 8, 1.5],
+      [1, 7, 1],
+    ] as const),
+    ...([
+      [2, 10, 1],
+      [2, 12, 1],
+      [2, 13, 2],
+    ] as const),
+    ...([
+      [1, 11, 1.5],
+      [1, 9, 0.5],
+      [1, 7, 2],
+    ] as const),
+  ]),
+};
+
+/** A bar of eighths over a chord. */
+const picked = (bar: number, tab: readonly [number, number][]) =>
+  arpeggio(bar * 4, 0.5, bar * 4 + 4, tab);
+
+export const NORDLICHT_CLEAN: Riff = {
+  ...NORDLICHT,
+  notes: [
+    ...picked(0, [
+      [6, 0],
+      [4, 2],
+      [3, 0],
+      [2, 0],
+      [1, 0],
+      [2, 0],
+      [3, 0],
+      [4, 2],
+    ]),
+    ...picked(1, [
+      [5, 3],
+      [4, 2],
+      [3, 0],
+      [2, 3],
+      [1, 0],
+      [2, 3],
+      [3, 0],
+      [4, 2],
+    ]),
+    ...picked(2, [
+      [6, 3],
+      [4, 0],
+      [3, 0],
+      [2, 3],
+      [1, 3],
+      [2, 3],
+      [3, 0],
+      [4, 0],
+    ]),
+    ...picked(3, [
+      [4, 0],
+      [3, 2],
+      [2, 3],
+      [1, 2],
+      [2, 3],
+      [3, 2],
+      [2, 3],
+      [1, 2],
+    ]),
+    ...picked(4, [
+      [6, 0],
+      [4, 2],
+      [3, 0],
+      [2, 0],
+      [1, 3],
+      [2, 0],
+      [3, 0],
+      [2, 0],
+    ]),
+    ...picked(5, [
+      [5, 3],
+      [4, 2],
+      [3, 0],
+      [2, 3],
+      [1, 3],
+      [2, 3],
+      [3, 0],
+      [4, 2],
+    ]),
+    ...picked(6, [
+      [5, 0],
+      [4, 2],
+      [3, 0],
+      [2, 1],
+      [1, 0],
+      [2, 1],
+      [3, 0],
+      [4, 2],
+    ]),
+    ...picked(7, [
+      [5, 2],
+      [4, 4],
+      [3, 4],
+      [2, 4],
+      [1, 2],
+      [2, 4],
+      [3, 4],
+      [4, 4],
+    ]),
   ],
 };

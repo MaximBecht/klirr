@@ -310,8 +310,9 @@ export class AudioEngine implements AmpEngine {
     if (this.node) this.post({ type: 'node-bypass', node: utf8(node), bypass });
   }
 
-  nodeAction(node: string, action: string): void {
-    if (this.node) this.post({ type: 'node-action', node: utf8(node), action: utf8(action) });
+  nodeAction(nodes: readonly string[], action: string): void {
+    // In one message, so that no audio is processed between the first and the last.
+    if (this.node) this.post({ type: 'node-action', nodes: nodes.map(utf8), action: utf8(action) });
   }
 
   private flushSoon(): void {

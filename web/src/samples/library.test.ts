@@ -14,7 +14,7 @@ describe('samples', () => {
   let engine: {
     running: boolean;
     loadRecording: (key: string, sound: Sound) => Promise<void>;
-    nodeAction: (node: string, action: string) => void;
+    nodeAction: (nodes: readonly string[], action: string) => void;
   };
   let samples: Samples;
   const start = vi.fn<() => Promise<boolean>>();
@@ -27,8 +27,8 @@ describe('samples', () => {
         told.push(`load ${key}`);
         return Promise.resolve();
       },
-      nodeAction: (node, action) => {
-        told.push(`${node} ${action}`);
+      nodeAction: (nodes, action) => {
+        told.push(`${nodes.join('+')} ${action}`);
       },
     };
     start.mockReset().mockImplementation(() => {
@@ -48,21 +48,32 @@ describe('samples', () => {
   });
 
   it('start the audio right in the click, then play', async () => {
-    const done = samples.play('p', '');
+    const done = samples.play({ node: 'p', key: '' });
     expect(told[0]).toBe('start');
     await done;
     expect(told).toEqual(['start', 'load ', 'p play']);
   });
 
   it('are loaded once, and fade out before another takes their place', async () => {
-    await samples.play('p', 'riff-blues', '');
-    await samples.play('p', 'riff-blues', '');
-    await samples.play('p', 'riff-heavy', '');
+    await samples.play({ node: 'p', key: 'riff-blues', setting: '' });
+    await samples.play({ node: 'p', key: 'riff-blues', setting: '' });
+    await samples.play({ node: 'p', key: 'riff-heavy', setting: '' });
     expect(told).toEqual([
       ...['start', 'load ', 'p play'],
       ...['p stop', 'p play'],
       ...['p stop', 'load ', 'p play'],
     ]);
+  });
+
+  it('start together when they are parts of one piece, once all of them are there', async () => {
+    const [lead, second, heavy] = ['riff-nordlicht-lead', 'riff-nordlicht-second', 'riff-heavy'];
+    expect(samples.areParts(lead, second)).toBe(true);
+    expect(samples.areParts(lead, heavy)).toBe(false);
+    expect(samples.areParts(heavy, heavy)).toBe(false);
+    expect(samples.areParts('nope', 'nope')).toBe(false);
+    await samples.play({ node: 'p', key: lead }, { node: 'q', key: second });
+    samples.stop('p', 'q');
+    expect(told).toEqual(['start', `load ${lead}`, `load ${second}`, 'p+q play', 'p+q stop']);
   });
 
   it('are files too, read when they are played', async () => {
@@ -76,24 +87,27 @@ describe('samples', () => {
     expect(samples.list().at(-1)).toBe(file);
     expect(load).not.toHaveBeenCalled();
     // Twice at once: the second waits for the file as well.
-    await Promise.all([samples.play('p', 'file-1'), samples.play('q', 'file-1')]);
+    await Promise.all([
+      samples.play({ node: 'p', key: 'file-1' }),
+      samples.play({ node: 'q', key: 'file-1' }),
+    ]);
     expect(load).toHaveBeenCalledOnce();
     expect(told.filter((t) => t.startsWith('load'))).toEqual(['load file-1']);
     expect(told.indexOf('q play')).toBeGreaterThan(told.indexOf('load file-1'));
     samples.setFiles([]);
     expect(samples.riffs).toEqual(samples.list());
-    await expect(samples.play('p', 'file-1')).rejects.toThrow('not here');
+    await expect(samples.play({ node: 'p', key: 'file-1' })).rejects.toThrow('not here');
   });
 
   it('do not play if the audio does not start, or the engine refuses them', async () => {
     start.mockResolvedValue(false);
-    await samples.play('p', '');
+    await samples.play({ node: 'p', key: '' });
     expect(told).toEqual(['load ']);
     engine.running = true;
     engine.loadRecording = () => Promise.reject(new Error('no memory'));
-    await expect(samples.play('p', 'riff-blues')).rejects.toThrow('no memory');
+    await expect(samples.play({ node: 'p', key: 'riff-blues' })).rejects.toThrow('no memory');
     // Another try is one.
-    await expect(samples.play('p', 'riff-blues')).rejects.toThrow('no memory');
+    await expect(samples.play({ node: 'p', key: 'riff-blues' })).rejects.toThrow('no memory');
     expect(told).not.toContain('p play');
   });
 });

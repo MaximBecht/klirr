@@ -108,6 +108,23 @@ describe('auto-align', () => {
     expect(y(ids.loose)).toBeGreaterThan(lowest);
   });
 
+  it('lines up chains that meet, also one that starts later', () => {
+    const b = new Builder();
+    const [i, d1, d2, m, o] = ['input', 'drive', 'amp-a', 'mix', 'output'].map((t) => b.node(t));
+    // Nothing comes before these: one feeds the other, and that the mixer.
+    const [first, last] = [b.node('drive'), b.node('amp-a')];
+    if (!i || !d1 || !d2 || !m || !o) throw new Error();
+    b.chain(i, d1, d2, m, o);
+    b.wire(first, last);
+    b.wire(last, { id: m, port: 'in2' });
+    const g = tidy(b);
+    expectClean(b, g);
+    const x = (id: string) => g.nodes[id]?.x;
+    expect(x(first)).toBe(x(d1));
+    expect(x(last)).toBe(x(d2));
+    expect(tidy(b, g)).toEqual(g);
+  });
+
   it('is deterministic and settles: tidying twice changes nothing', () => {
     const b = new Builder();
     messy(b);

@@ -251,6 +251,8 @@ function layoutGroup(
     for (const e of succs.get(next.id) ?? []) indeg.set(e.to, (indeg.get(e.to) ?? 1) - 1);
   }
 
+  startLate(items, layer, preds, succs);
+
   const byLayer = new Map<number, Item[]>();
   for (const i of items) append(byLayer, layer.get(i.id) ?? 0, i);
   const columns = [...byLayer.entries()].sort((a, b) => a[0] - b[0]).map(([, col]) => col);
@@ -311,6 +313,37 @@ function layoutGroup(
     x += snapUp(w) + gapX;
   }
   return { size: { w: Math.max(0, x - gapX), h: Math.max(0, y - gapY) }, at };
+}
+
+/**
+ * Moves what nothing comes before (a sample player with nothing plugged in, say) next to what it
+ * feeds, and what follows on it along: so that chains that meet in a mixer line up, although some
+ * start later than others.
+ */
+function startLate(
+  items: readonly Item[],
+  layer: Map<string, number>,
+  preds: ReadonlyMap<string, readonly Edge[]>,
+  succs: ReadonlyMap<string, readonly Edge[]>,
+): void {
+  const first = new Map(layer);
+  const at = (id: string) => first.get(id) ?? 0;
+  // (Not a cable that runs backwards, on an item-level loop.)
+  const isForward = (e: Edge) => at(e.from) < at(e.to);
+  const inOrder = items.map((i) => i.id).sort((a, b) => at(a) - at(b));
+  /** The last column that each could be in, by what comes after it. */
+  const latest = new Map<string, number>();
+  for (const id of [...inOrder].reverse()) {
+    const after = (succs.get(id) ?? []).filter(isForward);
+    latest.set(id, after.length > 0 ? minOf(after, (e) => latest.get(e.to) ?? 0) - 1 : at(id));
+  }
+  for (const id of inOrder) {
+    const before = (preds.get(id) ?? []).filter(isForward).map((e) => layer.get(e.from) ?? 0);
+    layer.set(
+      id,
+      before.length > 0 ? Math.max(at(id), Math.max(...before) + 1) : (latest.get(id) ?? 0),
+    );
+  }
 }
 
 function minOf<T>(list: readonly T[], f: (t: T) => number): number {

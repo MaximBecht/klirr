@@ -552,7 +552,7 @@ export const NODE_NOTES: Readonly<Record<string, string>> = {
   looper:
     'The footswitch records, then plays the loop, then adds to it and plays by turns. A loop is at most a minute long, and is not saved: it is gone when the audio stops or the node is deleted.',
   player:
-    'Plays a riff or a sound file along with whatever comes in: from the start of the rig, as if it were your guitar. Load a file, or drop one on the rig: it stays in your library.',
+    'Plays a riff or a sound file along with whatever comes in: from the start of the rig, as if it were your guitar. Load a file, or drop one on the rig: it stays in your library. Players with parts of the same piece (the four of Nordlicht) start and stop together; bypass one to leave it out.',
   level:
     'The last 10 seconds in dB: peaks (filled) and the average (line). Over 0 dB is fine here: only the final output is limited.',
   spectrum:

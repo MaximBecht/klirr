@@ -161,8 +161,8 @@ enum Request {
     },
     Topology(String, Reply<Result<(), String>>),
     Node(NodeChange),
-    /// Node id, action.
-    NodeAction(String, String),
+    /// Node ids, action.
+    NodeAction(Vec<String>, String),
     HardwareSetup(Option<String>, Option<String>, Reply<Result<(), String>>),
 }
 
@@ -277,10 +277,11 @@ impl Audio {
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
-    /// Has a node do an action, such as a looper's `press`, if audio runs.
-    pub fn node_action(&self, node: String, action: String) -> Result<(), String> {
+    /// Has nodes do an action, such as a looper's `press`, if audio runs: one right after the other,
+    /// so that the audio thread gets them together.
+    pub fn node_action(&self, nodes: Vec<String>, action: String) -> Result<(), String> {
         self.requests
-            .send(Request::NodeAction(node, action))
+            .send(Request::NodeAction(nodes, action))
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
@@ -449,10 +450,12 @@ impl Controller {
                     self.unsent_nodes.push(change);
                 }
             }
-            Request::NodeAction(node, action) => {
+            Request::NodeAction(nodes, action) => {
                 // One that does not get through is not sent later, when it would surprise.
                 if let Some(r) = &mut self.running {
-                    r.duplex.node_action(&node, &action);
+                    for node in &nodes {
+                        r.duplex.node_action(node, &action);
+                    }
                 }
             }
             Request::HardwareSetup(host, output, reply) => {
