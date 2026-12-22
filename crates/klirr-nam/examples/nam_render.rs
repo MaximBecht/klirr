@@ -1,7 +1,7 @@
 //! Render a guitar recording through a NAM model, to listen to it without a UI.
 //!
 //! ```text
-//! cargo run --release -p klirr-nam --example render -- <model.nam> <input.wav> <output.wav> [normalize] [size=0..1]
+//! cargo run --release -p klirr-nam --example nam_render -- <model.nam> <input.wav> <output.wav> [normalize] [size=0..1]
 //! ```
 //!
 //! Record your guitar "dry" (DI) to a `.wav` file in the `audio/` folder (ignored by git). The

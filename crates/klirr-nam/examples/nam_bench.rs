@@ -2,7 +2,7 @@
 //! (speed does not depend on the weights, so no model file is needed).
 //!
 //! ```text
-//! cargo run --release -p klirr-nam --example bench
+//! cargo run --release -p klirr-nam --example nam_bench
 //! ```
 //!
 //! Prints the real-time factor: how many seconds of audio one second of CPU processes on one
