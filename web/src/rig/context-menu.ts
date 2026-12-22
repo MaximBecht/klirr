@@ -12,8 +12,8 @@ import { el } from '../ui/knob';
 export interface ContextEntry {
   icon: IconName;
   name: string;
-  /** The keys that do the same. */
-  keys?: Shortcut;
+  /** The keys that do the same, as they are now. */
+  keys?: () => Shortcut | undefined;
   /** Whether there is nothing for it to do now. */
   disabled?: boolean;
   /** Whether it takes something away. */
@@ -41,7 +41,7 @@ const MARGIN = 8;
 
 export class ContextMenu {
   readonly element = el('div', 'rig-context');
-  private items: { element: HTMLButtonElement; entry: ContextEntry }[] = [];
+  private items: { element: HTMLButtonElement; keys: HTMLElement; entry: ContextEntry }[] = [];
   private origin: MenuOrigin | null = null;
   /** Ends listening to the page, while the menu is open. */
   private listening: AbortController | null = null;
@@ -101,10 +101,11 @@ export class ContextMenu {
       }
       for (const entry of group) {
         const item = this.draw(entry);
-        this.items.push({ element: item, entry });
-        element.append(item);
+        this.items.push(item);
+        element.append(item.element);
       }
     }
+    this.showKeys();
     element.showPopover();
     this.fit(at);
     if (origin.byKeyboard) this.step(0, 1);
@@ -112,7 +113,18 @@ export class ContextMenu {
     this.listen();
   }
 
-  private draw(entry: ContextEntry): HTMLButtonElement {
+  /** Brings the keys beside the entries up to date. */
+  showKeys(): void {
+    for (const { element, keys, entry } of this.items) {
+      const { text = '', aria } = entry.keys?.() ?? {};
+      keys.textContent = text;
+      keys.hidden = text === '';
+      if (aria === undefined) element.removeAttribute('aria-keyshortcuts');
+      else element.setAttribute('aria-keyshortcuts', aria);
+    }
+  }
+
+  private draw(entry: ContextEntry): (typeof this.items)[number] {
     const item = el('button', 'rig-context-entry');
     item.type = 'button';
     item.tabIndex = -1;
@@ -123,21 +135,16 @@ export class ContextMenu {
     if (entry.danger) item.classList.add('is-danger');
     const name = el('span', 'rig-context-name');
     name.textContent = entry.name;
-    item.append(icon(entry.icon), name);
-    if (entry.keys) {
-      const keys = el('span', 'rig-context-keys');
-      keys.textContent = entry.keys.text;
-      keys.setAttribute('aria-hidden', 'true');
-      if (entry.keys.aria) item.setAttribute('aria-keyshortcuts', entry.keys.aria);
-      item.append(keys);
-    }
+    const keys = el('span', 'rig-context-keys');
+    keys.setAttribute('aria-hidden', 'true');
+    item.append(icon(entry.icon), name, keys);
     if (entry.checked) item.append(icon('check'));
     item.addEventListener('click', () => {
       if (entry.disabled) return;
       this.closeWithKeyboard();
       entry.run();
     });
-    return item;
+    return { element: item, keys, entry };
   }
 
   close(): void {

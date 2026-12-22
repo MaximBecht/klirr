@@ -2,7 +2,8 @@
 // no sense for them is left out; what has nothing to do just now is greyed.
 
 import type { Lane } from '../graph';
-import { deleteKey, withCtrl } from '../ui/keys';
+import type { CommandId } from '../ui/commands';
+import { showCombo, type Shortcut } from '../ui/keys';
 import { nameOf } from './catalogue';
 import type { ContextEntry } from './context-menu';
 import type { RigEditor } from './editor';
@@ -19,6 +20,9 @@ export interface ItemActions {
   rename: (lane: Lane) => void;
 }
 
+/** What the keys of a command are now, if it has any. */
+export type KeysOf = (id: CommandId) => Shortcut | undefined;
+
 export interface ItemMenu {
   /** What it is for, for assistive technology. */
   label: string;
@@ -26,7 +30,12 @@ export interface ItemMenu {
   groups: ContextEntry[][];
 }
 
-export function itemMenu(editor: RigEditor, library: LaneLibrary, on: ItemActions): ItemMenu {
+export function itemMenu(
+  editor: RigEditor,
+  library: LaneLibrary,
+  keysOf: KeysOf,
+  on: ItemActions,
+): ItemMenu {
   const { graph: g, selectedItems: items } = editor;
   const [id, ...more] = items;
   const only = id !== undefined && more.length === 0 ? id : '';
@@ -42,26 +51,27 @@ export function itemMenu(editor: RigEditor, library: LaneLibrary, on: ItemAction
         {
           icon: 'duplicate',
           name: 'Duplicate',
+          keys: () => keysOf('duplicate'),
           run: () => {
             editor.duplicate();
           },
         },
-        { icon: 'copy', name: 'Copy', keys: withCtrl('C'), run: on.copy },
+        { icon: 'copy', name: 'Copy', keys: () => showCombo('Mod+C'), run: on.copy },
         {
           icon: 'cut',
           name: 'Cut',
-          keys: withCtrl('X'),
+          keys: () => showCombo('Mod+X'),
           run: () => {
             if (on.copy()) editor.removeSelected();
           },
         },
       ],
       [
-        lane ? ungroupEntry(editor) : groupEntry(editor),
+        lane ? ungroupEntry(editor, keysOf) : groupEntry(editor, keysOf),
         {
           icon: 'select',
           name: 'Select more',
-          keys: { text: 'Shift-click' },
+          keys: () => ({ text: 'Shift-click' }),
           run: on.selectMore,
         },
       ],
@@ -69,7 +79,7 @@ export function itemMenu(editor: RigEditor, library: LaneLibrary, on: ItemAction
         {
           icon: 'trash',
           name: 'Delete',
-          keys: deleteKey(),
+          keys: () => keysOf('delete'),
           danger: true,
           run: () => {
             editor.removeSelected();
@@ -148,22 +158,22 @@ function forLane(
   ];
 }
 
-function groupEntry(editor: RigEditor): ContextEntry {
+function groupEntry(editor: RigEditor, keysOf: KeysOf): ContextEntry {
   return {
     icon: 'group',
     name: 'Group into a lane',
-    keys: withCtrl('G'),
+    keys: () => keysOf('group'),
     run: () => {
       editor.group();
     },
   };
 }
 
-function ungroupEntry(editor: RigEditor): ContextEntry {
+function ungroupEntry(editor: RigEditor, keysOf: KeysOf): ContextEntry {
   return {
     icon: 'ungroup',
     name: 'Ungroup',
-    keys: withCtrl('G', true),
+    keys: () => keysOf('ungroup'),
     run: () => {
       editor.ungroup();
     },

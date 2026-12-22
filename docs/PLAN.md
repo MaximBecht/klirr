@@ -326,6 +326,18 @@ name, its text and its `data-keywords`, and leads to it. A setting is there if i
 or the computer; what belongs to one tool, like the reference pitch of the tuner, stays with the
 tool. Changes count at once.
 
+**Keyboard shortcuts** can be changed on a page of the settings. Every command is one entry in
+`web/src/ui/commands.ts`, with its name and the keys it has at first; the handlers, the menus, the
+tooltips, the help and the settings all go by that list, and `Shortcuts` (`shortcuts.ts`) has the
+keys as the user set them. What a command does is handed to `Shortcuts.provide`, so the amp page
+shows only what is there. Keys count by what they say, not by where they are, and never for two
+commands: the page names the one that has them, and asks. Keys typed into a field are the field's,
+what is open comes first, and a key without Ctrl or Alt is left to a control that uses it. Fixed are
+copy, cut and paste, which come as events of the clipboard, and what is the same everywhere: Escape,
+Tab, the arrows and the menu key. Only what differs from the defaults is kept, as `shortcuts` in the
+settings file or in the browser. What is stored for commands that this version does not know stays,
+so shortcuts for nodes can use the same list.
+
 On the canvas the presets have a window (`web/src/rig/gallery.ts`) that is made for hundreds of
 them. At the left are a search and filters: favourites, whose they are, the kind of sound, and the
 user's tags. They count together, and each says how many presets it would leave. In the middle are

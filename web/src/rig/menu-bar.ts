@@ -50,6 +50,11 @@ export class MenuBar {
     return this.menu.element;
   }
 
+  /** Brings the keys in the open menu up to date. */
+  showKeys(): void {
+    this.menu.showKeys();
+  }
+
   private open(i: number, byKeyboard: boolean): void {
     const [menu, button] = [this.menus[i], this.buttons[i]];
     if (!menu || !button) return;

@@ -1,13 +1,14 @@
 // What is in the menus above the rig.
 
-import { deleteKey, withCtrl } from '../ui/keys';
+import type { CommandId } from '../ui/commands';
 import type { IconName } from '../ui/icons';
 import type { ContextEntry } from './context-menu';
 import type { RigEditor } from './editor';
+import type { KeysOf } from './item-menu';
 import type { BarMenu } from './menu-bar';
 
 export interface PanelEntry {
-  icon: IconName;
+  id: CommandId & IconName;
   name: string;
   isShown: () => boolean;
   toggle: () => void;
@@ -22,25 +23,28 @@ export interface RigMenuActions {
   panels: readonly PanelEntry[];
 }
 
-export function rigMenus(editor: RigEditor, on: RigMenuActions): BarMenu[] {
+export function rigMenus(editor: RigEditor, keysOf: KeysOf, on: RigMenuActions): BarMenu[] {
+  /** The keys of a command, as they are when the menu shows them. */
+  const keys = (id: CommandId) => () => keysOf(id);
   return [
     {
       name: 'Rig',
       groups: () => [
-        [{ icon: 'presets', name: 'Presets…', run: on.showPresets }],
+        [{ icon: 'presets', name: 'Presets…', keys: keys('presets'), run: on.showPresets }],
         [
-          { icon: 'add', name: 'Add…', run: on.add },
-          { icon: 'tidy', name: 'Tidy up', run: on.tidy },
+          { icon: 'add', name: 'Add…', keys: keys('add'), run: on.add },
+          { icon: 'tidy', name: 'Tidy up', keys: keys('tidy'), run: on.tidy },
         ],
       ],
     },
-    { name: 'Edit', groups: () => editGroups(editor) },
+    { name: 'Edit', groups: () => editGroups(editor, keys) },
     {
       name: 'View',
       groups: () => [
-        on.panels.map(({ icon, name, isShown, toggle }) => ({
-          icon,
+        on.panels.map(({ id, name, isShown, toggle }) => ({
+          icon: id,
           name,
+          keys: keys(id),
           checked: isShown(),
           run: toggle,
         })),
@@ -48,6 +52,7 @@ export function rigMenus(editor: RigEditor, on: RigMenuActions): BarMenu[] {
           {
             icon: 'add',
             name: 'Zoom in',
+            keys: keys('zoomIn'),
             run: () => {
               on.zoom('in');
             },
@@ -55,18 +60,22 @@ export function rigMenus(editor: RigEditor, on: RigMenuActions): BarMenu[] {
           {
             icon: 'remove',
             name: 'Zoom out',
+            keys: keys('zoomOut'),
             run: () => {
               on.zoom('out');
             },
           },
-          { icon: 'fit', name: 'Fit the rig', run: on.fit },
+          { icon: 'fit', name: 'Fit the rig', keys: keys('fit'), run: on.fit },
         ],
       ],
     },
   ];
 }
 
-function editGroups(editor: RigEditor): ContextEntry[][] {
+function editGroups(
+  editor: RigEditor,
+  keys: (id: CommandId) => () => ReturnType<KeysOf>,
+): ContextEntry[][] {
   const { graph, selection, selectedItems: items } = editor;
   const nothing = items.length === 0;
   return [
@@ -74,7 +83,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'undo',
         name: 'Undo',
-        keys: withCtrl('Z'),
+        keys: keys('undo'),
         disabled: !editor.canUndo,
         run: () => {
           editor.undo();
@@ -83,7 +92,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'redo',
         name: 'Redo',
-        keys: withCtrl('Y'),
+        keys: keys('redo'),
         disabled: !editor.canRedo,
         run: () => {
           editor.redo();
@@ -94,7 +103,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'select',
         name: 'Select all',
-        keys: withCtrl('A'),
+        keys: keys('selectAll'),
         disabled: Object.keys(graph.nodes).length === 0 && Object.keys(graph.lanes).length === 0,
         run: () => {
           editor.selectAll();
@@ -103,6 +112,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'duplicate',
         name: 'Duplicate',
+        keys: keys('duplicate'),
         disabled: nothing,
         run: () => {
           editor.duplicate();
@@ -111,7 +121,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'trash',
         name: 'Delete',
-        keys: deleteKey(),
+        keys: keys('delete'),
         danger: true,
         // A cable can be selected, too.
         disabled: nothing && selection.cable === null,
@@ -124,7 +134,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'group',
         name: 'Group into a lane',
-        keys: withCtrl('G'),
+        keys: keys('group'),
         disabled: nothing,
         run: () => {
           editor.group();
@@ -133,7 +143,7 @@ function editGroups(editor: RigEditor): ContextEntry[][] {
       {
         icon: 'ungroup',
         name: 'Ungroup',
-        keys: withCtrl('G', true),
+        keys: keys('ungroup'),
         disabled: !items.some((id) => graph.lanes[id]),
         run: () => {
           editor.ungroup();

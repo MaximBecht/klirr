@@ -1,0 +1,73 @@
+/* The page with the keyboard shortcuts: see `shortcuts-page.ts`. */
+
+.shortcut {
+  flex-wrap: wrap;
+}
+.shortcut-keys {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* The keys, and the cross that removes them, look like one thing. */
+.shortcut-pair {
+  display: inline-flex;
+  background: var(--panel);
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+}
+.shortcut-pair > .shortcut-key {
+  min-width: 64px;
+  border: none;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--text-hi);
+}
+.shortcut-pair > .shortcut-key:hover {
+  color: var(--amber-glow);
+}
+.shortcut-remove {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  background: none;
+  border: none;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.shortcut-remove:hover {
+  color: var(--red-glow);
+}
+.shortcut-key.is-waiting,
+.shortcut-add.is-waiting {
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+  letter-spacing: 0.04em;
+}
+.shortcut-pair:has(> .is-waiting) {
+  border-color: var(--amber);
+}
+.shortcut-add.is-waiting {
+  border-color: var(--amber);
+}
+/* Below the row, over its whole width. */
+.shortcut-note {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--amber-glow);
+}
+.shortcut-note:empty {
+  display: none;
+}
+.shortcut-note > span {
+  flex: 1 1 180px;
+}
+@media (max-width: 520px) {
+  .shortcut-note > span {
+    flex-basis: 100%;
+  }
+}

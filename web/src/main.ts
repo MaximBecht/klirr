@@ -54,12 +54,13 @@ import { SOUND_FILES, Samples } from './samples/library';
 import { loadSettings, saveSettings } from './settings';
 import * as fmt from './ui/format';
 import { drawIcons, setLabel } from './ui/icons';
-import { withCtrl } from './ui/keys';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
 import { PagedWindow } from './ui/paged-window';
 import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
+import { loadShortcuts, Shortcuts, SHORTCUTS_KEY, storeShortcuts } from './ui/shortcuts';
+import { ShortcutsPage } from './ui/shortcuts-page';
 import { Metronome } from './ui/metronome-panel';
 import { Tuner } from './ui/tuner-panel';
 
@@ -317,6 +318,27 @@ function say(message: string, isError = false): void {
   );
 }
 if (startupMessage) say(startupMessage.text, startupMessage.isError);
+
+// ── Shortcuts ──────────────────────────────────────────────
+/** The keys for everything here and on the rig canvas; the settings have a page for them. */
+const shortcuts = new Shortcuts({
+  stored: config?.shortcuts ?? loadShortcuts(storage),
+  keep: (stored) => {
+    if (config) {
+      config = { ...config, shortcuts: stored };
+      persist();
+    } else if (!storeShortcuts(storage, stored)) {
+      say('Could not keep the shortcuts: storage is full or turned off.', true);
+    }
+  },
+});
+shortcuts.listenTo(window);
+if (!config) {
+  // Another tab may change them too.
+  window.addEventListener('storage', (e) => {
+    if (e.key === SHORTCUTS_KEY || e.key === null) shortcuts.load(loadShortcuts(storage));
+  });
+}
 
 // ── Meters ─────────────────────────────────────────────────
 const inMeter = new Meter('IN', 'Input clipping: turn the trim or your interface gain down');
@@ -688,6 +710,7 @@ if (rigModule && metronome) {
       : inStorage,
     params: () => settings.params,
     say,
+    shortcuts,
     tuner,
     metronome,
     askInterfaceDbu: () => {
@@ -727,7 +750,11 @@ if (rigModule && metronome) {
   header?.insertBefore(unmuteBtn, statusCluster);
   if (transport) rig.holdTransport(transport);
   setupRigSettings(rig);
-  rigModule.describeGestures($('guide-list'));
+  const describeGestures = () => {
+    rigModule.describeGestures($('guide-list'), shortcuts);
+  };
+  describeGestures();
+  shortcuts.onChange(describeGestures);
   $('guide-tour').addEventListener('click', () => {
     helpWindow.close();
     rig?.startTour();
@@ -1839,15 +1866,83 @@ if (rig) {
 
 // ── Settings ───────────────────────────────────────────────
 {
-  const { text, aria } = withCtrl(',');
-  const opener = $('menu-settings');
-  opener.title = `Settings (${text})`;
-  if (aria !== undefined) opener.setAttribute('aria-keyshortcuts', aria);
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== ',' || !(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
-    e.preventDefault();
-    settingsWindow.open();
+  /** Opens and closes something over the app. It may be asked for in the window of a panel. */
+  const toggles = (id: string) => ({
+    opens: id,
+    run: () => {
+      window.focus();
+      $(id).togglePopover();
+    },
   });
+  shortcuts.provide({
+    engage: () => {
+      if (guitarOn()) stopBtn.click();
+      else startBtn.click();
+    },
+    bypass: {
+      name: rig ? 'Bypass all' : 'Bypass',
+      run: () => {
+        bypassBtn.click();
+      },
+    },
+    presets: toggles('presets-panel'),
+    settings: {
+      always: true,
+      run: () => {
+        window.focus();
+        settingsWindow.open();
+      },
+    },
+    help: {
+      ...toggles('help-window'),
+      run: () => {
+        window.focus();
+        if ($('help-window').matches(':popover-open')) helpWindow.close();
+        else helpWindow.open();
+      },
+    },
+    ...(!rig && { cabinet: toggles('cabinet-panel'), tuner: toggles('tuner-panel') }),
+  });
+  shortcuts.mark(startBtn, 'engage');
+  shortcuts.mark(stopBtn, 'engage', 'Stops the sound');
+  shortcuts.mark(bypassBtn, 'bypass');
+  shortcuts.mark($('menu-settings'), 'settings', 'Settings');
+  shortcuts.mark($('menu-help'), 'help', 'Help');
+  if (!rig) {
+    shortcuts.mark($('menu-presets'), 'presets', 'Presets');
+    shortcuts.mark($('menu-cabinet'), 'cabinet', 'Cabinet');
+    shortcuts.mark($('menu-tuner'), 'tuner', 'Tuner');
+  }
+
+  const page = new ShortcutsPage($('shortcut-list'), shortcuts, {
+    say,
+    inBrowser: !DESKTOP,
+    hasRig: rig !== null,
+  });
+  $('shortcuts-hint').textContent = page.hint();
+  const resetAll = $('reset-shortcuts') as HTMLButtonElement;
+  let armed: ReturnType<typeof setTimeout> | undefined;
+  const showReset = () => {
+    clearTimeout(armed);
+    armed = undefined;
+    resetAll.disabled = !shortcuts.isChanged();
+    resetAll.textContent = 'RESET ALL';
+    resetAll.title = '';
+  };
+  resetAll.addEventListener('click', () => {
+    if (armed === undefined) {
+      resetAll.textContent = 'SURE?';
+      resetAll.title = 'Click again to reset all shortcuts';
+      armed = setTimeout(showReset, 3000);
+      return;
+    }
+    shortcuts.resetAll();
+    // The button is off now, and the keyboard goes on from here.
+    $('settings-window-shortcuts').focus({ preventScroll: true });
+    say('All shortcuts are as they were at first.');
+  });
+  shortcuts.onChange(showReset);
+  showReset();
 }
 
 // ── Help ───────────────────────────────────────────────────

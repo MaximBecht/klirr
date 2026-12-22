@@ -539,6 +539,34 @@
         </section>
 
         <section
+          data-page="shortcuts"
+          data-page-icon="keyboard"
+          data-group="App"
+          data-title="Shortcuts"
+        >
+          <div class="setting-card">
+            <div class="setting" data-keywords="hotkeys key bindings keybinds rebind reset default">
+              <div class="setting-name">
+                <span id="reset-shortcuts-label">All keys</span>
+                <p class="setting-hint" id="shortcuts-hint"></p>
+              </div>
+              <div class="setting-control">
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  id="reset-shortcuts"
+                  aria-describedby="reset-shortcuts-label"
+                >
+                  RESET ALL
+                </button>
+              </div>
+            </div>
+          </div>
+          <!-- Every command with its keys (`ui/shortcuts-page.ts`). -->
+          <div id="shortcut-list"></div>
+        </section>
+
+        <section
           data-page="files"
           data-page-icon="folder"
           data-group="App"
