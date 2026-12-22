@@ -606,8 +606,6 @@ export class RigCanvas {
     e.addEventListener(
       'wheel',
       (ev) => {
-        // A knob under the pointer turns instead.
-        if (ev.defaultPrevented) return;
         ev.preventDefault();
         const speed = (ev.ctrlKey ? 0.01 : 0.0015) * (ev.deltaMode === 1 ? 20 : 1);
         this.zoomBy(Math.exp(-ev.deltaY * speed), this.local(ev));

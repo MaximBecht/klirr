@@ -169,7 +169,14 @@ export class NodeFace {
       this.handlers.onParam(id, p.name, v);
     };
     if (look.kind === 'knob') {
-      const knob = new Knob({ ...look, spec: p, label: p.label, onInput: change });
+      const knob = new Knob({
+        ...look,
+        spec: p,
+        label: p.label,
+        // Scrolling zooms the canvas, whatever is under the pointer.
+        scrollNeedsFocus: true,
+        onInput: change,
+      });
       this.controls.set(p.name, (v) => {
         if (knob.current !== v) knob.setValue(v);
       });

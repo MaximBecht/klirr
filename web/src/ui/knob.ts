@@ -12,6 +12,8 @@ export interface KnobOptions {
   taper?: Taper;
   /** Bipolar knobs draw their arc from the centre (tone controls, trim). */
   bipolar?: boolean;
+  /** Scrolling turns it only while it has the focus: around it, scrolling does something else. */
+  scrollNeedsFocus?: boolean;
   onInput: (value: number) => void;
 }
 
@@ -19,6 +21,26 @@ export interface KnobOptions {
 const SWEEP_DEG = 270;
 const DRAG_PX_FULL_RANGE = 200;
 const FINE_FACTOR = 5;
+/** Scrolling that stops for longer than this and goes on is a new gesture, in ms. */
+const SCROLL_PAUSE_MS = 400;
+
+/**
+ * When something else than a knob was last scrolled. A knob that comes under the pointer while
+ * the page scrolls, or the canvas zooms, must not turn. (Events that turn one do not get here.)
+ */
+let scrolledAt: number | null = null;
+
+function watchScrolling(): void {
+  if (scrolledAt !== null) return;
+  scrolledAt = -Infinity;
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      scrolledAt = e.timeStamp;
+    },
+    { passive: true },
+  );
+}
 
 export class Knob {
   readonly element: HTMLElement;
@@ -38,7 +60,8 @@ export class Knob {
     this.control.tabIndex = 0;
     this.control.setAttribute('role', 'slider');
     this.control.setAttribute('aria-label', opts.label);
-    this.control.title = 'Drag or scroll to adjust · Shift for fine · Double-click to reset';
+    const how = opts.scrollNeedsFocus ? 'Drag, or click and then scroll,' : 'Drag or scroll';
+    this.control.title = `${how} to adjust · Shift for fine · Double-click to reset`;
     const ring = el('div', 'knob-ring');
     this.cap = el('div', 'knob-cap');
     this.cap.append(el('div', 'knob-mark'));
@@ -133,10 +156,16 @@ export class Knob {
   }
 
   private bindWheel(): void {
+    watchScrolling();
     this.control.addEventListener(
       'wheel',
       (e) => {
+        const { control, opts } = this;
+        // With Ctrl, or as two fingers on a touchpad, it is a zoom.
+        if (e.ctrlKey || e.timeStamp - (scrolledAt ?? -Infinity) < SCROLL_PAUSE_MS) return;
+        if (opts.scrollNeedsFocus && control.ownerDocument.activeElement !== control) return;
         e.preventDefault();
+        e.stopPropagation();
         if (e.deltaY === 0) return;
         this.step(-Math.sign(e.deltaY), e.shiftKey ? 0.005 : 0.02);
       },

@@ -32,7 +32,7 @@ export const GESTURES: readonly Gesture[] = [
   {
     how: 'Drag / scroll',
     what: 'move / zoom',
-    more: 'Drag an empty spot to move the view. With the pointer on a knob, scrolling turns the knob.',
+    more: 'Drag an empty spot to move the view. To turn a knob by scrolling, click it first.',
   },
   {
     how: 'Shift-drag',
