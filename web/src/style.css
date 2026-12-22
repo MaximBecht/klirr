@@ -30,6 +30,9 @@
   --font-body: 'Barlow', system-ui, sans-serif;
 
   --menu-h: 30px;
+
+  /* The search icon of `ui/icons.ts`, for the background of a field. */
+  --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238b8b9a' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M10.3 10.3l3.7 3.7'/%3E%3C/svg%3E");
 }
 
 *,
@@ -216,6 +219,28 @@ input {
   width: 16px;
   height: 16px;
   content: '';
+}
+/* What a rig is made of, in the colours it has in the pictures of the presets. */
+.kind-icon {
+  color: var(--metal);
+}
+.kind-icon--amp,
+.kind-icon--nam {
+  color: var(--amber);
+}
+.kind-icon--cab {
+  color: #b9783a;
+}
+.kind-icon--pedal,
+.kind-icon--sample {
+  color: var(--blue-glow);
+}
+.kind-icon--input,
+.kind-icon--output {
+  color: var(--green);
+}
+.kind-icon--lane {
+  color: #8fabd9;
 }
 
 /* ── Header ────────────────────────────────────────────── */

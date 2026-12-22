@@ -274,7 +274,8 @@ names first. A double click on a cable, or a plug dragged out of its jack, unplu
 
 **Icons** are in `web/src/ui/icons.ts`: drawn for Klirr, in one line style on a grid of 16 pixels.
 An icon stands alone only where everyone knows it (undo, redo, zoom, fit, stop, delete, close), and
-then has a name and a `title` with its shortcut; anything else keeps its text beside the icon.
+then has a name and a `title` with its shortcut; anything else keeps its text beside the icon. What
+rigs are made of has an icon and a colour each, the same in the Add menu and the library.
 
 Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
 Add menu has an empty one, with a cable right through it. What is dragged goes into the lane

@@ -1067,6 +1067,7 @@ export class Rig {
         .filter((d) => !isNam(d.key) && this.editor.fitsNode(d.key, plug))
         .map((d) => ({
           category: CATEGORY_NAMES[category],
+          icon: category,
           name: d.label,
           about: NODE_ABOUT[d.key] ?? '',
           run: () => {
@@ -1083,6 +1084,7 @@ export class Rig {
     if (editor.fitsLane(plug)) {
       entries.push({
         category: 'Lane',
+        icon: 'lane',
         name: 'New lane',
         about: 'An empty lane, to keep nodes together that belong together: one name, one switch.',
         run: () => {
@@ -1097,12 +1099,13 @@ export class Rig {
     };
     for (const { name, about, lane } of this.builtIn.lanes) {
       if (!editor.fitsLane(plug, lane)) continue;
-      entries.push({ category: 'Lane', name, about, run: add(name, lane) });
+      entries.push({ category: 'Lane', icon: 'lane', name, about, run: add(name, lane) });
     }
     for (const { name, lane } of library.list()) {
       if (!editor.fitsLane(plug, lane)) continue;
       entries.push({
         category: 'Lane',
+        icon: 'lane',
         name,
         about: 'One of the lanes you saved.',
         run: add(name, lane),
@@ -1129,6 +1132,7 @@ export class Rig {
         })
         .map((m): MenuEntry => ({
           category: `NAM ${CATEGORY_NAMES[category]}`,
+          icon: 'nam',
           name: m.name,
           title: m.name,
           about: describe(m),
@@ -1150,6 +1154,7 @@ export class Rig {
     const category = 'NAM';
     const load: MenuEntry = {
       category,
+      icon: 'add',
       name: 'Load a file…',
       about: 'Adds a .nam file: the sound of a real amp or pedal, captured by someone who owns it.',
       run: () => {
@@ -1161,6 +1166,7 @@ export class Rig {
     if (!folder || this.editor.selection.cable !== null) return [load];
     const open: MenuEntry = {
       category,
+      icon: 'folder',
       name: 'Open the folder',
       about: folder.path(),
       run: () => {
@@ -1169,6 +1175,7 @@ export class Rig {
     };
     const choose: MenuEntry = {
       category,
+      icon: 'folder',
       name: 'Choose another folder…',
       about: 'The folder your library is in, with your NAM models, cabinets and samples.',
       run: () => void this.chooseFolder(),

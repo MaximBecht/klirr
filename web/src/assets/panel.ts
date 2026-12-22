@@ -3,6 +3,7 @@
 
 import './panel.css';
 
+import { kindIcon, setIcon, setLabel, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
 import {
   findAssets,
@@ -52,6 +53,14 @@ const KIND: Readonly<Record<AssetKind, string>> = {
   sample: 'Sample',
   preset: '',
   lane: '',
+};
+
+const ICONS: Readonly<Record<AssetKind, IconName>> = {
+  nam: 'nam',
+  ir: 'cab',
+  sample: 'sample',
+  preset: 'presets',
+  lane: 'lane',
 };
 
 /** What "use" does, for those who wonder. */
@@ -137,6 +146,7 @@ export class AssetPanel {
     const add = textButton('ADD FILES…', () => {
       on.addFiles();
     });
+    setLabel(add, 'add', 'ADD FILES…');
     add.title =
       'NAM models (.nam), impulse responses and samples; they stay on your computer. With Cabinets or Samples chosen above, sound files are added as those.';
     const foot = el('div', 'assets-foot');
@@ -144,6 +154,7 @@ export class AssetPanel {
     const { folder } = on;
     if (folder) {
       const open = textButton('OPEN FOLDER', folder.open);
+      setLabel(open, 'folder', 'OPEN FOLDER');
       open.addEventListener('pointerenter', () => {
         open.title = folder.path();
       });
@@ -215,6 +226,7 @@ export class AssetPanel {
         const b = el('button', 'assets-tab');
         b.type = 'button';
         b.dataset.kind = kind ?? '';
+        if (kind !== null) b.append(kindIcon(ICONS[kind]));
         b.append(kind === null ? 'All' : KIND_NAMES[kind], el('span'));
         b.addEventListener('click', () => {
           this.filter = { ...this.filter, kind };
@@ -335,14 +347,17 @@ export class AssetPanel {
     const arm = (armed: boolean) => {
       clearTimeout(timer);
       b.classList.toggle('is-armed', armed);
-      b.textContent = armed ? 'SURE?' : 'DELETE';
-      if (armed) {
+      if (!armed) {
+        setIcon(b, 'trash', 'DELETE');
+      } else {
+        b.removeAttribute('aria-label');
+        b.textContent = 'SURE?';
         timer = setTimeout(() => {
           arm(false);
         }, ARM_MS);
       }
     };
-    const b = textButton('DELETE', () => {
+    const b = textButton('', () => {
       if (!b.classList.contains('is-armed')) {
         arm(true);
         return;
@@ -351,6 +366,9 @@ export class AssetPanel {
       this.list.focus();
       this.on.remove(asset);
     });
+    setIcon(b, 'trash', 'DELETE');
+    b.title = `Delete ${asset.name}`;
+    b.classList.add('btn--icon', 'assets-delete');
     return b;
   }
 }
@@ -377,7 +395,7 @@ function row(asset: Asset, at: number, withKind: boolean): HTMLElement {
   const mark = el('span', 'assets-mark');
   mark.title = PLACE_NAMES[asset.place];
   e.title = `${asset.name}\n${about.textContent}`;
-  e.append(mark, name, about);
+  e.append(kindIcon(ICONS[asset.kind]), name, mark, about);
   return e;
 }
 

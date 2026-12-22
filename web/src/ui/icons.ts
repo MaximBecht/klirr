@@ -77,6 +77,13 @@ export function icon(name: IconName): SVGSVGElement {
   return e;
 }
 
+/** The icon of a kind of thing that rigs are made of, in the colour of its kind. */
+export function kindIcon(name: IconName): SVGSVGElement {
+  const e = icon(name);
+  e.classList.add('kind-icon', `kind-icon--${name}`);
+  return e;
+}
+
 /** Gives a button an icon and a text. It may be called often: nothing happens if it has them. */
 export function setLabel(button: HTMLElement, name: IconName, text: string): void {
   const has = button.querySelector('.icon')?.classList.contains(`icon--${name}`);

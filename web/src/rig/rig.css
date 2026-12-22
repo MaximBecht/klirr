@@ -928,9 +928,7 @@ input.rig-jack-name {
   padding: 0 8px 0 30px;
   border: 1px solid var(--border-hi);
   border-radius: 3px;
-  background: #0b0b0d
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%238b8b9a' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5.8' cy='5.8' r='4.3'/%3E%3Cpath d='M9.2 9.2 13 13'/%3E%3C/svg%3E")
-    9px center no-repeat;
+  background: #0b0b0d var(--search-icon) 8px center no-repeat;
   color: var(--text-hi);
   caret-color: var(--amber-glow);
   font-family: var(--font-body);
@@ -990,22 +988,25 @@ input.rig-jack-name {
 }
 .rig-menu-entry {
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   min-width: 0;
   padding: 0 8px;
-  font-size: 0.85rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Read out before the name, but seen after it: so all names start at one line. */
 .rig-menu-category {
+  order: 1;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
   color: var(--metal);
 }
-.rig-menu-category::after {
-  margin: 0 3px 0 5px;
-  content: '▸' / '';
-  font-size: 0.7rem;
-}
 .rig-menu-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.85rem;
   color: var(--text-hi);
   font-weight: 500;
 }
@@ -1014,11 +1015,13 @@ input.rig-jack-name {
 }
 /* Only where the highlight is. */
 .rig-menu-row:not(.is-on) .rig-menu-forget {
-  visibility: hidden;
+  display: none;
 }
 .rig-menu-x {
+  display: grid;
+  place-items: center;
   height: var(--row);
-  padding: 0 9px;
+  padding: 0 7px;
   border: none;
   border-radius: 3px;
   background: none;

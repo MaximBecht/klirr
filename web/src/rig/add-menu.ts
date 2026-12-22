@@ -4,10 +4,13 @@
 // the highlighted entry does.
 
 import type { Point } from '../graph';
+import { kindIcon, setIcon, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
 import { search, type Searchable } from './search';
 
 export interface MenuEntry extends Searchable {
+  /** For its category, or for what it does. */
+  icon: IconName;
   /** The whole name, when the pointer rests on it, if it may be too long to show. */
   title?: string;
   run: () => void;
@@ -179,7 +182,7 @@ export class AddMenu {
     category.textContent = entry.category;
     const name = el('span', 'rig-menu-name');
     name.textContent = entry.name;
-    cell.append(category, ' ', name);
+    cell.append(kindIcon(entry.icon), category, ' ', name);
     row.append(cell);
     if (entry.forget) {
       const forget = el('div', 'rig-menu-forget');
@@ -200,8 +203,8 @@ export class AddMenu {
     let armed = false;
     const arm = (on: boolean) => {
       armed = on;
-      b.textContent = on ? 'SURE?' : '×';
-      b.setAttribute('aria-label', `${on ? 'Really delete' : 'Delete'} ${what}`);
+      setIcon(b, 'trash', `${on ? 'Really delete' : 'Delete'} ${what}`);
+      if (on) b.textContent = 'SURE?';
     };
     arm(false);
     b.title = `Delete ${what}`;
