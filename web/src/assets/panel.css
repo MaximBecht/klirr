@@ -1,6 +1,11 @@
 /* The library beside the rig. */
 
 .assets {
+  /* Its three sizes of text: names, what is said about them, and labels. */
+  --assets-name: 0.94rem;
+  --assets-text: 0.84rem;
+  --assets-label: 0.76rem;
+  font-weight: 400;
   display: flex;
   flex-direction: column;
   /* All of it scrolls where the panel is too low for the list. */
@@ -16,6 +21,9 @@
   padding: 10px;
   border-bottom: 1px solid var(--border);
 }
+.assets-head > .device-select {
+  font-size: var(--assets-text);
+}
 .assets-search {
   width: 100%;
   padding: 6px 9px 6px 30px;
@@ -24,7 +32,10 @@
   background: var(--bg) var(--search-icon) 8px center no-repeat;
   color: var(--text-hi);
   font-family: var(--font-body);
-  font-size: 0.82rem;
+  font-size: var(--assets-name);
+}
+.assets-search::placeholder {
+  color: var(--metal);
 }
 .assets-search:focus {
   outline: none;
@@ -45,7 +56,7 @@
   background: var(--bg3);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: var(--assets-label);
   cursor: pointer;
 }
 .assets-tab > span {
@@ -94,15 +105,18 @@
   white-space: nowrap;
 }
 .assets-row-name {
-  font-size: 0.82rem;
-  font-weight: 400;
+  font-size: var(--assets-name);
+  font-weight: 600;
   color: var(--text-hi);
 }
 .assets-row-about {
   grid-column: 2 / -1;
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: var(--assets-label);
   color: var(--metal);
+}
+.assets-row[aria-selected='true'] > .assets-row-about {
+  color: var(--text);
 }
 /* Where it is: a full dot for a file here, a ring for what is built in, a dashed one if missing. */
 .assets-mark {
@@ -123,7 +137,7 @@
 }
 .assets-empty {
   padding: 14px 12px;
-  font-size: 0.78rem;
+  font-size: var(--assets-text);
   color: var(--metal);
 }
 .assets-list[hidden] + .assets-empty {
@@ -142,7 +156,7 @@
 }
 .assets-none {
   margin: auto;
-  font-size: 0.78rem;
+  font-size: var(--assets-text);
   text-align: center;
   color: var(--metal);
 }
@@ -152,7 +166,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.88rem;
+  font-size: 1.05rem;
   font-weight: 600;
   color: var(--text-hi);
 }
@@ -165,7 +179,7 @@
   min-height: 0;
   overflow-y: auto;
   margin: 6px 0;
-  font-size: 0.74rem;
+  font-size: var(--assets-text);
 }
 .assets-facts dt {
   color: var(--metal);
@@ -182,7 +196,7 @@
 }
 .assets .btn {
   padding: 5px 9px;
-  font-size: 0.64rem;
+  font-size: var(--assets-label);
   color: var(--text);
 }
 .assets-delete {
@@ -203,7 +217,7 @@
 .assets-count {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: var(--assets-label);
   color: var(--metal);
 }
 
