@@ -16,6 +16,7 @@ import {
   isEndHidden,
   isHidden,
   itemAt,
+  itemRect,
   itemsInRect,
   jackAt,
   jackPosition,
@@ -48,12 +49,16 @@ import { LaneFace, laneKey, type LaneState } from './lane-face';
 import type { Loopers } from './looper';
 import type { Players } from './player';
 
-const MIN_ZOOM = 0.35;
+const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2;
 /** Space left around the rig when it is framed, in pixels. */
 const FIT_MARGIN = 40;
 /** How near a cable's end has to come to a jack to snap to it, in pixels. */
 const MAGNET = 30;
+/** From here on a node can be read, and its light seen. */
+const READABLE_ZOOM = 0.7;
+/** How much larger than drawn small things are to click, at most, when the rig is far away. */
+const MAX_REACH = 1.8;
 /** Pointer travel that makes a press a drag, in pixels. */
 const DRAG_START = 4;
 /** How near to a cable counts as on it, in pixels. */
@@ -207,6 +212,26 @@ export class RigCanvas {
     if (r.x < a.x || r.y < a.y || r.x + r.w > b.x || r.y + r.h > b.y) this.fit();
   }
 
+  /** Brings a node, or the title bar of a lane, into view, near enough to be read. */
+  show(id: string): void {
+    const { graph: g, cat } = this.editor;
+    const r = itemRect(g, cat, id);
+    const { clientWidth: w, clientHeight: h } = this.element;
+    if (!r || w === 0 || h === 0) return;
+    const a = this.toWorld({ x: 0, y: 0 });
+    const b = this.toWorld({ x: w, y: h });
+    const shown = { w: Math.min(r.w, 400), h: Math.min(r.h, 240) };
+    const isIn = r.x >= a.x && r.y >= a.y && r.x + shown.w <= b.x && r.y + shown.h <= b.y;
+    if (isIn && this.zoom >= READABLE_ZOOM) return;
+    this.zoom = Math.max(this.zoom, READABLE_ZOOM);
+    this.pan = {
+      x: w / 2 - (r.x + shown.w / 2) * this.zoom,
+      y: h / 2 - (r.y + shown.h / 2) * this.zoom,
+    };
+    this.viewTouched = true;
+    this.applyView();
+  }
+
   /** Zooms by `factor`, keeping the point at `at` (from the canvas's corner) where it is. */
   zoomBy(factor: number, at?: Point): void {
     const p = at ?? { x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 };
@@ -223,6 +248,8 @@ export class RigCanvas {
     const t = `translate(${x}px, ${y}px) scale(${this.zoom})`;
     this.world.style.transform = t;
     this.handLayer.style.transform = t;
+    const reach = clamp(1 / this.zoom, 1, MAX_REACH);
+    this.world.style.setProperty('--reach', reach.toFixed(2));
     const grid = 2 * GRID * this.zoom;
     this.element.style.backgroundSize = `${grid}px ${grid}px`;
     this.element.style.backgroundPosition = `${x}px ${y}px`;

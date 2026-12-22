@@ -43,6 +43,13 @@ export interface FaceState {
   off: boolean;
 }
 
+/** Why a node is dimmed that is not bypassed. */
+const UNPLUGGED_NOTE = 'Not heard: no cables lead through it from an input to the output';
+
+/** What a light or a footswitch does next. */
+export const bypassNote = (bypassed: boolean) =>
+  bypassed ? 'Bypassed: click to switch it on' : 'On: click to bypass it';
+
 /** Settings that change nothing of a face but what its own menu shows. */
 const FILES = new Set(['ir', 'sample', 'fileName']);
 
@@ -64,6 +71,8 @@ export class NodeFace {
   /** Shows a parameter's value, by parameter name. */
   private readonly controls = new Map<string, (value: number) => void>();
   private freezeButton: HTMLButtonElement | null = null;
+  /** Whether it has a Mix, at which it may not be heard at all. */
+  private dry = false;
 
   constructor(
     g: Graph,
@@ -94,6 +103,7 @@ export class NodeFace {
     if (def) {
       if (canBypass(def) && def.category !== 'analyzer') {
         head.append(this.bypassButton('rig-led', node.id, `${name}: on or bypassed`));
+        this.dry = def.params.some((p) => p.name === 'mix');
       }
       e.append(this.body(def, node));
     } else {
@@ -163,6 +173,8 @@ export class NodeFace {
       this.controls.set(p.name, (v) => {
         if (knob.current !== v) knob.setValue(v);
       });
+      knob.element.dataset.param = p.name;
+      if (p.name === 'mix') knob.element.title = 'At 0, nothing of this effect is heard';
       return knob.element;
     }
     if (look.kind === 'buttons') {
@@ -190,7 +202,6 @@ export class NodeFace {
     const b = el('button', className);
     b.type = 'button';
     b.setAttribute('aria-label', label);
-    b.title = label;
     b.addEventListener('click', () => {
       this.handlers.onBypass(id);
     });
@@ -232,7 +243,13 @@ export class NodeFace {
     e.classList.toggle('is-selected', state.selected);
     e.classList.toggle('is-unplugged', !state.live);
     e.classList.toggle('is-bypassed', node.bypass || state.off);
-    for (const b of this.bypassButtons) b.setAttribute('aria-pressed', String(!node.bypass));
+    e.classList.toggle('is-dry', this.dry && node.params.mix === 0);
+    const head = e.querySelector<HTMLElement>('.rig-head');
+    if (head) head.title = state.live ? '' : UNPLUGGED_NOTE;
+    for (const b of this.bypassButtons) {
+      b.setAttribute('aria-pressed', String(!node.bypass));
+      b.title = bypassNote(node.bypass);
+    }
     this.freezeButton?.setAttribute('aria-pressed', String(node.bypass));
     this.freezeButton?.classList.toggle('active', node.bypass);
     for (const [name, show] of this.controls) {

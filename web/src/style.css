@@ -178,6 +178,16 @@ input {
 .menu-item:focus-visible {
   outline-offset: -2px;
 }
+/* On a phone all of them still fit, HELP too. */
+@media (max-width: 480px) {
+  .menu-bar {
+    padding: 0 6px;
+  }
+  .menu-item {
+    padding: 0 8px;
+    letter-spacing: 0.1em;
+  }
+}
 
 /* ── Header ────────────────────────────────────────────── */
 .amp-header {
@@ -1349,6 +1359,18 @@ input {
 .settings-note:empty,
 .settings-note[hidden] {
   display: none;
+}
+.guide-list {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 7px 16px;
+  margin-top: 14px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.guide-list dt {
+  font-weight: 600;
+  color: var(--text-hi);
 }
 .link-button {
   background: none;

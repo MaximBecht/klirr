@@ -167,6 +167,11 @@ export class Players {
     }
   }
 
+  /** Whether any of them plays. */
+  get playing(): boolean {
+    return [...this.views.values()].some((v) => v.playing);
+  }
+
   hear(taps: readonly Tap[]): void {
     const now = performance.now();
     for (const { node, channels } of taps) {

@@ -224,7 +224,7 @@
             ×
           </button>
         </div>
-        <div class="preset-row">
+        <div class="preset-row" id="preset-menu-row">
           <select class="device-select" id="preset-select" aria-label="Preset" autofocus></select>
           <button type="button" class="btn btn--ghost" id="preset-delete" disabled>DELETE</button>
         </div>
@@ -664,6 +664,15 @@
             ×
           </button>
         </div>
+
+        <!-- For the rig canvas only. -->
+        <section class="settings-section" id="guide-section" aria-labelledby="guide-title" hidden>
+          <h3 class="settings-heading" id="guide-title">HOW THE RIG WORKS</h3>
+          <button type="button" class="btn btn--start btn--compact" id="guide-tour">
+            TAKE THE TOUR
+          </button>
+          <dl class="guide-list" id="guide-list"></dl>
+        </section>
 
         <section class="settings-section" aria-labelledby="about-title">
           <h3 class="settings-heading" id="about-title">ABOUT</h3>

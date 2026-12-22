@@ -254,6 +254,18 @@ from the amp's presets: the amp cannot show a rig, and neither it nor an older K
 damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
 default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
 
+On the canvas the presets are cards, each with a small picture of its rig: first what comes with
+Klirr, then the user's own. *Listen* puts one on the canvas and plays a sample through it, so what
+the app can do is heard before a guitar is connected. Presets listened to one after the other are
+one step to undo, which brings the user's own rig back.
+
+A **first visit** (no rig stored) starts a tour: six stops, each at the thing itself, which can be
+tried right there while the tour waits. It covers only what cannot be guessed from looking: the
+sample player, the red light that bypasses, the right click that adds, presets, and lanes. One
+click skips it, and it does not come back by itself (`tourSeen` in the settings); Help has it
+again, with a list of all the gestures. The most useful ones are also below the canvas while
+nothing is selected. The stops are in `web/src/rig/tour-stops.ts`, the gestures in `gestures.ts`.
+
 The Add menu opens with a right click: on the canvas, or on a cable, to put a node into it. It
 also opens where a new cable is let go, and the node is then plugged in. It lists what fits
 there, as category and name, and a search finds either. A double click on a cable, or a plug
@@ -290,7 +302,10 @@ into the selected node, or wherever it is dragged.
   Polish*. They are also in the Add menu, and cannot be deleted; one that is changed and saved
   becomes the user's own. `web/src/rig/built-in.ts` has them as nodes, settings and cables;
   auto-align finds their places.
-- The *Showcase* (a rig in the library, and a button in the toolbar) shows what a rig can be: the
+- Five rigs to start from come with it, a riff and one or two of these lanes each: *Crystal Clean*,
+  *Fuzzy Blues*, *Heavy Riffs*, *Soaring Solo* and *Endless Room*. A test keeps them about equally
+  loud, and off the limiter.
+- The *Showcase* (one more rig, in the library and the presets) shows what a rig can be: the
   four parts of *Nordlicht*, a piece written for it, each through one of these lanes, mixed in
   stereo. The guitar goes through the lane of the lead.
 - An asset **comes with Klirr**, is **on this computer**, or is **missing**: something uses it, but
@@ -640,6 +655,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] Canvas, behind a flag: node faces, knob-styled cables with plug-in animation,
   inspector, Tidy up, copy and paste, undo
 - [x] Presets on the canvas store rigs (amp presets open as the default rig)
+- [x] First visit: presets as cards to listen to, five rigs to start from, a tour, and the
+      gestures below the canvas and in Help
 - [x] The desktop window is resizable around the canvas, and remembers its size
 - [x] Desktop: the rig being edited is kept in `settings.json`
 - [x] Lanes on the canvas: jacks, closing, nesting, a lane library to reuse lanes in any graph

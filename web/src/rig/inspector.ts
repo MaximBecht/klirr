@@ -28,6 +28,7 @@ import {
   STEREO,
 } from './catalogue';
 import type { RigEditor } from './editor';
+import { gestureBar } from './gestures';
 
 /** Node categories, in menu order. */
 export const CATEGORY_NAMES = {
@@ -118,7 +119,7 @@ export class Inspector {
       if (lanes.size > 0) actions.prepend(this.ungroupButton());
       return [title(counts.join(', '), 'Selected'), actions];
     }
-    return [hint('Select a node, a lane or a cable to see its settings.')];
+    return [gestureBar()];
   }
 
   private canBypassLane(lane: Lane): boolean {

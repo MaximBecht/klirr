@@ -1,0 +1,73 @@
+/* The tour: a ring around what it is about, and a card beside it. */
+
+.tour-ring,
+.tour-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+.tour-ring {
+  z-index: 40;
+  border: 2px solid var(--amber-glow);
+  border-radius: 8px;
+  /* Dims the rest, which can still be used. */
+  box-shadow:
+    0 0 18px var(--amber),
+    0 0 0 200vmax #0005;
+  pointer-events: none;
+}
+.tour-card {
+  z-index: 41;
+  width: min(340px, calc(100vw - 24px));
+  padding: 16px 18px 14px;
+  background: #1d1d23;
+  border: 1px solid var(--amber);
+  border-radius: 6px;
+  box-shadow: 0 16px 50px #000d;
+}
+.tour-ring[hidden],
+.tour-card[hidden],
+.tour-buttons [hidden] {
+  display: none;
+}
+.tour-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.4rem;
+  letter-spacing: 0.08em;
+  color: var(--amber-glow);
+}
+.tour-text {
+  margin-top: 4px;
+  font-size: 0.92rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-hi);
+}
+.tour-done {
+  display: block;
+  min-height: 1.5em;
+  margin-top: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--green-glow);
+}
+.tour-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.tour-buttons .btn {
+  padding: 7px 12px;
+  font-size: 0.7rem;
+}
+.tour-buttons .btn--ghost {
+  color: var(--text);
+}
+.tour-count {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--metal);
+}

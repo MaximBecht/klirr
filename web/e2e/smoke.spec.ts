@@ -111,6 +111,12 @@ const test = base.extend<{ app: Page }>({
       problems.push(`page error: ${err.message}`);
     });
     await page.addInitScript(installProbes);
+    // The tour of a first visit would be in the way; its own test asks for it.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('first-visit') === null) {
+        localStorage.setItem('klirr.tour-seen', 'true');
+      }
+    });
     await page.goto('/');
     await expect(page.locator('#status-text')).toHaveText('OFFLINE');
     await use(page);
@@ -709,6 +715,17 @@ test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
 const cabinetMenu = (page: Page) =>
   node(page, 'Cabinet').first().getByLabel('Cabinet', { exact: true });
 
+/** A preset's card in the gallery. */
+const presetCard = (page: Page, name: string) => page.getByRole('article', { name, exact: true });
+
+/** Opens a preset from the menu; that closes the gallery, unless the preset is broken. */
+async function openPreset(page: Page, card: Locator): Promise<void> {
+  if (!(await page.locator('#presets-panel').isVisible())) {
+    await page.locator('#menu-presets').click();
+  }
+  await card.getByRole('button', { name: 'OPEN' }).click();
+}
+
 test('rig presets that cannot open in full say so', async ({ app: page }) => {
   await page.evaluate(() => {
     const cab = { id: 'cab', type: 'cab', x: 0, y: 0, params: { cabinet: 3 } };
@@ -725,20 +742,21 @@ test('rig presets that cannot open in full say so', async ({ app: page }) => {
     );
   });
   await openRig(page);
-  await page.locator('#menu-presets').click();
-  const select = page.locator('#preset-select');
+  const panel = page.locator('#presets-panel');
   const status = page.locator('#footer-status');
-  await select.selectOption('rig:Broken');
+  await openPreset(page, presetCard(page, 'Broken'));
   await expect(status).toHaveText('Could not load Broken: there is no usable rig in it.');
-  await expect(select).toHaveValue('');
+  await expect(panel).toBeVisible();
+  await expect(presetCard(page, 'Broken')).not.toHaveClass(/is-current/);
   await expect(page.locator('.rig-node')).toHaveCount(8);
   // From before impulse responses were kept: the cabinet goes back to the default.
-  await select.selectOption('rig:My IR');
+  await openPreset(page, presetCard(page, 'My IR'));
+  await expect(panel).toBeHidden();
   await expect(status).toContainText('It uses a cabinet IR that is not here');
   await expect(page.locator('.rig-node')).toHaveCount(1);
   await expect(cabinetMenu(page).locator('option:checked')).toHaveText('1×12 combo');
   // Without the model, its node stays, and says so.
-  await select.selectOption('rig:My model');
+  await openPreset(page, presetCard(page, 'My model'));
   await expect(status).toContainText('It uses a NAM model that is not here');
   await expect(node(page, 'Plexi')).toHaveClass(/is-missing/);
 });
@@ -767,13 +785,16 @@ test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) =
   await expect(save).toHaveText('SAVE');
   await save.click();
   await expect(status).toHaveText('Preset saved: Lead');
-  await expect(select.locator('optgroup')).toHaveCount(2);
-  await select.selectOption('amp:Lead');
+  const lead = presetCard(page, 'Lead');
+  const ampLead = lead.filter({ hasText: 'Amp preset' });
+  const rigLead = lead.filter({ hasNotText: 'Amp preset' });
+  await expect(lead).toHaveCount(2);
+  await expect(select).toBeHidden(); // the cards are in its place
+  await openPreset(page, ampLead);
   await expect(page.locator('.rig-node')).toHaveCount(8);
-  await select.selectOption('rig:Lead');
+  await openPreset(page, rigLead);
   await expect(page.locator('.rig-node')).toHaveCount(9);
   await expect(page.locator('.rig-cable')).toHaveCount(8);
-  await page.keyboard.press('Escape');
 
   // Loading is one step to undo.
   await page.getByRole('button', { name: 'UNDO' }).click();
@@ -792,9 +813,83 @@ test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) =
   await expect(status).toHaveText('Preset deleted: Lead');
   await page.goto('/?rig');
   await menu.click();
-  await expect(select.locator('option')).toHaveText(['Choose a preset…', 'Lead', 'Other']);
-  await select.selectOption('rig:Lead');
+  await expect(lead).toHaveCount(1);
+  await expect(presetCard(page, 'Other')).toHaveCount(1);
+  await openPreset(page, rigLead);
   await expect(page.locator('.rig-node')).toHaveCount(9);
+
+  // A card is deleted at the second click; what comes with Klirr cannot be.
+  await menu.click();
+  await rigLead.getByRole('button', { name: 'DELETE' }).click();
+  await rigLead.getByRole('button', { name: 'SURE?' }).click();
+  await expect(status).toHaveText('Preset deleted: Lead');
+  await expect(lead).toHaveCount(0);
+  await expect(page.locator('.gallery-delete')).toHaveCount(1);
+});
+
+test('presets can be heard one after the other, and undo brings the rig back', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  const asked = await countMicrophone(page);
+  await page.locator('.rig-presets').click();
+  const listenTo = async (name: string) => {
+    const card = presetCard(page, name);
+    await card.getByRole('button', { name: 'LISTEN' }).click();
+    await expect(card.getByRole('button', { name: 'STOP' })).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(300);
+    expect(await heard(page), name).toBeGreaterThan(-40);
+  };
+  await listenTo('Crystal Clean');
+  await listenTo('Heavy Riffs');
+  await expect(page.locator('.gallery-card.is-playing')).toHaveCount(1);
+  expect(await asked()).toBe(0);
+  await presetCard(page, 'Heavy Riffs').getByRole('button', { name: 'STOP' }).click();
+  await expect(page.locator('.gallery-card.is-playing')).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.rig-lane')).toHaveCount(1);
+  await page.getByRole('button', { name: 'UNDO' }).click();
+  await expect(page.locator('.rig-lane')).toHaveCount(0);
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await expect(page.getByRole('button', { name: 'UNDO' })).toBeDisabled();
+});
+
+test('the first visit gets a tour, once, and Help has it again', async ({ app: page }) => {
+  await page.evaluate(() => {
+    sessionStorage.setItem('first-visit', '');
+    localStorage.clear();
+  });
+  await openRig(page);
+  const tour = page.locator('.tour-card');
+  const title = tour.getByRole('heading');
+  const next = tour.getByRole('button', { name: 'NEXT' });
+  await expect(title).toHaveText('This is your rig');
+  await tour.getByRole('button', { name: 'SHOW ME' }).click();
+  await expect(title).toHaveText('Hear it first');
+  await next.click();
+
+  // What it is about can be tried right there.
+  await expect(title).toHaveText('The red light is a switch');
+  await page.getByRole('button', { name: 'Amp: on or bypassed' }).first().click();
+  await expect(tour.locator('.tour-done')).toHaveText('✓ That’s it');
+  await next.click();
+  await next.click();
+  await expect(title).toHaveText('Start from a great sound');
+  await page.locator('.rig-presets').click();
+  await expect(tour).toBeHidden(); // the gallery comes first
+  await page.keyboard.press('Escape');
+  await expect(tour.locator('.tour-done')).toHaveText('✓ That’s it');
+  await tour.getByRole('button', { name: 'SKIP TOUR' }).click();
+  await expect(tour).toHaveCount(0);
+
+  await openRig(page);
+  await expect(tour).toHaveCount(0);
+  await page.locator('#menu-help').click();
+  await page.getByRole('button', { name: 'TAKE THE TOUR' }).click();
+  await expect(title).toHaveText('This is your rig');
+  await tour.getByRole('button', { name: 'SHOW ME' }).press('Escape');
+  await expect(tour).toHaveCount(0);
 });
 
 const lane = (page: Page, name: string) =>
@@ -1521,7 +1616,7 @@ test('the sample player in the rig', async ({ app: page }) => {
 
 test('the showcase plays four voices at once, in stereo', async ({ app: page }) => {
   await openRig(page);
-  await page.getByRole('button', { name: 'SHOWCASE' }).click();
+  await openPreset(page, page.locator('.gallery-cards--built-in .gallery-card').last());
   await expect(page.locator('.rig-lane')).toHaveCount(6);
   await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
   const players = node(page, 'Sample Player');
@@ -1538,7 +1633,7 @@ test('the showcase plays four voices at once, in stereo', async ({ app: page }) 
   await expect(all('Play')).toHaveCount(4);
 
   // The lanes are there for other rigs as well.
-  await page.getByRole('button', { name: 'DEFAULT RIG' }).click();
+  await openPreset(page, presetCard(page, 'Default Rig'));
   await expect(page.locator('.rig-lane')).toHaveCount(0);
   await page.getByRole('button', { name: 'LIBRARY' }).click();
   const library = page.getByRole('region', { name: 'Library' });
@@ -1560,8 +1655,8 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   const cabFile = toneFile('Cab.wav', 0.1);
   await expect(library).toHaveCount(0);
   await page.getByRole('button', { name: 'LIBRARY' }).click();
-  // What comes with Klirr: two cabinets, seven riffs, a rig and six lanes.
-  await expect(list.getByRole('option')).toHaveCount(16);
+  // What comes with Klirr: two cabinets, seven riffs, six rigs and six lanes.
+  await expect(list.getByRole('option')).toHaveCount(21);
 
   // Added, files do not change the rig.
   await picker.setInputFiles([
@@ -1570,7 +1665,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
     namFile('Loud Amp.nam', 4, { gear_type: 'amp' }),
   ]);
   await expect(says).toHaveText('Added to the library: 3 files.');
-  await expect(list.getByRole('option')).toHaveCount(19);
+  await expect(list.getByRole('option')).toHaveCount(24);
   await expect(page.locator('.rig-node')).toHaveCount(8);
   await expect(node(page, 'Amp')).toBeVisible();
 
@@ -1608,7 +1703,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   // It is all still there on the next visit, and plays.
   await page.waitForTimeout(500);
   await openRig(page);
-  await expect(list.getByRole('option')).toHaveCount(19);
+  await expect(list.getByRole('option')).toHaveCount(24);
   await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
   await expect(cabinetMenu(page)).not.toHaveClass(/is-lost/);
   await engage(page);

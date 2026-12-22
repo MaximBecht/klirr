@@ -727,10 +727,19 @@ export class RigEditor {
     this.commit(placeItems(this.graph, nodes, lanes));
   }
 
-  /** Replaces the rig (undo brings the old one back). */
-  replace(graph: Graph): void {
+  /**
+   * Replaces the rig (undo brings the old one back). If the rig is still `tried`, that was only
+   * tried out: undo then brings back the one from before it.
+   */
+  replace(graph: Graph, tried: Graph | null = null): void {
+    if (tried !== null && tried === this.graph) this.history.undo();
     this.commit(graph);
     this.clearSelection();
+  }
+
+  /** Whether the rig is `graph`, or was made from it. */
+  isFrom(graph: Graph): boolean {
+    return this.history.isPartOf(graph);
   }
 
   undo(): void {

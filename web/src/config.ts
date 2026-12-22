@@ -60,6 +60,8 @@ export interface DesktopConfig {
   interfaceDbu?: unknown;
   /** Whether the library is shown beside the rig. */
   libraryOpen?: unknown;
+  /** Whether the tour of the rig canvas was taken, or skipped. */
+  tourSeen?: unknown;
   /** The folder the user chose for their library: NAM models and sounds. */
   modelFolder?: unknown;
   /** The window around the rig canvas, as the user left it (`window.ts`). */

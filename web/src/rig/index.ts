@@ -30,6 +30,7 @@ import {
   isHidden,
   isMissing,
   itemRect,
+  type Catalogue,
   type End,
   type Graph,
   type GraphDocument,
@@ -57,21 +58,28 @@ import {
   withoutUnnamedIr,
 } from './catalogue';
 import { RigEditor } from './editor';
+import { PresetGallery, type PresetCard } from './gallery';
 import { button, CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
+import { miniature } from './miniature';
 import { PLAYER, Players, sampleOf } from './player';
 import { RigLink, type RigEngine } from './link';
 import {
   loadInterfaceDbu,
   loadLibraryOpen,
   loadRig,
+  loadTourSeen,
   saveInterfaceDbu,
   saveLibraryOpen,
   saveRig,
+  saveTourSeen,
   type RigStore,
 } from './store';
+import { Tour } from './tour';
+import { tourStops } from './tour-stops';
 
+export { describeGestures } from './gestures';
 export { configRigStore, storageRigStore } from './store';
 
 export interface RigOptions {
@@ -95,8 +103,12 @@ export interface RigOptions {
 /** The saved presets, which the rig does not keep itself. */
 export interface PresetLibrary {
   list: () => readonly StoredPreset[];
-  /** Opens one, and says so. */
-  open: (kind: StoredPreset['kind'], name: string) => void;
+  /** Opens one, and says so; whether it could be opened. */
+  open: (kind: StoredPreset['kind'], name: string) => boolean;
+  /** None of them is on the canvas any more, but something that comes with Klirr. */
+  leave: () => void;
+  /** Shows and hides the gallery. */
+  showGallery: (visible: boolean) => void;
   remove: (kind: StoredPreset['kind'], name: string) => void;
 }
 
@@ -132,12 +144,17 @@ const DELETED: Readonly<Record<Exclude<AssetKind, 'preset' | 'lane'>, string>> =
   sample: 'Sample',
 };
 
+/** The default rig among the presets that come with Klirr. */
+const DEFAULT_RIG = 'klirr:default';
+
 const SAVE_MS = 300;
 
 const CATEGORIES = Object.keys(CATEGORY_NAMES) as (keyof typeof CATEGORY_NAMES)[];
 
 export class Rig {
   readonly element = el('section', 'rig');
+  /** The presets as cards, for the panel of presets. */
+  readonly gallery: PresetGallery;
   private readonly cat = rigCatalogue();
   private readonly editor: RigEditor;
   private readonly canvas: RigCanvas;
@@ -158,6 +175,15 @@ export class Rig {
   private readonly presets: PresetLibrary;
   /** What comes with Klirr. */
   private readonly builtIn: { lanes: BuiltInLane[]; rigs: BuiltInRig[] };
+  private readonly params: RigOptions['params'];
+  private readonly players: Players;
+  private readonly tour: Tour;
+  /** Whether this is the first visit: no rig was kept, and the tour was not seen. */
+  private readonly isNew: boolean;
+  /** The rig as a preset in the gallery has it, while that is only listened to. */
+  private tried: Graph | null = null;
+  /** The preset that was opened last, and the rig it was then. */
+  private opened: { id: string; graph: Graph } | null = null;
   private readonly panel: AssetPanel;
   /** What the panel shows, or would. */
   private assets: Asset[] = [];
@@ -179,6 +205,27 @@ export class Rig {
     this.say = say;
     this.builtIn = { lanes: builtInLanes(this.cat), rigs: builtInRigs(this.cat) };
     const stored = loadRig(store, this.cat);
+    this.params = opts.params;
+    this.isNew = stored === null && !loadTourSeen(store);
+    this.tour = new Tour(() => {
+      saveTourSeen(store);
+      this.canvas.fit();
+    });
+    this.gallery = new PresetGallery({
+      open: (id) => {
+        if (this.openCard(id)) this.presets.showGallery(false);
+      },
+      listen: (id) => {
+        this.listen(id);
+      },
+      stop: () => {
+        const [node] = this.playerIds();
+        if (node !== undefined) this.samples.stop(...this.playingWith(node));
+      },
+      remove: (id) => {
+        this.presets.remove(kindOf(id), nameOf(id));
+      },
+    });
     const editor = new RigEditor(
       this.cat,
       withoutUnnamedIr(stored ?? defaultRig(this.cat, opts.params())),
@@ -233,6 +280,7 @@ export class Rig {
         ask(samplePicker, { node });
       },
     });
+    this.players = players;
     const cabinets = new Cabinets({
       choose: (node, cabinet) => {
         this.setCabinet(node, cabinet);
@@ -246,6 +294,7 @@ export class Rig {
       analyzers.hear(taps);
       loopers.hear(taps);
       players.hear(taps);
+      this.gallery.setPlaying(players.playing);
     };
     this.canvas = new RigCanvas(editor, analyzers, loopers, players, cabinets);
     let interfaceDbu = loadInterfaceDbu(store);
@@ -351,10 +400,18 @@ export class Rig {
       const r = add.getBoundingClientRect();
       this.openMenu({ x: r.left, y: r.bottom + 4 }, null, null, add);
     });
+    add.classList.add('rig-add');
+    add.title = 'Pedals, amps, cabinets and lanes. A right click on the canvas does the same.';
+    const presets = button('PRESETS', () => {
+      opts.presets.showGallery(true);
+    });
+    presets.classList.add('rig-presets');
+    presets.title = 'Whole rigs to listen to and open, and the ones you saved';
     const toolbar = el('div', 'rig-toolbar');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Rig tools');
     toolbar.append(
+      presets,
       libraryButton,
       add,
       button('TIDY UP', () => {
@@ -363,18 +420,6 @@ export class Rig {
       }),
       undo,
       redo,
-      button('DEFAULT RIG', () => {
-        editor.replace(withoutUnnamedIr(defaultRig(this.cat, opts.params())));
-        this.canvas.fit();
-        say('Back to the default rig. Undo brings yours back.');
-      }),
-      ...this.builtIn.rigs.map((r) => {
-        const b = button('SHOWCASE', () => {
-          this.openBuiltIn(r);
-        });
-        b.title = r.about;
-        return b;
-      }),
       el('span', 'rig-space'),
       zoomOut,
       zoom,
@@ -644,14 +689,9 @@ export class Rig {
   private use(asset: Asset, target: Target = {}): void {
     const { editor } = this;
     if (asset.place === 'missing') return;
-    const isIt = (b: BuiltInLane | BuiltInRig) =>
-      asset.place === 'built-in' && builtInId(b) === asset.id;
-    const showcase = asset.kind === 'preset' ? this.builtIn.rigs.find(isIt) : undefined;
-    if (showcase) {
-      this.openBuiltIn(showcase);
-    } else if (asset.kind === 'preset') {
-      const name = asset.id.slice(asset.id.indexOf(':') + 1);
-      this.presets.open(asset.id.startsWith('rig:') ? 'rig' : 'amp', name);
+    const isIt = (b: BuiltInLane) => asset.place === 'built-in' && builtInId(b) === asset.id;
+    if (asset.kind === 'preset') {
+      this.openCard(asset.id);
     } else if (asset.kind === 'lane') {
       const { lane } =
         this.builtIn.lanes.find(isIt) ?? this.library.list().find((l) => l.name === asset.id) ?? {};
@@ -759,7 +799,7 @@ export class Rig {
 
   private async remove({ kind, id, name }: Pick<Asset, 'kind' | 'id' | 'name'>): Promise<void> {
     if (kind === 'preset') {
-      this.presets.remove(id.startsWith('rig:') ? 'rig' : 'amp', id.slice(id.indexOf(':') + 1));
+      this.presets.remove(kindOf(id), nameOf(id));
       return;
     }
     if (kind === 'lane') {
@@ -798,6 +838,12 @@ export class Rig {
     } catch (err) {
       this.say(messageOf(err), true);
     }
+  }
+
+  /** The sample players, from the start of the rig on. */
+  private playerIds(): string[] {
+    const nodes = Object.values(this.editor.graph.nodes);
+    return nodes.filter((n) => n.type === PLAYER).map((n) => n.id);
   }
 
   /** Plays what is in a sample player, along with the other parts of the piece that it is from. */
@@ -844,14 +890,108 @@ export class Rig {
   }
 
   /** Opens a rig that comes with Klirr. */
-  private openBuiltIn({ rig }: BuiltInRig): void {
-    this.openRig(rig);
-    this.say('Four guitars at once: press Play on any of them. Undo brings your rig back.');
+  private openBuiltIn(b: BuiltInRig): void {
+    this.openRig(b.rig);
+    this.presets.leave();
+    this.say(`${b.name}: press Play in it, or ENGAGE your guitar. Undo brings your rig back.`);
+  }
+
+  private openDefault(): void {
+    this.open(defaultRig(this.cat, this.params()));
+    this.presets.leave();
+    this.say('Back to the default rig. Undo brings yours back.');
+  }
+
+  /** Notes which preset is on the canvas. */
+  setPreset(id: string): void {
+    this.opened = { id, graph: this.editor.graph };
+    this.gallery.setCurrent(id);
+  }
+
+  /** Brings the gallery up to date. */
+  showPresets(): void {
+    const { cat, opened } = this;
+    const isThere = opened !== null && this.editor.isFrom(opened.graph);
+    this.gallery.setCurrent(isThere ? opened.id : null);
+    const card = (
+      id: string,
+      g: Graph,
+      more: Omit<PresetCard, 'id' | 'picture' | 'canListen'>,
+    ) => ({
+      ...more,
+      id,
+      picture: miniature(g, cat),
+      canListen: Object.values(g.nodes).some((n) => n.type === PLAYER),
+    });
+    const ofAmp = defaultRig(cat, this.params());
+    const builtIn = this.builtIn.rigs.map((b) =>
+      card(builtInId(b), graphFromDocument(b.rig, cat), { ...b, canRemove: false }),
+    );
+    const simple = {
+      name: 'Default Rig',
+      style: 'Basics',
+      about: 'One amp and the essentials around it: the simplest place to start building',
+    };
+    const own = this.presets.list().map(({ kind, name, rig }) => {
+      const g = rig ? graphFromDocument(rig, cat) : ofAmp;
+      const style = kind === 'rig' ? 'Rig' : 'Amp preset';
+      return card(`${kind}:${name}`, g, { name, style, about: contents(g, cat), canRemove: true });
+    });
+    this.gallery.show([card(DEFAULT_RIG, ofAmp, { ...simple, canRemove: false }), ...builtIn], own);
+    this.gallery.setPlaying(this.players.playing);
+  }
+
+  /** The gallery was closed: what is on the canvas now is there to stay. */
+  keepTried(): void {
+    this.tried = null;
+  }
+
+  /** Opens a preset of the gallery; whether that worked. */
+  private openCard(id: string): boolean {
+    const builtIn = this.builtIn.rigs.find((b) => builtInId(b) === id);
+    if (builtIn) this.openBuiltIn(builtIn);
+    else if (id === DEFAULT_RIG) this.openDefault();
+    else if (!this.presets.open(kindOf(id), nameOf(id))) return false;
+    this.setPreset(id);
+    return true;
+  }
+
+  /** Opens a preset of the gallery and plays it; one after the other is one step to undo. */
+  private listen(id: string): void {
+    const isThere = this.opened?.id === id && this.opened.graph === this.editor.graph;
+    if (!isThere && !this.openCard(id)) return;
+    const [node] = this.playerIds();
+    if (node !== undefined) this.playSample(node);
+  }
+
+  // ── The tour ─────────────────────────────────────────────
+
+  /** Starts the tour if this is the first visit. */
+  welcome(): void {
+    if (this.isNew) this.startTour();
+  }
+
+  startTour(): void {
+    const { cat, editor, canvas, players } = this;
+    this.tour.start(
+      tourStops({
+        cat,
+        graph: () => editor.graph,
+        fit: () => {
+          canvas.fit();
+        },
+        show: (id) => {
+          canvas.show(id);
+        },
+        playing: () => players.playing,
+      }),
+    );
   }
 
   private open(g: Graph): Opened {
     if (Object.keys(g.nodes).length === 0) return 'broken';
-    this.editor.replace(withoutUnnamedIr(g));
+    this.editor.replace(withoutUnnamedIr(g), this.tried);
+    this.tried = this.editor.graph;
     this.canvas.fit();
     if (Object.values(g.nodes).some((n) => isNam(n.type) && isMissing(this.cat, n))) {
       return 'no-model';
@@ -1014,6 +1154,19 @@ export class Rig {
       return r !== null && intersects(r, box);
     });
   }
+}
+
+/** What a preset is, by its id in the library and the gallery. */
+const kindOf = (id: string): StoredPreset['kind'] => (id.startsWith('rig:') ? 'rig' : 'amp');
+const nameOf = (id: string) => id.slice(id.indexOf(':') + 1);
+
+/** The names of the nodes that make the sound of a rig, for want of a better description. */
+function contents(g: Graph, cat: Catalogue): string {
+  const names = Object.values(g.nodes).flatMap(({ type }) => {
+    const def = cat.get(type);
+    return def && ['pedal', 'amp', 'cab'].includes(def.category) ? [def.label] : [];
+  });
+  return [...new Set(names)].join(', ');
 }
 
 function messageOf(err: unknown): string {

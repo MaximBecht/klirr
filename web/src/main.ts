@@ -122,6 +122,7 @@ const audioLatDetail = $('audio-lat-detail');
 const audioLatEngageRow = $('audio-lat-engage-row');
 const audioLatEngage = $('audio-lat-engage') as HTMLButtonElement;
 const configPath = $('config-path');
+const presetsPanel = $('presets-panel');
 const presetForm = $('preset-form') as HTMLFormElement;
 const presetName = $('preset-name') as HTMLInputElement;
 const presetSave = $('preset-save') as HTMLButtonElement;
@@ -568,6 +569,14 @@ if (rigModule) {
       ],
       open: choosePreset,
       remove: removePreset,
+      leave: () => {
+        currentPreset = null;
+        presetName.value = '';
+        renderPresets();
+      },
+      showGallery: (visible) => {
+        presetsPanel.togglePopover(visible);
+      },
     },
     store: config
       ? rigModule.configRigStore(
@@ -598,12 +607,19 @@ if (rigModule) {
   app.classList.add('has-rig');
   knobPanel.after(rig.element);
   $('drop-what').textContent = 'DROP NAM MODEL (.NAM), IMPULSE RESPONSE (.WAV) OR SOUND FILE';
-  $('footer-hint').textContent =
-    'Drag from jack to jack to patch · Right-click to add · Double-click a cable to unplug · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
+  // The bar under the canvas says what can be done there.
+  $('footer-hint').textContent = 'Drag knobs up and down · Shift for fine · Double-click to reset';
+  bypassBtn.textContent = '⊘ BYPASS ALL';
+  $('guide-section').hidden = false;
+  rigModule.describeGestures($('guide-list'));
+  $('guide-tour').addEventListener('click', () => {
+    $('help-panel').hidePopover();
+    rig?.startTour();
+  });
   $('cabinet-info').textContent =
     'Besides the two built-in cabinets, a cabinet in the rig plays through any cabinet you have an impulse response of: a short .wav recording of a speaker and microphone. Load one here, or in the menu on the cabinet. It stays in your library.';
   $('preset-info').textContent =
-    'A preset holds the whole rig. Choosing one loads it, and UNDO brings back the rig from before; saving under the name of a saved rig updates it. An amp preset opens as the default rig.';
+    'A preset holds the whole rig. Saving under the name of a saved rig updates it. Undo brings back the rig from before you opened one.';
 }
 
 // ── Devices ────────────────────────────────────────────────
@@ -1154,6 +1170,8 @@ async function connectGuitar(): Promise<void> {
   renderInput();
   await refreshDevices();
 }
+startBtn.title = 'Starts the sound and connects your guitar';
+bypassBtn.title = 'Your guitar as it comes in, past everything here';
 startBtn.addEventListener('click', () => {
   void (engine.running ? connectGuitar() : engage());
 });
@@ -1659,16 +1677,17 @@ function renderPresets(): void {
   presetDelete.disabled = currentPreset === null;
   renderSaveButton();
   rig?.showLibrary();
+  if (presetsPanel.matches(':popover-open')) rig?.showPresets();
 }
 
-/** Opens a preset, and says so. */
-function choosePreset(kind: PresetKind, name: string): void {
+/** Opens a preset, and says so. Returns whether it is open. */
+function choosePreset(kind: PresetKind, name: string): boolean {
   const opened = openPreset(kind, name);
-  if (opened === null) return;
+  if (opened === null) return false;
   if (opened === 'broken') {
     renderPresets(); // back to the preset from before
     say(`Could not load ${name}: there is no usable rig in it.`, true);
-    return;
+    return false;
   }
   currentPreset = { kind, name };
   presetName.value = name;
@@ -1682,6 +1701,7 @@ function choosePreset(kind: PresetKind, name: string): void {
     'no-sample': '. It plays a sound file that is not here: add it to the library.',
   }[opened];
   say(`Preset loaded: ${name}${lacks}`);
+  return true;
 }
 
 presetSelect.addEventListener('change', () => {
@@ -1726,10 +1746,19 @@ presetForm.addEventListener('submit', (e) => {
   }
   currentPreset = { kind: ownKind, name };
   presetName.value = name;
+  rig?.setPreset(presetValue(ownKind, name));
   keepPresets(ownKind, `${existed ? 'Preset updated' : 'Preset saved'}: ${name}`);
   renderPresets();
 });
 renderPresets();
+if (rig) {
+  const shown = rig;
+  $('preset-menu-row').after(shown.gallery.element);
+  presetsPanel.addEventListener('toggle', (e) => {
+    if (e.newState === 'open') shown.showPresets();
+    else shown.keepTried();
+  });
+}
 
 // ── Help ───────────────────────────────────────────────────
 /** The audio setup for a bug report: what runs, or what Engage would open. */
@@ -1801,3 +1830,4 @@ if (DESKTOP) {
   await fillHosts();
 }
 void refreshDevices();
+rig?.welcome();

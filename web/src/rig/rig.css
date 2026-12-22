@@ -54,6 +54,11 @@
 .rig-space {
   flex: 1;
 }
+.rig-toolbar .rig-presets {
+  border-color: var(--amber);
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+}
 .rig-zoom {
   min-width: 48px;
   text-align: center;
@@ -159,6 +164,13 @@
   opacity: 0.45;
   filter: saturate(0.3);
 }
+/* Its Mix is at 0, so none of its other knobs is heard. */
+.rig-node.is-dry .knob-wrap:not([data-param='mix']) {
+  opacity: 0.45;
+}
+.rig-node.is-dry [data-param='mix'] .knob-label {
+  color: var(--c-glow);
+}
 .rig-node.is-missing {
   --edge: var(--red-dim);
 }
@@ -187,6 +199,7 @@
 .rig-led {
   width: 10px;
   height: 10px;
+  position: relative;
   flex: none;
   border: none;
   border-radius: 50%;
@@ -194,10 +207,28 @@
   box-shadow: 0 0 0 2px #0006;
   cursor: pointer;
 }
+/* Easier to hit than it looks, the more so the further away the rig is. */
+.rig-led::before {
+  content: '';
+  position: absolute;
+  inset: calc(-8px * var(--reach, 1));
+  border-radius: 50%;
+}
+.rig-led:hover {
+  box-shadow:
+    0 0 0 2px #0006,
+    0 0 0 4px var(--amber-glow);
+}
 .rig-led[aria-pressed='true'] {
   background: var(--red-glow);
   box-shadow:
     0 0 0 2px #0006,
+    0 0 8px var(--red-glow);
+}
+.rig-led[aria-pressed='true']:hover {
+  box-shadow:
+    0 0 0 2px #0006,
+    0 0 0 4px var(--amber-glow),
     0 0 8px var(--red-glow);
 }
 
@@ -788,6 +819,20 @@
   font-size: 0.6rem;
   letter-spacing: 0.06em;
   color: var(--text-dim);
+}
+/* While nothing is selected: what can be done on the canvas. */
+.rig-gestures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  list-style: none;
+  font-size: 0.8rem;
+  color: var(--metal);
+}
+.rig-gestures strong {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text);
 }
 .rig-field {
   display: flex;

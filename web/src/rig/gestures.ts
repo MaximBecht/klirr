@@ -1,0 +1,87 @@
+// What can be done on the canvas that nothing on it says: for the bar below it and the Help.
+
+import { el } from '../ui/knob';
+
+export interface Gesture {
+  how: string;
+  /** In a few words. */
+  what: string;
+  /** The rest, for the Help. */
+  more?: string;
+  /** Only in the Help. */
+  rare?: boolean;
+}
+
+export const GESTURES: readonly Gesture[] = [
+  {
+    how: 'Click a red light',
+    what: 'on / bypassed',
+    more: 'Every node and lane has one in its top right corner. The silver footswitch of a pedal does the same.',
+  },
+  {
+    how: 'Right-click',
+    what: 'add a node',
+    more: 'On a cable, the node goes into that cable. A double-click on an empty spot, or + ADD, opens the same menu.',
+  },
+  {
+    how: 'Drag jack to jack',
+    what: 'plug a cable',
+    more: 'Let go on an empty spot to add a node there. Colours only tell cables apart; a double cable is stereo.',
+  },
+  { how: 'Double-click a cable', what: 'unplug it' },
+  {
+    how: 'Drag / scroll',
+    what: 'move / zoom',
+    more: 'Drag an empty spot to move the view. With the pointer on a knob, scrolling turns the knob.',
+  },
+  {
+    how: 'Shift-drag',
+    what: 'select several',
+    more: 'Draws a box around them. Shift-click adds one more.',
+  },
+  {
+    how: 'Ctrl+G',
+    what: 'group into a lane',
+    more: 'A lane has a name, one light for everything in it, and an arrow that folds it up. Drag nodes in or out; Ctrl+Shift+G dissolves it.',
+  },
+  {
+    how: 'Ctrl+Z',
+    what: 'undo',
+    more: 'Also brings back the rig from before a preset.',
+    rare: true,
+  },
+  {
+    how: 'A dimmed node',
+    what: 'is not heard',
+    more: 'No cables lead through it from an input to the output.',
+    rare: true,
+  },
+];
+
+/** The bar that shows them while nothing is selected. */
+export function gestureBar(): HTMLElement {
+  const bar = el('ul', 'rig-gestures');
+  bar.setAttribute('aria-label', 'On the canvas');
+  for (const { how, what, more, rare } of GESTURES) {
+    if (rare) continue;
+    const item = el('li');
+    if (more !== undefined) item.title = more;
+    const strong = el('strong');
+    strong.textContent = how;
+    item.append(strong, what);
+    bar.append(item);
+  }
+  return bar;
+}
+
+/** Fills the list in the Help. */
+export function describeGestures(list: HTMLElement): void {
+  for (const { how, what, more } of GESTURES) {
+    const dt = el('dt');
+    dt.textContent = how;
+    const dd = el('dd');
+    const first = what.charAt(0).toUpperCase() + what.slice(1);
+    dd.textContent = more === undefined ? `${first}.` : `${first}. ${more}`;
+    list.append(dt, dd);
+  }
+}

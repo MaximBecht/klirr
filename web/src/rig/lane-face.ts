@@ -12,6 +12,7 @@ import {
   type LaneJack,
 } from '../graph';
 import { el } from '../ui/knob';
+import { bypassNote } from './face';
 
 export interface LaneState {
   selected: boolean;
@@ -131,7 +132,7 @@ export class LaneFace {
       b.hidden = !state.footswitch;
       b.setAttribute('aria-label', label);
       b.setAttribute('aria-pressed', String(!lane.bypass));
-      b.title = label;
+      b.title = bypassNote(lane.bypass);
     }
     this.past.hidden = !(state.footswitch && lane.bypass);
     const action = `${lane.collapsed ? 'Open' : 'Close'} lane ${lane.name}`;

@@ -50,6 +50,11 @@ export class History {
     this.openKey = null;
   }
 
+  /** Whether `graph` is what there is now, or was before it: not something undone. */
+  isPartOf(graph: Graph): boolean {
+    return graph === this.present || this.past.includes(graph);
+  }
+
   undo(): Graph | null {
     const prev = this.past.pop();
     if (!prev) return null;

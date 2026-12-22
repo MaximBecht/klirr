@@ -1,5 +1,5 @@
 // What comes with Klirr for the rig canvas besides its nodes: lanes that are tuned and ready to
-// play, and a rig that shows what can be done with them. They are written down as nodes, settings
+// play, and rigs made of them: one sound each to start from, and one that shows what can be done. They are written down as nodes, settings
 // and cables only; where everything goes on the canvas is worked out.
 
 import type { BuiltIn } from '../assets/library';
@@ -32,6 +32,8 @@ export interface BuiltInLane extends BuiltIn {
 }
 
 export interface BuiltInRig extends BuiltIn {
+  /** The kind of sound it has, in a word or two. */
+  style: string;
   /** As a rig preset is stored. */
   rig: GraphDocument;
 }
@@ -252,16 +254,99 @@ const nordlicht = (part: string, level_db = 0): Part => ({
   params: { level_db },
 });
 
-/** Two leads, a rhythm and a clean guitar, each with a lane; the lanes go by their keys. */
-export const SHOWCASE: BuiltIn &
-  Patch & {
-    lanes: readonly string[];
-    closed: readonly string[];
-    /** What goes below the end of the first row, in rows of its own, for the rig to fit a screen. */
-    rows: readonly (readonly string[])[];
-  } = {
+/** A rig: nodes of its own and whole lanes, which go by their keys. */
+interface RigPlan extends BuiltIn, Patch {
+  style: string;
+  lanes: readonly string[];
+  closed?: readonly string[];
+  /** What goes below the end of the first row, in rows of its own, for the rig to fit a screen. */
+  rows?: readonly (readonly string[])[];
+}
+
+/** A guitar (or, to hear it without one, a riff) through one lane after the other. */
+function starter(
+  about: BuiltIn & { style: string },
+  sample: string,
+  lanes: readonly string[],
+  level_db = 0,
+  closed: readonly string[] = [],
+): RigPlan {
+  return {
+    ...about,
+    lanes,
+    closed,
+    nodes: {
+      input: { type: 'input' },
+      player: { type: 'player', config: { sample } },
+      output: { type: 'output', params: { level_db } },
+    },
+    chains: [['input', 'player', ...lanes, 'output']],
+  };
+}
+
+/** One sound each, to start from: from the simplest to the largest. */
+export const STARTERS: readonly RigPlan[] = [
+  starter(
+    {
+      key: 'crystal-clean',
+      name: 'Crystal Clean',
+      style: 'Clean',
+      about:
+        'Sparkling arpeggios: a compressed clean amp with a wide chorus that drifts around you',
+    },
+    'riff-arpeggio',
+    ['glass-clean'],
+    3,
+  ),
+  starter(
+    {
+      key: 'fuzzy-blues',
+      name: 'Fuzzy Blues',
+      style: 'Fuzz',
+      about: 'A fuzz pushes a small combo, and a slow phaser swirls behind it',
+    },
+    'riff-blues',
+    ['swirling-fuzz'],
+  ),
+  starter(
+    {
+      key: 'heavy-riffs',
+      name: 'Heavy Riffs',
+      style: 'High gain',
+      about: 'Two amps at once, one on each side: a tight wall of rhythm guitar',
+    },
+    'riff-heavy',
+    ['wide-rhythm'],
+  ),
+  starter(
+    {
+      key: 'soaring-solo',
+      name: 'Soaring Solo',
+      style: 'Lead',
+      about: 'Notes that sustain for ages, with echoes from side to side',
+    },
+    'riff-nordlicht-lead',
+    ['singing-lead'],
+  ),
+  starter(
+    {
+      key: 'endless-room',
+      name: 'Endless Room',
+      style: 'Ambient',
+      about: 'A shimmering clean guitar in front of a huge room: play slowly',
+    },
+    'riff-nordlicht-clean',
+    ['glass-clean', 'open-space'],
+    3,
+    ['open-space'],
+  ),
+];
+
+/** Two leads, a rhythm and a clean guitar, each with a lane. */
+export const SHOWCASE: RigPlan = {
   key: 'showcase',
   name: 'Showcase: Nordlicht',
+  style: 'Full band',
   about:
     'Four guitars at once, in stereo. Your own goes through the lane of the lead: bypass its sample player, and play the solo yourself',
   lanes: [
@@ -395,24 +480,23 @@ export function builtInLanes(cat: Catalogue): BuiltInLane[] {
   });
 }
 
-/** The rigs that come with Klirr. */
+/** The rigs that come with Klirr, the showcase last. */
 export function builtInRigs(cat: Catalogue): BuiltInRig[] {
-  const { key, name, about, lanes, closed, rows } = SHOWCASE;
-  const parts = lanes.flatMap((lane, i) => {
-    const plan = LANES.find((l) => l.key === lane);
-    return plan ? [lanePieces(plan, i)] : [];
-  });
-  const g = assemble(
-    cat,
-    {
-      nodes: [...nodesOf(SHOWCASE, null), ...parts.flatMap((p) => p.nodes)],
+  return [...STARTERS, SHOWCASE].map((plan) => {
+    const { key, name, style, about, lanes, closed, rows } = plan;
+    const parts = lanes.flatMap((lane, i) => {
+      const found = LANES.find((l) => l.key === lane);
+      return found ? [lanePieces(found, i)] : [];
+    });
+    const pieces: Pieces = {
+      nodes: [...nodesOf(plan, null), ...parts.flatMap((p) => p.nodes)],
       lanes: parts.flatMap((p) => p.lanes),
       cables: [
         ...parts.flatMap((p) => p.cables),
-        ...cablesOf(SHOWCASE, '', (id, port) => ({ id, port })),
+        ...cablesOf(plan, '', (id, port) => ({ id, port })),
       ],
-    },
-    closed,
-  );
-  return [{ key, name, about, rig: graphToDocument(placeRows(g, cat, rows)) }];
+    };
+    const g = placeRows(assemble(cat, pieces, closed), cat, rows ?? []);
+    return { key, name, style, about, rig: graphToDocument(g) };
+  });
 }

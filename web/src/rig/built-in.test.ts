@@ -18,6 +18,9 @@ import {
   type Rect,
 } from '../graph';
 import {
+  ARPEGGIO,
+  BLUES,
+  HEAVY,
   NORDLICHT_CLEAN,
   NORDLICHT_LEAD,
   NORDLICHT_RHYTHM,
@@ -25,7 +28,7 @@ import {
 } from '../samples/riffs';
 import { Samples } from '../samples/library';
 import { render } from '../samples/synth';
-import { builtInLanes, builtInRigs, LANES, SHOWCASE } from './built-in';
+import { builtInLanes, builtInRigs, LANES, SHOWCASE, STARTERS } from './built-in';
 import { rigCatalogue } from './catalogue';
 import { PLAYER, sampleOf } from './player';
 
@@ -48,7 +51,7 @@ function expectTidy(g: Graph): void {
 
 describe('what comes with Klirr', () => {
   it('has settings that its nodes have, within their ranges', () => {
-    for (const plan of [...LANES, SHOWCASE]) {
+    for (const plan of [...LANES, ...STARTERS, SHOWCASE]) {
       for (const [id, { type, params = {}, config = {} }] of Object.entries(plan.nodes)) {
         const name = `${plan.key}, ${id}`;
         const def = cat.get(type);
@@ -84,12 +87,51 @@ describe('what comes with Klirr', () => {
   });
 });
 
+describe('the rigs to start from', () => {
+  const riffs: Readonly<Record<string, Parameters<typeof render>[0]>> = {
+    'riff-arpeggio': ARPEGGIO,
+    'riff-blues': BLUES,
+    'riff-heavy': HEAVY,
+    'riff-nordlicht-lead': NORDLICHT_LEAD,
+    'riff-nordlicht-clean': NORDLICHT_CLEAN,
+  };
+  const rigs = builtInRigs(cat).slice(0, -1);
+
+  it.each(rigs)('$name is all plugged in, and plays about as loud as the others', async (r) => {
+    const g = graphFromDocument(r.rig, cat);
+    expect(liveNodes(g, cat).size).toBeGreaterThanOrEqual(Object.keys(g.nodes).length);
+    expectTidy(g);
+
+    const player = Object.values(g.nodes).find((n) => n.type === PLAYER);
+    const riff = player && riffs[sampleOf(player)];
+    if (!riff) throw new Error('nothing to hear it with');
+    const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
+    const d = new KlirrDsp(await instantiate(wasm), 48000);
+    const { samples } = render(riff);
+    expect(d.loadRecording(utf8(sampleOf(player)), samples, 1, 48000)).toBeNull();
+    expect(d.setTopology(utf8(JSON.stringify(flatten(g, cat))))).toBeNull();
+    for (let i = 0; i < 20; i++) d.process(undefined, 128); // until the graph has changed
+    expect(d.nodeAction(utf8(player.id), utf8('play'))).toBe(true);
+    let [power, limited] = [0, 0];
+    const blocks = 6 * 375; // six seconds
+    for (let i = 0; i < blocks; i++) {
+      const [left, right] = d.process(undefined, 128);
+      for (const side of [left, right]) for (const x of side) power += x * x;
+      limited = Math.max(limited, Math.abs(d.takeMeters().limiterDb));
+    }
+    const level = 10 * Math.log10(power / (blocks * 256));
+    expect(level).toBeGreaterThan(-23);
+    expect(level).toBeLessThan(-18);
+    expect(limited).toBeLessThan(0.1);
+  });
+});
+
 describe('the showcase', () => {
-  const [showcase, ...others] = builtInRigs(cat);
+  const showcase = builtInRigs(cat).at(-1);
   const g = graphFromDocument(showcase?.rig, cat);
 
   it('is all plugged in, and leaves room for more', () => {
-    expect(others).toEqual([]);
+    expect(showcase?.key).toBe(SHOWCASE.key);
     const cables = [SHOWCASE, ...LANES].reduce((n, p) => n + cablesIn(p.chains), 0);
     expect(Object.keys(g.cables)).toHaveLength(cables);
     expect(liveNodes(g, cat).size).toBeGreaterThanOrEqual(Object.keys(g.nodes).length);

@@ -68,4 +68,16 @@ describe('undo history', () => {
     h.push(h.current);
     expect(h.canUndo).toBe(false);
   });
+
+  it('knows what the present was made from, and not what was undone', () => {
+    const b = new Builder();
+    const first = b.graph;
+    const h = new History(first);
+    b.node('drive');
+    const second = b.graph;
+    h.push(second);
+    expect([first, second].map((g) => h.isPartOf(g))).toEqual([true, true]);
+    h.undo();
+    expect([first, second].map((g) => h.isPartOf(g))).toEqual([true, false]);
+  });
 });

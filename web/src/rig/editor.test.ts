@@ -723,3 +723,33 @@ describe('stereo', () => {
     expect(Object.keys(delay()?.params ?? {})).not.toContain('ping_pong');
   });
 });
+
+describe('trying presets', () => {
+  const rig = (gain: number) => {
+    const p = defaults();
+    p[P.Gain] = gain;
+    return ampRig(cat, p);
+  };
+
+  it('makes one step to undo of rigs tried one after the other', () => {
+    const own = editor.graph;
+    let tried = null;
+    for (const gain of [1, 2, 3]) {
+      editor.replace(rig(gain), tried);
+      tried = editor.graph;
+    }
+    editor.undo();
+    expect(editor.graph).toBe(own);
+  });
+
+  it('keeps a rig that was changed after it was tried', () => {
+    editor.replace(rig(1));
+    const tried = editor.graph;
+    editor.disconnect(cableBetween('cab', 'delay'));
+    const changed = editor.graph;
+    expect(editor.isFrom(tried)).toBe(true);
+    editor.replace(rig(2), tried);
+    editor.undo();
+    expect(editor.graph).toBe(changed);
+  });
+});

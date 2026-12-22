@@ -8,6 +8,7 @@ const KEYS = {
   rig: 'klirr.rig.v1',
   interfaceDbu: 'klirr.interface-dbu',
   libraryOpen: 'klirr.library-open',
+  tourSeen: 'klirr.tour-seen',
 } as const;
 
 export type RigField = keyof typeof KEYS;
@@ -85,6 +86,15 @@ export function saveInterfaceDbu(store: RigStore, dbu: number | null): void {
 /** Whether the library is shown beside the rig. */
 export function loadLibraryOpen(store: RigStore): boolean {
   return store.read('libraryOpen') === true;
+}
+
+/** Whether the tour was taken, or skipped. */
+export function loadTourSeen(store: RigStore): boolean {
+  return store.read('tourSeen') === true;
+}
+
+export function saveTourSeen(store: RigStore): void {
+  store.write('tourSeen', true);
 }
 
 export function saveLibraryOpen(store: RigStore, open: boolean): void {
