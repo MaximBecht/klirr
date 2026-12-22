@@ -143,8 +143,8 @@ press **Engage** and allow audio input. Your settings are remembered in the brow
   duller; an audio interface or a pedal in front fixes that.
 - **Latency** in the browser is roughly 20–40 ms from string to ear on Windows in Chrome and Edge
   (browsers cannot use ASIO), more in Firefox. Fine for practice; the desktop app does better.
-  Click the latency figure in the footer for the browser's breakdown, or measure the real figure
-  with a cable from your interface's output to its input.
+  *Settings ▸ Latency* has the browser's breakdown, and measures the real figure with a cable from
+  your interface's output to its input.
 - **Cabinet IRs:** drop a `.wav` impulse response anywhere on the page (or use *Load IR…*); one
   longer than 3 seconds is taken for a sample to play.
   It is read locally and never uploaded.
@@ -152,7 +152,7 @@ press **Engage** and allow audio input. Your settings are remembered in the brow
   right one.
 
 **Help** shows the version and build, and helps report a bug: *Write Email* opens your mail
-program with a message to support@bechtstudio.com. Only if you tick the box does it include your
+program with a message to support@bechtstudio.com. Only if you switch it on does it include your
 system and audio setup and save a report file for you to attach (in the desktop app, with its
 recent log); *What is included* shows the whole report first. Klirr sends nothing itself.
 

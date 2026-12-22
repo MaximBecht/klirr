@@ -12,6 +12,8 @@ export interface Gesture {
   more?: string;
   /** Only in the Help. */
   rare?: boolean;
+  /** Other words that someone may search the Help for. */
+  keywords?: string;
 }
 
 /** The most useful ones first: where there is no room for all of them, the last ones go. */
@@ -19,55 +21,65 @@ export const GESTURES: readonly Gesture[] = [
   {
     how: 'Click a red light',
     what: 'on / bypassed',
+    keywords: 'mute switch bypass off',
     more: 'Every node and lane has one in its top right corner. The silver footswitch of a pedal does the same.',
   },
   {
     how: 'Right-click',
     what: 'add / node menu',
+    keywords: 'context insert delete copy',
     more: 'On a node or a lane: all that can be done with it, such as bypass, duplicate, group and delete. On an empty spot it adds a node, on a cable it puts one into it. A double-click on an empty spot, or + ADD, adds one too.',
   },
   {
     how: 'Drag jack to jack',
     what: 'plug a cable',
+    keywords: 'connect patch wire',
     more: 'Let go on an empty spot to add a node there. Colours only tell cables apart; a double cable is stereo.',
   },
-  { how: 'Double-click a cable', what: 'unplug it' },
+  { how: 'Double-click a cable', what: 'unplug it', keywords: 'disconnect remove delete wire' },
   {
     how: 'Drag / scroll',
     what: 'move / zoom',
+    keywords: 'pan navigate',
     more: 'Drag an empty spot to move the view. To turn a knob by scrolling, click it first.',
   },
   {
     how: 'Shift-drag',
     what: 'select several',
+    keywords: 'selection multiple',
     more: 'Draws a box around them. Shift-click adds one more.',
   },
   {
     how: 'Ctrl+G',
     what: 'group into a lane',
+    keywords: 'ungroup folder shortcut',
     more: 'A lane has a name, one light for everything in it, and an arrow that folds it up. Drag nodes in or out; Ctrl+Shift+G dissolves it.',
   },
   {
     how: 'On a touch screen',
     what: 'hold for a right click',
+    keywords: 'phone tablet finger',
     more: 'Two fingers zoom and move the view. To select several, hold one, choose Select more, and tap the others.',
     rare: true,
   },
   {
     how: 'Turn a knob',
     what: 'drag it up or down',
+    keywords: 'value parameter default',
     more: 'Hold Shift for fine steps, and double-click to reset it. After a click on a knob, scrolling turns it too.',
     rare: true,
   },
   {
     how: 'Ctrl+Z',
     what: 'undo',
+    keywords: 'redo shortcut',
     more: 'Also brings back the rig from before a preset.',
     rare: true,
   },
   {
     how: 'A dimmed node',
     what: 'is not heard',
+    keywords: 'silent no sound grey unconnected',
     more: 'No cables lead through it from an input to the output.',
     rare: true,
   },
@@ -91,12 +103,15 @@ export function gestureBar(): HTMLElement {
 
 /** Fills the list in the Help. */
 export function describeGestures(list: HTMLElement): void {
-  for (const { how, what, more } of GESTURES) {
-    const dt = el('dt');
-    dt.textContent = how;
-    const dd = el('dd');
+  for (const { how, what, more, keywords } of GESTURES) {
+    const name = el('div', 'setting-name');
+    name.textContent = how;
+    const text = el('p', 'setting-hint');
     const first = what.charAt(0).toUpperCase() + what.slice(1);
-    dd.textContent = more === undefined ? `${first}.` : `${first}. ${more}`;
-    list.append(dt, dd);
+    text.textContent = more === undefined ? `${first}.` : `${first}. ${more}`;
+    const topic = el('div', 'setting setting--topic');
+    if (keywords !== undefined) topic.dataset.keywords = keywords;
+    topic.append(name, text);
+    list.append(topic);
   }
 }

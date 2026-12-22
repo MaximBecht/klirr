@@ -134,14 +134,24 @@ export async function engage(page: Page): Promise<void> {
 
 /** The window with the app's settings. */
 export const settingsWindow = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+export const helpWindow = (page: Page) => page.getByRole('dialog', { name: 'Help' });
 
 /** Opens the settings at a page. */
 export async function openSettings(page: Page, name: string): Promise<Locator> {
   await page.locator('#menu-settings').click();
-  const settings = settingsWindow(page);
-  await settings.getByRole('button', { name, exact: true }).click();
-  await expect(settings.getByRole('region', { name, exact: true })).toBeVisible();
-  return settings;
+  return goTo(settingsWindow(page), name);
+}
+
+/** Opens the help at a page. */
+export async function openHelp(page: Page, name: string): Promise<Locator> {
+  await page.locator('#menu-help').click();
+  return goTo(helpWindow(page), name);
+}
+
+async function goTo(window: Locator, name: string): Promise<Locator> {
+  await window.getByRole('button', { name, exact: true }).click();
+  await expect(window.getByRole('region', { name, exact: true })).toBeVisible();
+  return window;
 }
 
 export async function openRig(page: Page): Promise<void> {

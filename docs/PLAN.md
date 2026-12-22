@@ -39,7 +39,7 @@ why. Update it when a decision changes.
 | Samples to try the amp with | Riffs of our own, played by a string synthesiser in code (no third-party files) + load your own sound files |
 | Technical names | repo `klirr`, crate `klirr-dsp`, web package `klirr-web`, desktop app id `com.bechtstudio.klirr` |
 | Web address | `klirr.bechtstudio.com` (the app); product page on bechtstudio.com |
-| Bug reports | Email to support@bechtstudio.com from the Help panel; the report (system, audio setup, log) only with the user's consent, saved as a file to attach. No server |
+| Bug reports | Email to support@bechtstudio.com from the Help window; the report (system, audio setup, log) only with the user's consent, saved as a file to attach. No server |
 | Windows installer | One installer with both builds; **ASIO support (GPLv3)** is a component, selected by default |
 | Release trust | `SHA256SUMS`, a GitHub build attestation per file, immutable releases; code signing later |
 
@@ -270,11 +270,12 @@ from the amp's presets: the amp cannot show a rig, and neither it nor an older K
 damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
 default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
 
-The app's settings are in one window over the dimmed app (`web/src/ui/paged-window.ts`), with a
-search and a list of pages. A page is a `section` with a `data-page` in `web/index.html`, and nothing
-else has to know of it. The search finds every `.setting` by its name, its hint and its
-`data-keywords`, and leads to it. A setting is there if it is about the app or the computer; what belongs to
-one tool, like the reference pitch of the tuner, stays with the tool. Changes count at once.
+The settings and the help are each a window over the dimmed app (`web/src/ui/paged-window.ts`), with
+a search and a list of pages. A page is a `section` with a `data-page` in `web/index.html`, and
+nothing else has to know of it. The search finds every setting and every topic of the help by its
+name, its text and its `data-keywords`, and leads to it. A setting is there if it is about the app
+or the computer; what belongs to one tool, like the reference pitch of the tuner, stays with the
+tool. Changes count at once.
 
 On the canvas the presets are cards, each with a small picture of its rig: first what comes with
 Klirr, then the user's own. *Listen* puts one on the canvas and plays a sample through it, so what
@@ -679,7 +680,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [ ] Desktop: device hot-plug events (devices added or removed while the app runs)
 - [x] ASIO in a release build: one Windows installer, ASIO as a pre-selected GPLv3 component;
   third-party notices installed with release builds
-- [x] Help panel: version and build, links, bug report by email with an optional report file
+- [x] Help window: version and build, links, bug report by email with an optional report file
   (desktop: with the app's log, which survives a crash)
 - [x] Release workflow → GitHub Releases (Windows, macOS universal, Linux AppImage + `.deb`,
   source + ASIO SDK, `SHA256SUMS`, build attestations)

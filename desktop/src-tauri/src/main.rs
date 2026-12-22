@@ -514,7 +514,7 @@ fn hardware_setup(audio: State<'_, Audio>, host: String, output: String) -> Resu
     audio.hardware_setup(some(host), some(output))
 }
 
-/// What the Help panel's report needs from the native side.
+/// What the Help window's report needs from the native side.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Diagnostics {
@@ -595,7 +595,7 @@ fn report_name_allowed(name: &str) -> bool {
         && !name.contains("..")
 }
 
-/// Where the Help panel's links may lead: the support address, the website, the source.
+/// Where the Help window's links may lead: the support address, the website, the source.
 /// An entry ending in `/` or `?` allows what follows it; the entry without it is allowed too.
 const LINKS: &[&str] = &[
     "mailto:support@bechtstudio.com?",
@@ -610,7 +610,7 @@ fn link_allowed(url: &str) -> bool {
         .any(|&prefix| url.starts_with(prefix) || url == &prefix[..prefix.len() - 1])
 }
 
-/// Opens a link of the Help panel in the system's browser or mail program.
+/// Opens a link of the Help window in the system's browser or mail program.
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     if !link_allowed(&url) {

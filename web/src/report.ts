@@ -1,5 +1,5 @@
 // Bug reports: the text of the report file and the email that goes with it. Klirr sends
-// nothing itself: the Help panel opens the user's mail program with a short message and saves
+// nothing itself: the Help window opens the user's mail program with a short message and saves
 // the full report for them to attach, and only with their consent.
 
 import { PARAMS } from './params';

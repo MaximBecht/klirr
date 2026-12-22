@@ -54,7 +54,7 @@
           type="button"
           class="menu-item"
           id="menu-help"
-          popovertarget="help-panel"
+          popovertarget="help-window"
           aria-haspopup="dialog"
         >
           HELP
@@ -250,7 +250,13 @@
       </div>
 
       <!-- A window with pages (`ui/paged-window.ts`): a section with a `data-page` is one. -->
-      <div class="window" id="settings-window" popover data-title="Settings">
+      <div
+        class="window"
+        id="settings-window"
+        popover
+        data-title="Settings"
+        data-nothing="No matching settings"
+      >
         <section data-page="device" data-page-icon="device" data-group="Audio" data-title="Device">
           <h4 class="setting-heading">Input and output</h4>
           <div class="setting-card">
@@ -700,201 +706,368 @@
         </p>
       </div>
 
+      <!-- The help: a window with pages, like the settings. -->
       <div
-        class="panel panel--narrow"
-        id="help-panel"
+        class="window"
+        id="help-window"
         popover
-        role="dialog"
-        aria-labelledby="help-title"
+        data-title="Help"
+        data-nothing="No matching help topics"
       >
-        <div class="panel-head">
-          <h2 id="help-title">HELP</h2>
-          <button
-            type="button"
-            class="panel-close"
-            popovertarget="help-panel"
-            popovertargetaction="hide"
-            aria-label="Close"
-            data-icon="close"
-          ></button>
-        </div>
-
-        <!-- For the rig canvas only. -->
-        <section class="settings-section" id="guide-section" aria-labelledby="guide-title" hidden>
-          <h3 class="settings-heading" id="guide-title">HOW THE RIG WORKS</h3>
-          <button type="button" class="btn btn--start btn--compact" id="guide-tour">
-            TAKE THE TOUR
-          </button>
-          <dl class="guide-list" id="guide-list"></dl>
+        <section
+          data-page="rig"
+          data-page-icon="gestures"
+          data-group="Guide"
+          data-title="Using the rig"
+          data-rig
+        >
+          <h4 class="setting-heading">Start here</h4>
+          <div class="setting-card">
+            <div class="setting" data-keywords="introduction tutorial first steps beginner">
+              <div class="setting-name">
+                The tour
+                <p class="setting-hint">A few stops on the rig itself, each to try right there.</p>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="btn btn--start btn--compact" id="guide-tour">
+                  TAKE THE TOUR
+                </button>
+              </div>
+            </div>
+          </div>
+          <h4 class="setting-heading">On the canvas</h4>
+          <div class="setting-card" id="guide-list"></div>
         </section>
-
-        <section class="settings-section" aria-labelledby="latency-title">
-          <h3 class="settings-heading" id="latency-title">LATENCY</h3>
-          <details class="help-more" id="latency-guide">
-            <summary>What the figures mean, and how to get lower</summary>
-            <div class="panel-text">
-              <p data-web>
-                <strong>The estimate</strong> adds up what the browser reports. It updates while you
-                play and costs nothing, but it misses what the browser does not know: the
-                interface's converters and driver buffers and, where Input says “not reported”, the
-                whole input side. The real figure is usually higher.
+        <section
+          data-page="latency"
+          data-page-icon="latency"
+          data-group="Guide"
+          data-title="Latency"
+        >
+          <h4 class="setting-heading">Right now</h4>
+          <div class="setting-card">
+            <div class="setting">
+              <div class="setting-name">
+                Your own figures
+                <p class="setting-hint">The estimate, the dropouts and the measurement.</p>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="link-button" id="help-latency-settings">
+                  Settings: Latency
+                </button>
+              </div>
+            </div>
+          </div>
+          <h4 class="setting-heading">What the figures mean</h4>
+          <div class="setting-card">
+            <div class="setting setting--topic" data-keywords="delay lag" data-web>
+              <div class="setting-name">Estimate</div>
+              <p class="setting-hint">
+                Adds up what the browser reports. It updates while you play and costs nothing, but
+                it misses what the browser does not know: the interface's converters and driver
+                buffers and, where it says “Input not reported”, the whole input side. The real
+                figure is usually higher.
               </p>
-              <p data-desktop hidden>
-                <strong>The estimate</strong> adds up what the audio driver reports: the input and
-                output buffers, and the wait between them (counted as input). It updates while you
-                play and costs nothing, but it misses what the driver does not report, such as the
-                interface's converters. The real figure is usually a little higher.
+            </div>
+            <div class="setting setting--topic" data-keywords="delay lag" data-desktop hidden>
+              <div class="setting-name">Estimate</div>
+              <p class="setting-hint">
+                Adds up what the audio driver reports: the input and output buffers, and the wait
+                between them (counted as input). It updates while you play and costs nothing, but it
+                misses what the driver does not report, such as the interface's converters. The real
+                figure is usually a little higher.
               </p>
-              <p>
-                <strong>The measurement</strong> is the real string-to-ear figure. Connect a cable
-                from your interface's output to the input selected in Klirr, turn your speakers or
-                headphones down, mute your strings and press Measure. Klirr replaces the amp with a
-                few short clicks for a second or two and times how long each takes to come back. It
-                runs only when you press the button and adds nothing to the signal path.
+            </div>
+            <div class="setting setting--topic" data-keywords="loopback round trip delay lag">
+              <div class="setting-name">Measurement</div>
+              <p class="setting-hint">
+                The real figure, from string to ear. Connect a cable from your interface's output to
+                the input selected in Klirr, turn your speakers or headphones down, mute your
+                strings and press Measure. Klirr replaces the amp with a few short clicks for a
+                second or two and times how long each takes to come back. It runs only when you
+                press the button and adds nothing to the signal path.
               </p>
-              <p data-web>
-                <strong>Dropouts</strong> are counted when the audio thread falls behind and never
-                catches up. You may hear a tick or a gap, and the sound that arrived in the meantime
-                now waits in a buffer, so the latency grows by that much and stays there. If the
-                latency grows and dropouts are counted, close other programs and browser tabs, or
-                try another browser. If it grows without dropouts, the browser is adding buffering
-                on its own.
+            </div>
+            <div
+              class="setting setting--topic"
+              data-keywords="crackle glitches clicks stutter"
+              data-web
+            >
+              <div class="setting-name">Dropouts</div>
+              <p class="setting-hint">
+                Counted when the audio thread falls behind and never catches up. You may hear a tick
+                or a gap, and the sound that arrived in the meantime now waits in a buffer, so the
+                latency grows by that much and stays there. If the latency grows and dropouts are
+                counted, close other programs and browser tabs, or try another browser. If it grows
+                without dropouts, the browser is adding buffering on its own.
               </p>
-              <p data-desktop hidden>
-                <strong>Dropouts</strong> are counted when the output finds too little input
-                waiting. You hear a short gap, and Klirr keeps a little more input in reserve from
-                then on, so the latency grows by that much and stays there until you engage again.
-                If dropouts keep coming, close other programs that use audio, or choose a larger
-                buffer in the settings.
+            </div>
+            <div
+              class="setting setting--topic"
+              data-keywords="crackle glitches clicks stutter"
+              data-desktop
+              hidden
+            >
+              <div class="setting-name">Dropouts</div>
+              <p class="setting-hint">
+                Counted when the output finds too little input waiting. You hear a short gap, and
+                Klirr keeps a little more input in reserve from then on, so the latency grows by
+                that much and stays there until you engage again. If dropouts keep coming, close
+                other programs that use audio, or choose a larger buffer in the settings.
               </p>
-              <h3>What to expect</h3>
-              <ul data-desktop hidden>
-                <li>
-                  <strong>WASAPI exclusive</strong> (Windows) runs your interface at its smallest
-                  buffer, without the Windows audio engine in between. It takes the interface for
-                  Klirr alone: other programs cannot play on it while Klirr runs.
-                </li>
-                <li>
-                  <strong>WASAPI shared</strong> goes through the Windows audio engine and lets
-                  other programs play along, but it is slow: about 90 ms measured on a Focusrite
-                  Scarlett. Use it to try Klirr out, then switch to exclusive or ASIO.
-                </li>
-                <li>
-                  <strong>ASIO</strong>, where available, talks to your interface's own driver.
-                  Choose the buffer size under Settings, or keep the driver's own (set in its
-                  control panel).
-                </li>
-                <li>
-                  <strong>Core Audio</strong> (macOS) lets Klirr choose its own buffer under
-                  Settings. <strong>JACK</strong> or PipeWire (Linux) run every app at the server's
-                  buffer size; set it there.
-                </li>
-                <li>
-                  <strong>Bluetooth</strong> headphones or speakers add 100–300 ms. Use wired
-                  headphones, ideally plugged into your interface.
-                </li>
-              </ul>
-              <ul data-web>
-                <li>
-                  <strong>macOS</strong> usually gives the lowest latency. Core Audio lets every app
-                  run with small buffers, so Safari and Chrome both benefit.
-                </li>
-                <li>
-                  <strong>Windows</strong> browsers cannot use ASIO; they go through the Windows
-                  audio engine. Chrome and Edge are typically around 20–40 ms. Firefox buffers more
-                  on the input side and is often around 50 ms: fine for trying out the amp.
-                </li>
-                <li>
-                  <strong>Linux</strong> depends on the sound server (PipeWire or PulseAudio) and
-                  its buffer size.
-                </li>
-                <li>
-                  <strong>Bluetooth</strong> headphones or speakers add 100–300 ms. Use wired
-                  headphones, ideally plugged into your interface.
-                </li>
-                <li>
-                  Run your interface at the same sample rate as the system (48 kHz), and close other
-                  programs that use audio.
-                </li>
-              </ul>
-              <p data-web>
+            </div>
+          </div>
+          <h4 class="setting-heading">What to expect</h4>
+          <div class="setting-card">
+            <div class="setting setting--topic" data-keywords="driver" data-desktop hidden>
+              <div class="setting-name">WASAPI exclusive</div>
+              <p class="setting-hint">
+                On Windows. Runs your interface at its smallest buffer, without the Windows audio
+                engine in between. It takes the interface for Klirr alone: other programs cannot
+                play on it while Klirr runs.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-keywords="driver" data-desktop hidden>
+              <div class="setting-name">WASAPI shared</div>
+              <p class="setting-hint">
+                On Windows. Goes through the Windows audio engine and lets other programs play
+                along, but it is slow: about 90 ms measured on a Focusrite Scarlett. Use it to try
+                Klirr out, then switch to exclusive or ASIO.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-keywords="driver Windows" data-desktop hidden>
+              <div class="setting-name">ASIO</div>
+              <p class="setting-hint">
+                Where available, talks to your interface's own driver. Choose the buffer size in the
+                settings, or keep the driver's own (set in its control panel).
+              </p>
+            </div>
+            <div
+              class="setting setting--topic"
+              data-keywords="driver Mac Apple"
+              data-desktop
+              hidden
+            >
+              <div class="setting-name">Core Audio</div>
+              <p class="setting-hint">
+                On macOS. Lets Klirr choose its own buffer in the settings.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-keywords="driver" data-desktop hidden>
+              <div class="setting-name">JACK or PipeWire</div>
+              <p class="setting-hint">
+                On Linux. Run every app at the server's buffer size; set it there.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-keywords="Mac Apple" data-web>
+              <div class="setting-name">macOS</div>
+              <p class="setting-hint">
+                Usually gives the lowest latency. Core Audio lets every app run with small buffers,
+                so Safari and Chrome both benefit.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-web>
+              <div class="setting-name">Windows</div>
+              <p class="setting-hint">
+                Browsers cannot use ASIO; they go through the Windows audio engine. Chrome and Edge
+                are typically around 20–40 ms. Firefox buffers more on the input side and is often
+                around 50 ms: fine for trying out the amp.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-web>
+              <div class="setting-name">Linux</div>
+              <p class="setting-hint">
+                Depends on the sound server (PipeWire or PulseAudio) and its buffer size.
+              </p>
+            </div>
+            <div class="setting setting--topic" data-keywords="wireless">
+              <div class="setting-name">Bluetooth</div>
+              <p class="setting-hint">
+                Headphones or speakers add 100–300 ms. Use wired headphones, ideally plugged into
+                your interface.
+              </p>
+            </div>
+          </div>
+          <h4 class="setting-heading" data-web>How to get lower</h4>
+          <div class="setting-card" data-web>
+            <div class="setting setting--topic">
+              <div class="setting-name">Sample rate</div>
+              <p class="setting-hint">Run your interface at the same one as the system (48 kHz).</p>
+            </div>
+            <div class="setting setting--topic">
+              <div class="setting-name">Other programs</div>
+              <p class="setting-hint">Close those that use audio.</p>
+            </div>
+            <div class="setting setting--topic" data-keywords="download install">
+              <div class="setting-name">Desktop app</div>
+              <p class="setting-hint">
                 The planned desktop app talks to ASIO and Core Audio directly and aims for about
                 5–10 ms.
               </p>
             </div>
-          </details>
-        </section>
-
-        <section class="settings-section" aria-labelledby="about-title">
-          <h3 class="settings-heading" id="about-title">ABOUT</h3>
-          <dl class="settings-rows settings-values">
-            <dt class="settings-label">Version</dt>
-            <dd id="about-version">—</dd>
-            <dt class="settings-label">Build</dt>
-            <dd id="about-build">—</dd>
-            <dt class="settings-label">License</dt>
-            <dd id="about-license">MIT</dd>
-          </dl>
-          <p class="settings-note">
-            Klirr is free and open source, made by BechtStudio. All sound is processed on your
-            computer; nothing is uploaded.
-          </p>
-          <p class="help-links">
-            <a href="https://bechtstudio.com/en/work/klirr" target="_blank" rel="noopener"
-              >Website</a
-            >
-            <a href="https://github.com/MaximBecht/klirr" target="_blank" rel="noopener"
-              >Source code</a
-            >
-            <a href="https://github.com/MaximBecht/klirr/releases" target="_blank" rel="noopener"
-              ><span data-web>Desktop app</span><span data-desktop hidden>Releases</span></a
-            >
-            <a
-              href="https://klirr.bechtstudio.com/"
-              target="_blank"
-              rel="noopener"
-              data-desktop
-              hidden
-              >Web version</a
-            >
-          </p>
-        </section>
-
-        <section class="settings-section" aria-labelledby="report-title">
-          <h3 class="settings-heading" id="report-title">REPORT A BUG</h3>
-          <p class="settings-note">
-            Something not working? Write to
-            <a class="help-mail" href="mailto:support@bechtstudio.com">support@bechtstudio.com</a>:
-            what you did, what you expected and what happened instead.
-          </p>
-          <label class="report-consent">
-            <input type="checkbox" id="report-consent" />
-            <span
-              >Include information about my system and audio setup<span data-desktop hidden>
-                and the app's recent log</span
-              ></span
-            >
-          </label>
-          <details class="report-preview" id="report-preview-box">
-            <summary>What is included</summary>
-            <pre id="report-preview"></pre>
-          </details>
-          <div class="report-actions">
-            <button type="button" class="btn btn--ghost" id="report-email">WRITE EMAIL</button>
-            <button type="button" class="btn btn--ghost" id="report-save" disabled>
-              SAVE FILE
-            </button>
-            <button type="button" class="btn btn--ghost" id="report-copy" disabled>COPY</button>
           </div>
-          <p class="settings-note" id="report-status" role="status" aria-live="polite"></p>
-          <p class="settings-note">
-            Klirr sends nothing itself. Write Email opens your mail program with a short message;
-            with the box ticked, it also saves the report as a file for you to attach. You see
-            everything before you send it. The report holds no personal data beyond the names of
-            your audio devices<span data-desktop hidden
-              >; folder paths show your home folder as ~</span
-            >.
+        </section>
+        <section
+          data-page="report"
+          data-page-icon="bug"
+          data-group="Klirr"
+          data-title="Report a bug"
+        >
+          <p class="window-text">
+            Something not working? Write to
+            <a class="link" href="mailto:support@bechtstudio.com">support@bechtstudio.com</a>: what
+            you did, what you expected and what happened instead.
           </p>
+          <h4 class="setting-heading">What goes with it</h4>
+          <div class="setting-card">
+            <div class="setting" data-keywords="privacy consent log diagnostics">
+              <div class="setting-name">
+                <span id="report-consent-label">My system and audio setup</span>
+                <p class="setting-hint">
+                  Helps to find out what went wrong.<span data-desktop hidden>
+                    The app's recent log comes with it.</span
+                  >
+                  No personal data beyond the names of your audio devices<span data-desktop hidden
+                    >; folder paths show your home folder as ~</span
+                  >.
+                </p>
+              </div>
+              <div class="setting-control">
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--toggle"
+                  id="report-consent"
+                  aria-pressed="false"
+                  aria-labelledby="report-consent-label"
+                >
+                  OFF
+                </button>
+              </div>
+            </div>
+            <details class="report-preview" id="report-preview-box">
+              <summary>What is included</summary>
+              <pre id="report-preview"></pre>
+            </details>
+          </div>
+          <h4 class="setting-heading">Send it</h4>
+          <div class="setting-card">
+            <div class="setting" data-keywords="mail contact support address">
+              <div class="setting-name">
+                Email
+                <p class="setting-hint">
+                  Opens your mail program with a short message. With your setup switched on, it also
+                  saves the report as a file for you to attach.
+                </p>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="btn btn--ghost" id="report-email">WRITE EMAIL</button>
+              </div>
+            </div>
+            <div class="setting" data-keywords="download clipboard">
+              <div class="setting-name">
+                Report file
+                <p class="setting-hint">
+                  The same report, to send some other way. Switch on your setup first.
+                </p>
+              </div>
+              <div class="setting-control">
+                <button type="button" class="btn btn--ghost" id="report-save" disabled>
+                  SAVE FILE</button
+                ><button type="button" class="btn btn--ghost" id="report-copy" disabled>
+                  COPY
+                </button>
+              </div>
+            </div>
+            <p class="notice" id="report-status" role="status" aria-live="polite" hidden></p>
+          </div>
+          <p class="window-text window-text--after">
+            Klirr sends nothing itself. You see everything before you send it.
+          </p>
+        </section>
+        <section data-page="about" data-page-icon="info" data-group="Klirr" data-title="About">
+          <h4 class="setting-heading">This Klirr</h4>
+          <div class="setting-card">
+            <div class="setting">
+              <div class="setting-name">Version</div>
+              <div class="setting-control">
+                <span class="setting-value" id="about-version">—</span>
+              </div>
+            </div>
+            <div class="setting" data-keywords="commit date">
+              <div class="setting-name">Build</div>
+              <div class="setting-control">
+                <span class="setting-value" id="about-build">—</span>
+              </div>
+            </div>
+            <div class="setting" data-keywords="GPL">
+              <div class="setting-name">
+                License
+                <p class="setting-hint">
+                  Free and open source, made by BechtStudio.<span id="about-license-detail"></span>
+                </p>
+              </div>
+              <div class="setting-control">
+                <span class="setting-value" id="about-license">MIT</span>
+              </div>
+            </div>
+            <div class="setting" data-keywords="data tracking">
+              <div class="setting-name">
+                Privacy
+                <p class="setting-hint">
+                  All sound is processed on your computer; nothing is uploaded.
+                </p>
+              </div>
+            </div>
+          </div>
+          <h4 class="setting-heading">On the web</h4>
+          <div class="setting-card">
+            <div class="setting">
+              <div class="setting-name">Website</div>
+              <div class="setting-control">
+                <a
+                  class="link"
+                  href="https://bechtstudio.com/en/work/klirr"
+                  target="_blank"
+                  rel="noopener"
+                  >bechtstudio.com</a
+                >
+              </div>
+            </div>
+            <div class="setting" data-keywords="GitHub">
+              <div class="setting-name">Source code</div>
+              <div class="setting-control">
+                <a
+                  class="link"
+                  href="https://github.com/MaximBecht/klirr"
+                  target="_blank"
+                  rel="noopener"
+                  >github.com/MaximBecht/klirr</a
+                >
+              </div>
+            </div>
+            <div class="setting" data-keywords="download install update version">
+              <div class="setting-name">
+                <span data-web>Desktop app</span><span data-desktop hidden>Releases</span>
+              </div>
+              <div class="setting-control">
+                <a
+                  class="link"
+                  href="https://github.com/MaximBecht/klirr/releases"
+                  target="_blank"
+                  rel="noopener"
+                  >github.com/MaximBecht/klirr/releases</a
+                >
+              </div>
+            </div>
+            <div class="setting" data-keywords="browser" data-desktop hidden>
+              <div class="setting-name">Web version</div>
+              <div class="setting-control">
+                <a class="link" href="https://klirr.bechtstudio.com/" target="_blank" rel="noopener"
+                  >klirr.bechtstudio.com</a
+                >
+              </div>
+            </div>
+          </div>
         </section>
       </div>
 

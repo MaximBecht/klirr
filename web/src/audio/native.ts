@@ -163,7 +163,7 @@ export class NativeEngine implements AmpEngine {
     return invoke<string>('save_report', { name, text });
   }
 
-  /** Opens one of the Help panel's links in the system's browser or mail program. */
+  /** Opens one of the Help window's links in the system's browser or mail program. */
   static openLink(url: string): Promise<void> {
     return invoke('open_link', { url });
   }

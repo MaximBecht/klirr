@@ -18,6 +18,8 @@ export interface IndexedPage extends SearchPage {
 export interface WindowSearchOptions {
   /** The name of the window. */
   name: string;
+  /** What to say when nothing is found. */
+  nothing: string;
   /** What there is to find, as of now. */
   index: () => readonly IndexedPage[];
   /** Goes to a page, or to an entry of it; both by number. */
@@ -126,7 +128,7 @@ export class WindowSearch {
         return page ? [this.group(f, page, query)] : [];
       }),
     );
-    this.none.textContent = found.length === 0 ? 'No matching settings' : '';
+    this.none.textContent = found.length === 0 ? this.options.nothing : '';
     this.results.hidden = false;
     this.results.scrollTop = 0;
     this.field.setAttribute('aria-expanded', 'true');

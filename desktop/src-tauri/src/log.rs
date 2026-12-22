@@ -1,7 +1,7 @@
 //! The app's log: what it did, for bug reports. It holds what the app opened and what failed
 //! (no audio, no parameter turns), so it stays short.
 //!
-//! The recent lines are kept in memory for the Help panel's report, and written to
+//! The recent lines are kept in memory for the Help window's report, and written to
 //! `klirr.log` in the app's log folder as they come, so they outlive a crash. Each start
 //! moves the last run's file to `klirr.previous.log`; a run that ended cleanly says so in its
 //! last line, so the report includes the previous run only when it did not (a crash, or the

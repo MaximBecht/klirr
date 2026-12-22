@@ -5,7 +5,8 @@
 // The pages are written in the page's HTML. A new one is one more `section` there, with its
 // `data-page`, `data-title`, `data-group` and `data-page-icon`: the list follows from that. The
 // search finds every `.setting` on them by its name and its hints. Other words that someone may
-// look for are in its `data-keywords`. One with `data-unlisted` is not found.
+// look for are in its `data-keywords`. One with `data-unlisted` is not found. A text of the help is
+// a `.setting`, too, with `.setting--topic`.
 //
 // What opens it has the window's id as its `popovertarget`, and the page to open in
 // `data-opens-page`, if it is for one.
@@ -79,6 +80,7 @@ export class PagedWindow {
 
     this.search = new WindowSearch({
       name,
+      nothing: element.dataset.nothing ?? '',
       index: () => this.pages.map((p) => ({ ...p, entries: settingsOf(p.element).map(describe) })),
       choose: (at, entry) => {
         const page = this.pages[at];

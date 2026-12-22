@@ -55,10 +55,13 @@ const PATHS = {
   dockLeft: 'M1.5 2.5h13v11h-13zM5.5 2.5v11',
   dockRight: 'M1.5 2.5h13v11h-13zM10.5 2.5v11',
   popOut: 'M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5v4h-9v-9h4',
-  // The pages of the settings
+  // The pages of the settings and the help
   device: 'M1.5 4.5h13v7h-13zM3.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0' + dot(9.5, 8) + dot(12, 8),
   latency: 'M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 4.8V8l2.3 1.6',
   workspace: 'M1.5 2.5h13v11h-13zM10.5 2.5v11M1.5 10.5h9',
+  gestures: 'M4.5 5.5a3.5 3.5 0 0 1 7 0v5a3.5 3.5 0 0 1-7 0zM8 4.5v2.5',
+  bug: 'M5 7.5a3 3 0 0 1 6 0v3a3 3 0 0 1-6 0zM6 5L4.5 3M10 5l1.5-2M5 8.5H2M11 8.5h3M5.3 11.7L3 13.3M10.7 11.7l2.3 1.6',
+  info: 'M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 7.3v3.7' + dot(8, 5),
   // What a rig is made of
   pedal: 'M3.5 1.5h9v13h-9zM6.5 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0' + dot(6, 5) + dot(10, 5),
   amp: 'M1.5 3.5h13v9h-13zM1.5 7.5h13' + dot(4.5, 5.5) + dot(8, 5.5) + dot(11.5, 5.5),

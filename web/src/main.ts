@@ -184,6 +184,9 @@ const rigModule = rigEnabled(window.location.search, storage) ? await import('./
 if (!rigModule) for (const e of document.querySelectorAll('[data-rig]')) e.remove();
 /** The app's settings: a page for the devices, one for the latency, and so on. */
 const settingsWindow = new PagedWindow($('settings-window'));
+const helpWindow = new PagedWindow($('help-window'));
+/** What is in front of the status line, when it is open. */
+const windows = [settingsWindow, helpWindow];
 /** Where the settings file is; the browser has none. */
 const configPath = document.getElementById('config-path');
 
@@ -303,12 +306,12 @@ function say(message: string, isError = false): void {
   remember(message, isError);
   footerStatus.textContent = message;
   footerStatus.classList.toggle('is-error', isError);
-  settingsWindow.tell(message, isError);
+  for (const w of windows) w.tell(message, isError);
   clearTimeout(statusTimer);
   statusTimer = setTimeout(
     () => {
       footerStatus.textContent = '';
-      settingsWindow.tell('', false);
+      for (const w of windows) w.tell('', false);
     },
     isError ? 10000 : 4000,
   );
@@ -668,10 +671,9 @@ if (rigModule) {
   footer?.remove();
   setLabel(bypassBtn, 'bypass', 'BYPASS ALL');
   setupRigSettings(rig);
-  $('guide-section').hidden = false;
   rigModule.describeGestures($('guide-list'));
   $('guide-tour').addEventListener('click', () => {
-    $('help-panel').hidePopover();
+    helpWindow.close();
     rig?.startTour();
   });
   // The amp has one cabinet. Here each is a node with a menu of its own, which loads files too.
@@ -1501,10 +1503,10 @@ setInterval(() => {
   updateLatency();
 }, 1000);
 $('latency-help').addEventListener('click', () => {
-  $('help-panel').showPopover();
-  const guide = $('latency-guide') as HTMLDetailsElement;
-  guide.open = true;
-  guide.parentElement?.scrollIntoView({ block: 'start' });
+  helpWindow.open('latency');
+});
+$('help-latency-settings').addEventListener('click', () => {
+  settingsWindow.open('latency');
 });
 
 /** Invalidates the measurement when the path it measured changes. */
@@ -1877,6 +1879,9 @@ setupHelp({
   messages: () => messages.all(),
   openLink: (url) => (Native ? Native.openLink(url) : openInBrowser(url)),
   saveReport: (name, text) => (Native ? Native.saveReport(name, text) : downloadText(name, text)),
+  sayError: (message) => {
+    say(message, true);
+  },
 });
 
 if (DESKTOP) {

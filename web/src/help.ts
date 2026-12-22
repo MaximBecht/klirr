@@ -1,4 +1,4 @@
-// The Help panel: about (version, build, license, links) and bug reports. What a report
+// The Help window: about (version, build, license, links) and bug reports. What a report
 // holds comes from `main.ts` (the audio setup) and, in the desktop app, the native side (the
 // system and its log); `report.ts` turns it into text.
 
@@ -25,6 +25,8 @@ export interface HelpHooks {
   openLink: (url: string) => Promise<void>;
   /** Saves the report under `name`; resolves with where it went, to tell the user. */
   saveReport: (name: string, text: string) => Promise<string>;
+  /** Says that something went wrong that is not about a report. */
+  sayError: (message: string) => void;
 }
 
 function $(id: string): HTMLElement {
@@ -34,11 +36,12 @@ function $(id: string): HTMLElement {
 }
 
 export function setupHelp(hooks: HelpHooks): void {
-  const panel = $('help-panel');
+  const helpWindow = $('help-window');
   const version = $('about-version');
   const build = $('about-build');
   const license = $('about-license');
-  const consent = $('report-consent') as HTMLInputElement;
+  const licenseDetail = $('about-license-detail');
+  const consent = $('report-consent');
   const previewBox = $('report-preview-box') as HTMLDetailsElement;
   const preview = $('report-preview');
   const emailBtn = $('report-email') as HTMLButtonElement;
@@ -46,14 +49,15 @@ export function setupHelp(hooks: HelpHooks): void {
   const copyBtn = $('report-copy') as HTMLButtonElement;
   const status = $('report-status');
 
-  /** The native side's part, as last asked (when the panel or the preview opened). */
+  /** The native side's part, as last asked (when the window or the preview opened). */
   let native: NativeDiagnostics | null = null;
   const showAbout = () => {
     version.textContent = describeVersion({ build: BUILD, platform: hooks.platform, native });
     build.textContent = `${BUILD.commit} · ${BUILD.date}`;
-    license.textContent = native?.asio
-      ? 'GPLv3 (this build contains the Steinberg ASIO SDK)'
-      : 'MIT';
+    license.textContent = native?.asio ? 'GPLv3' : 'MIT';
+    licenseDetail.textContent = native?.asio
+      ? ' MIT by itself; this build contains the Steinberg ASIO SDK, which makes it GPLv3.'
+      : '';
   };
   showAbout();
 
@@ -87,20 +91,25 @@ export function setupHelp(hooks: HelpHooks): void {
 
   const tell = (text: string, isError = false) => {
     status.textContent = text;
-    status.classList.toggle('is-error', isError);
+    status.hidden = text === '';
+    status.classList.toggle('notice--error', isError);
   };
+  const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
   const failed = (what: string) => (err: unknown) => {
-    tell(`${what}: ${err instanceof Error ? err.message : String(err)}`, true);
+    tell(`${what}: ${reason(err)}`, true);
   };
 
-  const renderConsent = () => {
-    saveBtn.disabled = copyBtn.disabled = !consent.checked;
-  };
-  consent.addEventListener('change', renderConsent);
-  renderConsent();
+  /** Whether the report goes with the message: only what the user has switched on. */
+  let isIncluded = false;
+  consent.addEventListener('click', () => {
+    isIncluded = !isIncluded;
+    consent.setAttribute('aria-pressed', String(isIncluded));
+    consent.textContent = isIncluded ? 'ON' : 'OFF';
+    saveBtn.disabled = copyBtn.disabled = !isIncluded;
+  });
 
-  panel.addEventListener('toggle', () => {
-    if (!panel.matches(':popover-open')) return;
+  helpWindow.addEventListener('toggle', () => {
+    if (!helpWindow.matches(':popover-open')) return;
     tell('');
     void refresh();
   });
@@ -118,7 +127,7 @@ export function setupHelp(hooks: HelpHooks): void {
 
   emailBtn.addEventListener('click', () => {
     const input = current();
-    const name = consent.checked ? reportFileName(input.created) : null;
+    const name = isIncluded ? reportFileName(input.created) : null;
     const saving = name ? save(input, name) : Promise.resolve(null);
     const opening = hooks.openLink(mailtoUrl(input, name));
     const fallback = 'No mail program opened? Write to the address above from any mail service.';
@@ -169,11 +178,13 @@ export function setupHelp(hooks: HelpHooks): void {
 
   // In the desktop app, links open in the system's browser and mail program.
   if (hooks.platform === 'desktop') {
-    panel.addEventListener('click', (e) => {
+    helpWindow.addEventListener('click', (e) => {
       const link = (e.target as Element | null)?.closest<HTMLAnchorElement>('a[href]');
       if (!link) return;
       e.preventDefault();
-      hooks.openLink(link.href).catch(failed('Could not open the link'));
+      hooks.openLink(link.href).catch((err: unknown) => {
+        hooks.sayError(`Could not open the link: ${reason(err)}`);
+      });
     });
   }
 }

@@ -105,14 +105,6 @@ test('the search finds figures that only show while audio runs', async ({ app: p
   await expect(settings.locator('.is-found')).toContainText('Audio is off');
 });
 
-test('the explanation of the latency is in the help', async ({ app: page }) => {
-  await openSettings(page, 'Latency');
-  await page.getByRole('button', { name: 'Help: Latency' }).click();
-  await expect(settingsWindow(page)).toBeHidden();
-  await expect(page.locator('#latency-guide')).toContainText('What to expect');
-  await expect(page.locator('#latency-guide .panel-text')).toBeInViewport();
-});
-
 test('the amp has no settings of the rig', async ({ app: page }) => {
   await page.locator('#menu-settings').click();
   await expect(settingsWindow(page).locator('.window-link')).toHaveText(['Device', 'Latency']);
