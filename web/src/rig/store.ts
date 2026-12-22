@@ -15,6 +15,7 @@ const KEYS = {
   tourSeen: 'klirr.tour-seen',
   hints: 'klirr.hints',
   tags: 'klirr.tags',
+  previewVolume: 'klirr.preview-volume',
 } as const;
 
 export type RigField = keyof typeof KEYS;
@@ -126,4 +127,14 @@ export function loadTags(store: RigStore): TagMap {
 export function saveTags(store: RigStore, tags: TagMap): boolean {
   store.write('tags', storedTags(tags));
   return JSON.stringify(storedTags(loadTags(store))) === JSON.stringify(storedTags(tags));
+}
+
+/** How loud the library plays a file to listen to, from 0 to 1. */
+export function loadPreviewVolume(store: RigStore): number {
+  const volume = store.read('previewVolume');
+  return typeof volume === 'number' && volume >= 0 && volume <= 1 ? volume : 0.7;
+}
+
+export function savePreviewVolume(store: RigStore, volume: number): void {
+  store.write('previewVolume', volume);
 }

@@ -386,7 +386,28 @@ a hidden A/B-Y in front of such a lane and a hidden mixer behind it
 
 The library has everything there is to build rigs from: NAM models, cabinets (the built-in ones and
 impulse responses), samples, presets and lanes. It has a search, says of each asset where it is and which rigs and lanes use it, and puts it into the rig:
-into the selected node, or wherever it is dragged.
+into the selected node, or wherever it is dragged. It is made for thousands of files: the list
+(`web/src/ui/virtual-list.ts`) scrolls through all of them and draws only what is in view.
+
+- It is organised with **tags** (`web/src/assets/tags.ts`). An asset can have several, which it
+  could not be in several folders: a cabinet is *4×12*, *dark* and *for the band* at once. They are
+  given to one asset, or to several chosen with Ctrl and Shift, and kept by the asset's key as
+  `tags`, next to the rig. A file's key comes from its contents, so its tags stay when it is renamed,
+  moved or deleted and added again. A tag has at most 24 characters and is the same in capitals and
+  small letters. The star is the tag *Favourite*. A preset's tags are part of the preset: the
+  library shows them and filters by them.
+- **Folders** are there only where they are real, which is inside the library's folder in the
+  desktop app. The library filters by them and never moves a file.
+- The search, the kind, the place, the folder and the tags all count together. The menu of tags
+  has only those that what is found has, so none of them leads to an empty list.
+- A sample has a **player** (`web/src/ui/audio-player.ts`), which plays it as it is, past the rig,
+  also while the sound is off; of an impulse response it shows the waveform. It decodes a file when it
+  has been chosen for a moment, a large one only when it is played, and holds one at a time.
+- In the desktop app the webview plays it, on the system's default output, while the engine has its
+  own device. If that is the default one in WASAPI exclusive mode, the webview gets no sound out and
+  does not notice, as Chromium goes on with an output that plays to nobody. So the player does not
+  start then, and says why. With ASIO it depends on the driver, and the player says what to do if
+  nothing is heard.
 
 - Six lanes come with Klirr, tuned to be about equally loud: *Wide Rhythm* (two amps, one on each
   side), *Singing Lead*, *Swirling Fuzz*, *Glass Clean*, and for a whole mix *Open Space* and *Final

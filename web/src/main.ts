@@ -52,6 +52,7 @@ import { withCtrl } from './ui/keys';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
 import { PagedWindow } from './ui/paged-window';
+import type { Trouble } from './ui/audio-player';
 import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
 import { Metronome } from './ui/metronome-panel';
@@ -572,6 +573,27 @@ async function openSounds(): Promise<{
   return { sounds: new NativeSounds(), reveal: revealFile };
 }
 
+/**
+ * What may keep the library's player silent in the desktop app: the webview plays it, on the
+ * system's default output, and the engine may have that to itself. The webview does not notice: it
+ * goes on as if it were heard.
+ */
+function previewTrouble(): Trouble | null {
+  if (!native?.running) return null;
+  const host = settings.host.toLowerCase();
+  if (host === 'wasapi-exclusive' && settings.outputDeviceId === '') {
+    return {
+      text: 'Klirr has the sound device to itself (WASAPI exclusive). Stop the sound to listen here.',
+      isCertain: true,
+    };
+  }
+  if (host !== 'wasapi-exclusive' && host !== 'asio') return null;
+  return {
+    text: 'Plays on the system’s default output. If you hear nothing, stop Klirr’s sound first.',
+    isCertain: false,
+  };
+}
+
 /** The settings that only the rig has: the interface's level, the workspace, the library. */
 function setupRigSettings(rig: Rig): void {
   const level = $('interface-level') as HTMLInputElement;
@@ -645,6 +667,11 @@ if (rigModule && metronome) {
     models: await openModels(),
     ...(await openSounds()),
     samples,
+    preview: {
+      // The desktop app's devices are not the webview's: that plays on the system's default.
+      device: () => (DESKTOP ? '' : settings.outputDeviceId),
+      trouble: previewTrouble,
+    },
     presets: {
       list: () => [
         ...rigPresets.map((p) => ({ kind: 'rig' as const, ...p })),
@@ -1205,6 +1232,8 @@ engine.onStateChange = (state) => {
   renderTone();
   renderInput();
   sampleStrip?.setState(state);
+  // The engine may want the device that the library plays on for itself (see `previewTrouble`).
+  if (native) rig?.stopPreview();
   updateLatency();
   if (native) {
     describeBuffer();

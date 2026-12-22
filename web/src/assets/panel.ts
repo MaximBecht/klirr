@@ -3,6 +3,7 @@
 
 import './panel.css';
 
+import { AudioPlayer, type AudioPlayerOptions, type Track } from '../ui/audio-player';
 import { isElement } from '../ui/dom';
 import { icon, kindIcon, setIcon, setLabel } from '../ui/icons';
 import { el } from '../ui/knob';
@@ -35,6 +36,9 @@ export interface AssetActions {
   reveal: (asset: Asset) => void;
   /** Changes the tags of assets; none of them is a preset. */
   tag: (assets: readonly Asset[], change: TagChange) => void;
+  /** What there is to hear or see of an asset, if there is. */
+  track: (asset: Asset) => Track | null;
+  player: AudioPlayerOptions;
   /** The folder the files are in, if they are in one. */
   folder?: { path: () => string; open: () => void; choose: () => void } | undefined;
 }
@@ -81,6 +85,7 @@ export class AssetPanel {
   private readonly name = el('strong', 'assets-name');
   private readonly star = el('button', 'assets-star');
   private readonly more = el('button', 'assets-more');
+  private readonly player: AudioPlayer;
   private readonly about = el('div', 'assets-about');
   private readonly tags: TagEditor;
   private readonly facts = el('dl', 'assets-facts');
@@ -152,7 +157,8 @@ export class AssetPanel {
         this.filters.addTag(tag);
       },
     });
-    const { title, name, star, more, about, tags, facts, buttons } = this;
+    this.player = new AudioPlayer(on.player);
+    const { title, name, star, more, player, about, tags, facts, buttons } = this;
     star.type = more.type = 'button';
     star.append(icon('star'));
     star.addEventListener('click', () => {
@@ -166,7 +172,7 @@ export class AssetPanel {
     this.openDetails(false);
     title.append(name, star, more);
     about.append(tags.element, facts);
-    details.append(this.none, title, about, buttons);
+    details.append(this.none, title, player.element, about, buttons);
 
     const add = textButton('ADD FILES…', () => {
       on.addFiles();
@@ -203,6 +209,12 @@ export class AssetPanel {
   /** The window it is in view in; null while it is in none. */
   setView(view: Window | null): void {
     this.rows.setView(view);
+    this.player.setView(view);
+  }
+
+  /** Stops the sound that is listened to. */
+  stopPlayer(): void {
+    this.player.stop();
   }
 
   /** Shows these assets, as far as the search lets them through. */
@@ -313,6 +325,7 @@ export class AssetPanel {
       End: this.shown.length - 1,
     }[e.key];
     if (to !== undefined) this.choose(to, e.shiftKey ? 'range' : 'one');
+    else if (e.key === ' ') this.player.toggle();
     else if (e.key === 'Enter') this.useChosen();
     else return;
     e.preventDefault();
@@ -342,6 +355,7 @@ export class AssetPanel {
     details.hidden = this.shown.length === 0;
     none.hidden = first !== undefined;
     title.hidden = about.hidden = buttons.hidden = first === undefined;
+    this.player.show(first && chosen.length === 1 ? this.on.track(first) : null);
     if (!first) {
       this.openDetails(false);
       return;

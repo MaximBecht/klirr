@@ -444,6 +444,17 @@ button.tag-name:hover,
   .assets-details > .assets-buttons {
     flex-wrap: nowrap;
   }
+  .assets:not(.is-open) .audio-player {
+    display: block;
+  }
+  .assets:not(.is-open) .audio-player:is([hidden], [data-playable='false']),
+  .assets:not(.is-open) .audio-player > :not(.audio-player-play) {
+    display: none;
+  }
+  .assets:not(.is-open) .audio-player-play {
+    width: 28px;
+    height: 28px;
+  }
   .assets-more {
     display: grid;
   }

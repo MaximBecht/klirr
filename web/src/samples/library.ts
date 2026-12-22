@@ -104,6 +104,13 @@ export class Samples {
     return RIFFS;
   }
 
+  /** The sound of a riff. */
+  async riff(key: string): Promise<Sound> {
+    const riff = RIFFS.find((r) => r.key === key);
+    if (!riff) throw new Error('it is not here');
+    return riff.load();
+  }
+
   /** Has `files` to choose from, in place of the ones before. */
   setFiles(files: readonly SampleSource[]): void {
     this.files = files;

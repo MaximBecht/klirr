@@ -68,6 +68,8 @@ export interface DesktopConfig {
   hints?: unknown;
   /** The user's tags in the library, by asset (`assets/tags.ts`). */
   tags?: unknown;
+  /** How loud the library plays a file to listen to, from 0 to 1. */
+  previewVolume?: unknown;
   /** The folder the user chose for their library: NAM models and sounds. */
   modelFolder?: unknown;
   /** The window around the rig canvas, as the user left it (`window.ts`). */

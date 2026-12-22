@@ -48,19 +48,23 @@ export function toSound(channels: readonly Float32Array[], sampleRate: number): 
 }
 
 /**
- * Reads a sound file of any format the browser knows (WAV, MP3, FLAC, OGG, M4A and others). The
- * file never leaves the machine. Throws an error that says why, for "Could not load it: …".
+ * Decodes a sound file of any format the browser knows (WAV, MP3, FLAC, OGG, M4A and others),
+ * which takes `bytes` away. Throws an error that says why, for "Could not load it: …".
  */
-export async function readSound(file: Blob): Promise<Sound> {
-  if (file.size > MAX_BYTES) throw new Error('the file is too large');
-  const bytes = await file.arrayBuffer();
+export async function decodeSound(bytes: ArrayBuffer): Promise<AudioBuffer> {
+  if (bytes.byteLength > MAX_BYTES) throw new Error('the file is too large');
   const decoder = new OfflineAudioContext(2, 1, RATE);
-  let buffer: AudioBuffer;
   try {
-    buffer = await decoder.decodeAudioData(bytes);
+    return await decoder.decodeAudioData(bytes);
   } catch {
     throw new Error('this is no sound file, or of a kind that cannot be read here');
   }
+}
+
+/** Reads a sound file for the sample players. The file never leaves the machine. */
+export async function readSound(file: Blob): Promise<Sound> {
+  if (file.size > MAX_BYTES) throw new Error('the file is too large');
+  const buffer = await decodeSound(await file.arrayBuffer());
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) =>
     buffer.getChannelData(c),
   );
