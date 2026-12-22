@@ -270,6 +270,12 @@ from the amp's presets: the amp cannot show a rig, and neither it nor an older K
 damage one by saving its own list. The canvas opens both kinds; an amp preset opens as the
 default rig, with its knobs, and stays as it is. Opening one is a step that undo takes back.
 
+The app's settings are in one window over the dimmed app (`web/src/ui/paged-window.ts`), with a
+search and a list of pages. A page is a `section` with a `data-page` in `web/index.html`, and nothing
+else has to know of it. The search finds every `.setting` by its name, its hint and its
+`data-keywords`, and leads to it. A setting is there if it is about the app or the computer; what belongs to
+one tool, like the reference pitch of the tuner, stays with the tool. Changes count at once.
+
 On the canvas the presets are cards, each with a small picture of its rig: first what comes with
 Klirr, then the user's own. *Listen* puts one on the canvas and plays a sample through it, so what
 the app can do is heard before a guitar is connected. Presets listened to one after the other are
@@ -558,10 +564,11 @@ master glide starts one cabinet latency, 32 samples, earlier).
   is prepared off the audio thread (`klirr_dsp::CustomIr`) and swapped in, the old one sent
   back to be freed, so the audio thread never allocates. Meters go to the webview 30 times a
   second over a Tauri channel, latency figures once a second.
-- The desktop UI keeps the whole audio setup in an **Audio** panel (driver, devices, sample
-  rate and buffer size menus where the driver lets Klirr choose, latency, test tone, Hardware
-  Setup) and has a **Help** menu. When an ASIO driver asks for a restart, the app reopens the
-  devices by itself. Settings live in a versioned `settings.json`; a log survives a crash.
+- The **Settings** window has the whole audio setup: on its *Device* page the driver, the devices, the
+  sample rate where the driver lets Klirr choose it, Hardware setup and the test tone; on its
+  *Latency* page the buffer size, the figures and the loopback measurement. When an ASIO driver
+  asks for a restart, the app reopens the devices by itself. Settings live in a versioned
+  `settings.json`; a log survives a crash.
 - Installers are small because no browser is bundled. Measured for 0.1.0-alpha.1: Windows
   installer (both builds) 3.3 MiB, macOS universal `.dmg` 6.3 MiB; the Linux AppImage and
   `.deb` together 82 MiB (the AppImage bundles its libraries).

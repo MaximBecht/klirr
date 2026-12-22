@@ -181,8 +181,8 @@ WASAPI (shared mode) on Windows, optionally ASIO; Core Audio on macOS; ALSA or J
 Windows it also has a WASAPI exclusive mode of its own, through the
 [wasapi](https://crates.io/crates/wasapi) crate. It is
 the audio side of the desktop app (below), and a command-line tool to compare native latency
-with the browser's. Its loopback measurement is the same click probe as the web app's
-latency panel, so the figures compare directly.
+with the browser's. Its loopback measurement is the same click probe as the web app's, so the
+figures compare directly.
 
 ```sh
 cargo run --release -p klirr-native -- devices                      # hosts and devices

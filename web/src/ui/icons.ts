@@ -19,6 +19,7 @@ const PATHS = {
   close: 'M4 4l8 8M12 4l-8 8',
   check: 'M3 8.5l3.5 3.5L13 4.5',
   chevron: 'M4.5 6.5L8 10l3.5-3.5',
+  back: 'M9.5 4L5.5 8l4 4',
   undo: 'M5.5 3l-3.5 3.5l3.5 3.5M2 6.5h8a3.5 3.5 0 0 1 0 7H6.5',
   redo: 'M10.5 3l3.5 3.5l-3.5 3.5M14 6.5H6a3.5 3.5 0 0 0 0 7h3.5',
   fit: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3',
@@ -54,6 +55,10 @@ const PATHS = {
   dockLeft: 'M1.5 2.5h13v11h-13zM5.5 2.5v11',
   dockRight: 'M1.5 2.5h13v11h-13zM10.5 2.5v11',
   popOut: 'M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5v4h-9v-9h4',
+  // The pages of the settings
+  device: 'M1.5 4.5h13v7h-13zM3.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0' + dot(9.5, 8) + dot(12, 8),
+  latency: 'M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 4.8V8l2.3 1.6',
+  workspace: 'M1.5 2.5h13v11h-13zM10.5 2.5v11M1.5 10.5h9',
   // What a rig is made of
   pedal: 'M3.5 1.5h9v13h-9zM6.5 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0' + dot(6, 5) + dot(10, 5),
   amp: 'M1.5 3.5h13v9h-13zM1.5 7.5h13' + dot(4.5, 5.5) + dot(8, 5.5) + dot(11.5, 5.5),
@@ -116,6 +121,6 @@ export function drawIcons(root: ParentNode): void {
   }
 }
 
-function isIcon(name: string): name is IconName {
+export function isIcon(name: string): name is IconName {
   return name in PATHS;
 }

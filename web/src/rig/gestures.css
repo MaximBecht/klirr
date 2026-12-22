@@ -15,6 +15,9 @@
   line-height: var(--line);
   color: var(--metal);
 }
+.rig-gestures[hidden] {
+  display: none;
+}
 .rig-gestures > li {
   white-space: nowrap;
 }

@@ -68,7 +68,8 @@ export interface ModelSettings {
   info: (id: string) => ModelInfo | undefined;
   /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
   interfaceDbu: () => number | null;
-  setInterfaceDbu: (dbu: number | null) => void;
+  /** Opens the setting for it. */
+  askInterfaceDbu: () => void;
 }
 
 /** Interface levels that make sense, in dBu. */
@@ -474,13 +475,11 @@ export class Inspector {
   private calibration(id: string, model: ModelInfo): HTMLElement[] {
     const { gearType, inputLevelDbu, outputLevelDbu } = model;
     if (inputLevelDbu === null) return [];
-    const level = el('input', 'text-input inspector-number');
-    level.type = 'number';
-    level.min = String(INTERFACE_DBU.min);
-    level.max = String(INTERFACE_DBU.max);
-    level.step = 'any';
+    const level = button('', () => {
+      this.models.askInterfaceDbu();
+    });
     level.title =
-      'The input level your audio interface clips at, from its specifications (“maximum input level”, at the gain you use)';
+      'The input level your audio interface clips at, from its specifications. Opens the settings.';
     const calibrate = button('CALIBRATE', () => {
       const dbu = this.models.interfaceDbu();
       if (dbu === null) return;
@@ -493,19 +492,15 @@ export class Inspector {
     });
     calibrate.title =
       'Set the levels so that the model hears your guitar as loud as the real one would';
-    const show = () => {
-      const dbu = this.models.interfaceDbu();
-      level.value = dbu === null ? '' : rounded(dbu);
-      calibrate.disabled = dbu === null;
-    };
-    level.addEventListener('change', () => {
-      const v = level.valueAsNumber;
-      const { min, max } = INTERFACE_DBU;
-      this.models.setInterfaceDbu(Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : null);
-      show();
-    });
-    show();
-    return [section('Calibration', field('Interface (dBu)', level), calibrate)];
+    const dbu = this.models.interfaceDbu();
+    level.textContent = dbu === null ? 'SET LEVEL…' : `${rounded(dbu)} dBu`;
+    // The row's label alone would leave out what it is set to.
+    level.setAttribute(
+      'aria-label',
+      `Interface level: ${dbu === null ? 'not set' : level.textContent}`,
+    );
+    calibrate.disabled = dbu === null;
+    return [section('Calibration', field('Interface', level), calibrate)];
   }
 
   private forCable(g: Graph, id: string): HTMLElement[] {

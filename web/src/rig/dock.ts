@@ -161,6 +161,14 @@ export class Dock {
     return this.isShown(id);
   }
 
+  /** Puts every panel back where it was at first; their windows close. */
+  reset(): void {
+    for (const w of [...this.windows.values()]) w.close();
+    this.over = null;
+    this.update(DEFAULT_LAYOUT);
+    this.on.keep(this.layout);
+  }
+
   /** Names the button that calls `toggle` for a panel: it says whether the panel is in view. */
   setToggle(id: PanelId, button: HTMLButtonElement): void {
     this.panels[id].toggle = button;

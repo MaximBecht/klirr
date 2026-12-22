@@ -132,6 +132,18 @@ export async function engage(page: Page): Promise<void> {
   await expect(page.locator('#footer-status')).not.toHaveClass(/is-error/);
 }
 
+/** The window with the app's settings. */
+export const settingsWindow = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+
+/** Opens the settings at a page. */
+export async function openSettings(page: Page, name: string): Promise<Locator> {
+  await page.locator('#menu-settings').click();
+  const settings = settingsWindow(page);
+  await settings.getByRole('button', { name, exact: true }).click();
+  await expect(settings.getByRole('region', { name, exact: true })).toBeVisible();
+  return settings;
+}
+
 export async function openRig(page: Page): Promise<void> {
   await page.goto('/?rig');
   await expect(page.locator('.rig-node')).toHaveCount(8);

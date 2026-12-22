@@ -58,8 +58,10 @@ import {
 } from './tuner';
 import * as fmt from './ui/format';
 import { drawIcons, setLabel } from './ui/icons';
+import { withCtrl } from './ui/keys';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
+import { PagedWindow } from './ui/paged-window';
 import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
 import { TunerView } from './ui/tuner-view';
@@ -90,19 +92,20 @@ const stopBtn = $('stop') as HTMLButtonElement;
 const bypassBtn = $('bypass') as HTMLButtonElement;
 const deviceNotice = $('device-notice');
 const driverLine = $('driver-line');
-const audioPanel = $('audio-panel');
+const statusCluster = $('status');
 const audioError = $('audio-error');
 const footerStatus = $('footer-status');
-const latencyButton = $('latency');
-const latencyPanel = $('latency-info');
-const latInput = $('lat-input');
-const latOutput = $('lat-output');
-const latEngine = $('lat-engine');
+const latencyOff = $('latency-off');
+const latencyEngage = $('latency-engage') as HTMLButtonElement;
+const latencyOn = $('latency-on');
+const latencyDropouts = $('latency-dropouts');
+const latParts = $('lat-parts');
 const latTotal = $('lat-total');
+const latDropouts = $('lat-dropouts');
+const latDropoutsDetail = $('lat-dropouts-detail');
 const latMeasured = $('lat-measured');
 const latMeasuredDetail = $('lat-measured-detail');
 const latMeasureBtn = $('lat-measure') as HTMLButtonElement;
-const latDropouts = $('lat-dropouts');
 const irButton = $('load-ir') as HTMLButtonElement;
 const irFile = $('ir-file') as HTMLInputElement;
 const irName = $('ir-name');
@@ -114,15 +117,6 @@ const rateDetail = $('sample-rate-detail');
 const setupButton = $('hardware-setup') as HTMLButtonElement;
 const setupDetail = $('hardware-setup-detail');
 const toneButton = $('test-tone') as HTMLButtonElement;
-const audioLatInput = $('audio-lat-input');
-const audioLatOutput = $('audio-lat-output');
-const audioLatEngine = $('audio-lat-engine');
-const audioLatTotal = $('audio-lat-total');
-const audioLatMeasured = $('audio-lat-measured');
-const audioLatDetail = $('audio-lat-detail');
-const audioLatEngageRow = $('audio-lat-engage-row');
-const audioLatEngage = $('audio-lat-engage') as HTMLButtonElement;
-const configPath = $('config-path');
 const presetsPanel = $('presets-panel');
 const presetForm = $('preset-form') as HTMLFormElement;
 const presetName = $('preset-name') as HTMLInputElement;
@@ -141,7 +135,7 @@ drawIcons(document);
 
 // ── Panels ─────────────────────────────────────────────────
 // What opens a panel (a menu item, the status cluster) looks pressed while it is open.
-for (const panel of document.querySelectorAll<HTMLElement>('.panel[popover]')) {
+for (const panel of document.querySelectorAll<HTMLElement>('.panel[popover], .window[popover]')) {
   const openers = document.querySelectorAll(
     `[popovertarget="${panel.id}"]:not([popovertargetaction="hide"])`,
   );
@@ -186,6 +180,13 @@ const MODEL_FOLDER_KEY = 'klirr.model-folder';
 
 /** The rig canvas, loaded only if it is switched on (see `rigEnabled`). */
 const rigModule = rigEnabled(window.location.search, storage) ? await import('./rig') : null;
+// Settings that only the rig has.
+if (!rigModule) for (const e of document.querySelectorAll('[data-rig]')) e.remove();
+/** The app's settings: a page for the devices, one for the latency, and so on. */
+const settingsWindow = new PagedWindow($('settings-window'));
+/** Where the settings file is; the browser has none. */
+const configPath = document.getElementById('config-path');
+
 /** The rig, in place of the amp's knobs; null for the amp. */
 let rig: Rig | null = null;
 
@@ -203,7 +204,7 @@ if (Native) {
   defaultHost = (await hostList.catch(() => [])).find((h) => h.isDefault)?.id ?? '';
   try {
     const loaded = await Native.loadConfig();
-    configPath.textContent = loaded.path;
+    if (configPath) configPath.textContent = loaded.path;
     if (loaded.status === 'new') {
       // First run: take over what the webview remembered, if anything.
       config = {
@@ -229,7 +230,7 @@ if (Native) {
       };
     }
   } catch (err) {
-    configPath.textContent = 'not available';
+    if (configPath) configPath.textContent = 'not available';
     startupMessage = {
       text: `Could not read the settings file (${err instanceof Error ? err.message : String(err)}). Settings are kept in the window's storage instead.`,
       isError: true,
@@ -302,10 +303,12 @@ function say(message: string, isError = false): void {
   remember(message, isError);
   footerStatus.textContent = message;
   footerStatus.classList.toggle('is-error', isError);
+  settingsWindow.tell(message, isError);
   clearTimeout(statusTimer);
   statusTimer = setTimeout(
     () => {
       footerStatus.textContent = '';
+      settingsWindow.tell('', false);
     },
     isError ? 10000 : 4000,
   );
@@ -536,6 +539,50 @@ async function openSounds(): Promise<{
   return { sounds: new NativeSounds(), reveal: revealFile };
 }
 
+/** The settings that only the rig has: the interface's level, the workspace, the library. */
+function setupRigSettings(rig: Rig): void {
+  const level = $('interface-level') as HTMLInputElement;
+  const showLevel = () => {
+    const dbu = rig.interfaceDbu;
+    level.value = dbu === null ? '' : String(Math.round(dbu * 100) / 100);
+  };
+  level.addEventListener('change', () => {
+    const dbu = level.valueAsNumber;
+    rig.setInterfaceDbu(Number.isFinite(dbu) ? dbu : null);
+    showLevel();
+  });
+  showLevel();
+
+  const hints = $('hints');
+  const showHints = () => {
+    hints.textContent = rig.hints ? 'ON' : 'OFF';
+    hints.setAttribute('aria-pressed', String(rig.hints));
+  };
+  hints.addEventListener('click', () => {
+    rig.showHints(!rig.hints);
+    showHints();
+  });
+  showHints();
+  $('reset-layout').addEventListener('click', () => {
+    rig.resetLayout();
+    say('The panels are back in their places.');
+  });
+
+  // Only where the library is a folder: the page is not there otherwise.
+  if (!DESKTOP) return;
+  const path = $('library-folder');
+  const showPath = () => {
+    path.textContent = rig.libraryFolder ?? '—';
+  };
+  $('settings-window').addEventListener('toggle', showPath);
+  $('library-folder-open').addEventListener('click', () => {
+    rig.openFolder();
+  });
+  $('library-folder-choose').addEventListener('click', () => {
+    void rig.chooseFolder().then(showPath);
+  });
+}
+
 if (rigModule) {
   /** Saved lanes, sorted by name; kept where the presets are. */
   let lanes = config ? lanesFromRaw(config.rigLanes) : loadLanes(storage);
@@ -595,6 +642,11 @@ if (rigModule) {
       : inStorage,
     params: () => settings.params,
     say,
+    askInterfaceDbu: () => {
+      // It may be asked for in the window of a panel.
+      window.focus();
+      settingsWindow.open('device', $('interface-level'));
+    },
     lanes: {
       list: () => lanes,
       has: (name) => findPreset(lanes, name) !== undefined,
@@ -615,6 +667,7 @@ if (rigModule) {
   rig.holdStatus(footerStatus);
   footer?.remove();
   setLabel(bypassBtn, 'bypass', 'BYPASS ALL');
+  setupRigSettings(rig);
   $('guide-section').hidden = false;
   rigModule.describeGestures($('guide-list'));
   $('guide-tour').addEventListener('click', () => {
@@ -706,11 +759,11 @@ function updateNotice(): void {
   if (!native) describeWebRate();
 }
 
-/** Shows why audio could not start, in the audio settings, and opens them. */
+/** Shows why audio could not start, where the devices are chosen, and opens that. */
 function showAudioError(message: string): void {
   audioError.textContent = message;
   audioError.hidden = false;
-  if (!audioPanel.matches(':popover-open')) audioPanel.showPopover();
+  settingsWindow.open('device');
 }
 function clearAudioError(): void {
   audioError.hidden = true;
@@ -918,7 +971,7 @@ function fillRates(): void {
     rateSelect.disabled = true;
     const who = c?.setBy === 'the Windows audio engine' ? 'Windows' : 'the driver';
     rateDetail.textContent = c
-      ? `Set by ${who} for every program${setupTarget() ? ', in Hardware Setup' : ''}. Klirr runs at whatever it is set to.`
+      ? `Set by ${who} for every program${setupTarget() ? ', in Hardware setup' : ''}. Klirr runs at whatever it is set to.`
       : '';
     return;
   }
@@ -1004,7 +1057,7 @@ function describeBuffer(extra = ''): void {
   const lines: string[] = [];
   const c = bufferChoice;
   if (c && c.sizes.length === 0) {
-    const where = setupTarget() ? ' Change it in Hardware Setup.' : '';
+    const where = setupTarget() ? ' Change it in Hardware setup, on the Device page.' : '';
     lines.push(
       `On this driver ${c.setBy ?? 'the driver'} sets the buffer, for every program, so Klirr leaves it alone.${where}`,
     );
@@ -1062,19 +1115,16 @@ bufferSelect.addEventListener('change', () => {
       say(engine.describeError(err), true);
     });
 });
-audioPanel.addEventListener('toggle', () => {
-  if (audioPanel.matches(':popover-open')) {
-    if (native) {
-      describeBuffer();
-      fillRates();
-    } else {
-      describeWebRate();
-    }
-    updateLatency();
+settingsWindow.onPage = (page) => {
+  if (page !== 'device') setTestTone(false);
+  if (native) {
+    describeBuffer();
+    fillRates();
   } else {
-    setTestTone(false);
+    describeWebRate();
   }
-});
+  updateLatency();
+};
 
 // ── Start / stop ───────────────────────────────────────────
 let engineState: EngineState = 'stopped';
@@ -1144,7 +1194,7 @@ function renderInput(): void {
 /**
  * Starts the audio. Call it from a click: the browser only lets audio start in one (the
  * context is created before the first await). Resolves once audio runs, or once it failed
- * (the error is shown in the audio settings). Without `input`, only samples are heard until
+ * (the error is shown in the settings). Without `input`, only samples are heard until
  * the guitar is connected.
  */
 function engage(input = true): Promise<void> {
@@ -1216,7 +1266,7 @@ toneButton.addEventListener('click', () => {
   }
   // Audio is off: start it, then the tone. Audio keeps running when the tone stops.
   void engage().then(() => {
-    if (engine.running && audioPanel.matches(':popover-open')) setTestTone(true);
+    if (engine.running && settingsWindow.inView === 'device') setTestTone(true);
   });
 });
 renderTone();
@@ -1339,30 +1389,13 @@ let estimateAtMeasurement: LatencyEstimate | null = null;
 
 const ms = (v: number) => `${v.toFixed(1)} ms`;
 
-function showEstimate(e: LatencyEstimate | null): void {
-  latInput.textContent = !e ? '—' : e.inputMs === null ? 'not reported' : ms(e.inputMs);
-  latOutput.textContent = e ? ms(e.outputMs) : '—';
-  latEngine.textContent = e ? ms(e.engineMs) : '—';
-  latTotal.textContent = e ? `≈ ${ms(e.totalMs)}` : '—';
+/** What the estimate is made of. */
+function describeEstimate(e: LatencyEstimate): string {
+  const input = e.inputMs === null ? 'Input not reported' : `Input ${ms(e.inputMs)}`;
+  return `${input} + output ${ms(e.outputMs)} + engine ${ms(e.engineMs)}, as ${engine.estimateSource} reports it.`;
 }
-
-/** The latency rows of the audio settings: the same figures, and the measurement. */
-function showAudioLatency(e: LatencyEstimate | null): void {
-  audioLatInput.textContent = !e ? '—' : e.inputMs === null ? 'not reported' : ms(e.inputMs);
-  audioLatOutput.textContent = e ? ms(e.outputMs) : '—';
-  audioLatEngine.textContent = e ? ms(e.engineMs) : '—';
-  audioLatTotal.textContent = e ? `≈ ${ms(e.totalMs)}` : '—';
-  audioLatMeasured.textContent = measurement ? ms(measurement.totalMs) : '—';
-  audioLatDetail.textContent = engine.running
-    ? `As ${engine.estimateSource} reports it; the measurement takes a loopback cable.`
-    : 'The figures appear once audio runs.';
-  // While audio is off, the reason the rows are empty comes with the way to fill them.
-  audioLatEngageRow.hidden = engineState === 'running';
-  audioLatEngage.disabled = engineState !== 'stopped';
-  labelEngage(audioLatEngage);
-}
-// The same as the Engage button in the header (errors show in this panel too).
-audioLatEngage.addEventListener('click', () => {
+// The same as the Engage button in the header.
+latencyEngage.addEventListener('click', () => {
   startBtn.click();
 });
 
@@ -1389,15 +1422,19 @@ function describeDropouts(): string {
 }
 
 function updateLatency(): void {
-  const e = engine.latencyEstimate();
-  const dropoutCount = engine.running ? (dropouts?.count ?? 0) : 0;
-  latencyButton.classList.toggle('has-dropouts', dropoutCount > 0);
   updateDriverLine();
-  // The panels' figures only matter while they are open.
-  if (audioPanel.matches(':popover-open')) showAudioLatency(e);
-  if (!latencyPanel.matches(':popover-open')) return;
-  showEstimate(e);
-  latDropouts.textContent = describeDropouts();
+  // The figures only matter while they are in view.
+  if (settingsWindow.inView !== 'latency') return;
+  // While audio is off, the reason that there are none comes with the way to get them.
+  latencyOff.hidden = engineState === 'running';
+  latencyOn.hidden = latencyDropouts.hidden = engineState !== 'running';
+  latencyEngage.disabled = engineState !== 'stopped';
+  labelEngage(latencyEngage);
+  const e = engine.latencyEstimate();
+  latTotal.textContent = e ? `≈ ${ms(e.totalMs)}` : '—';
+  latParts.textContent = e ? describeEstimate(e) : '';
+  latDropouts.textContent = dropouts ? String(dropouts.count) : '—';
+  latDropoutsDetail.textContent = describeDropouts();
   if (measurement) {
     latMeasured.textContent = ms(measurement.totalMs);
     latMeasuredDetail.textContent = `Round trip ${ms(measurement.roundTripMs)} + engine, ${String(measurement.hits)} clicks agreed, ${plural(dropoutsAtMeasurement, 'dropout')} before it.${describeUnreported()}`;
@@ -1409,7 +1446,7 @@ function updateLatency(): void {
 
 // ── Driver line ────────────────────────────────────────────
 // Under the power state and the meters: what audio runs on, at what sample rate and buffer
-// size; while stopped, what Engage will open. Latency figures are in the latency panel only.
+// size; while stopped, what Engage will open. Latency figures are in the settings only.
 function driverName(): string {
   if (!DESKTOP) return 'Browser audio';
   return hostSelect.selectedOptions[0]?.text ?? 'Default driver';
@@ -1452,6 +1489,9 @@ function updateDriverLine(): void {
   driverLine.textContent = parts.join(' · ');
   driverLine.classList.toggle('is-idle', engineState === 'stopped');
   driverLine.classList.toggle('is-warning', warning);
+  // A click leads to what it says.
+  statusCluster.dataset.opensPage =
+    engine.running && (dropouts?.count ?? 0) > 0 ? 'latency' : 'device';
 }
 
 // Polling reads a few properties once a second: no cost to the audio.
@@ -1460,7 +1500,12 @@ setInterval(() => {
   dropouts = engine.dropouts();
   updateLatency();
 }, 1000);
-latencyPanel.addEventListener('toggle', updateLatency);
+$('latency-help').addEventListener('click', () => {
+  $('help-panel').showPopover();
+  const guide = $('latency-guide') as HTMLDetailsElement;
+  guide.open = true;
+  guide.parentElement?.scrollIntoView({ block: 'start' });
+});
 
 /** Invalidates the measurement when the path it measured changes. */
 function forgetMeasurement(): void {
@@ -1765,6 +1810,19 @@ if (rig) {
   presetsPanel.addEventListener('toggle', (e) => {
     if (e.newState === 'open') shown.showPresets();
     else shown.keepTried();
+  });
+}
+
+// ── Settings ───────────────────────────────────────────────
+{
+  const { text, aria } = withCtrl(',');
+  const opener = $('menu-settings');
+  opener.title = `Settings (${text})`;
+  if (aria !== undefined) opener.setAttribute('aria-keyshortcuts', aria);
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== ',' || !(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return;
+    e.preventDefault();
+    settingsWindow.open();
   });
 }
 

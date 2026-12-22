@@ -12,6 +12,8 @@ import {
   LOOP_MS,
   engage,
   openRig,
+  openSettings,
+  settingsWindow,
   drag,
   node,
   jackOf,
@@ -32,15 +34,15 @@ test('engages, processes the microphone and stops', async ({ app: page }) => {
   await engage(page);
   await expect(page.locator('#tube')).toHaveClass(/is-on/);
   await expect(page.locator('#stop')).toBeEnabled();
-  // The driver line under the meters shows the sample rate; latency only in the panel.
+  // The driver line under the meters shows the sample rate; latency only in the settings.
   await expect(page.locator('#driver-line')).toHaveText(/^Browser audio · \d+(\.\d+)? kHz$/);
-  // The panel shows the browser's breakdown, and measuring is possible while engaged.
-  await page.locator('#latency').click();
-  await expect(page.locator('#latency-info')).toBeVisible();
-  await expect(page.locator('#lat-output')).toHaveText(/\d+\.\d ms/);
+  // They have the browser's breakdown, and measuring is possible while engaged.
+  await openSettings(page, 'Latency');
+  await expect(page.locator('#lat-parts')).toHaveText(/ output \d+\.\d ms .* the browser reports/);
+  await expect(page.locator('#lat-total')).toHaveText(/^≈ \d+\.\d ms$/);
   await expect(page.locator('#lat-measure')).toBeEnabled();
   await page.keyboard.press('Escape');
-  await expect(page.locator('#latency-info')).toBeHidden();
+  await expect(settingsWindow(page)).toBeHidden();
   // With access granted, the fake device shows up by name.
   await expect(page.locator('#input-device option')).not.toHaveCount(1);
 
@@ -65,7 +67,7 @@ test('engages, processes the microphone and stops', async ({ app: page }) => {
 
 test('a latency measurement reports back and the amp plays on', async ({ app: page }) => {
   await engage(page);
-  await page.locator('#latency').click();
+  await openSettings(page, 'Latency');
   await page.locator('#lat-measure').click();
   // The fake microphone is not a loopback, so this ends in an explanation rather than a figure;
   // what matters is that the worklet answers and hands the output back to the amp.
@@ -108,27 +110,26 @@ test.describe('with code of the test in the audio thread', () => {
     });
     await expect(page.locator('#driver-line')).not.toHaveText(/dropout/);
     await expect(page.locator('#driver-line')).not.toHaveClass(/is-warning/);
-    await page.locator('#latency').click();
-    await expect(page.locator('#lat-dropouts')).toHaveText('No dropouts since Engage.');
+    await openSettings(page, 'Latency');
+    await expect(page.locator('#lat-dropouts')).toHaveText('0');
   });
 });
 
-test('with audio off, the latency section offers to engage', async ({ app: page }) => {
-  await page.locator('#menu-audio').click();
-  const engageHere = page.locator('#audio-lat-engage');
-  await expect(engageHere).toBeVisible();
+test('with audio off, the latency page offers to engage', async ({ app: page }) => {
+  await openSettings(page, 'Latency');
+  const engageHere = page.locator('#latency-engage');
+  await expect(page.locator('#lat-total')).toBeHidden();
   await engageHere.click();
   await expect(page.locator('#status-text')).toHaveText('ACTIVE', { timeout: 15_000 });
   await expect(engageHere).toBeHidden();
-  // The latency rows fill in while audio runs.
-  await expect(page.locator('#audio-lat-output')).toHaveText(/\d+\.\d ms/);
+  await expect(page.locator('#lat-total')).toHaveText(/\d+\.\d ms/);
 });
 
-test('the test tone starts the audio if needed and stops when the settings close', async ({
+test('the test tone starts the audio if needed and stops when its page is left', async ({
   app: page,
 }) => {
   const tone = page.locator('#test-tone');
-  await page.locator('#menu-audio').click();
+  const settings = await openSettings(page, 'Device');
   // Audio is off: the tone engages first, then plays.
   await expect(tone).toBeEnabled();
   await tone.click();
@@ -141,8 +142,13 @@ test('the test tone starts the audio if needed and stops when the settings close
   expect(output.nonFinite).toBe(0);
   expect(Math.abs(dbfs(output.maxPeak) - -20)).toBeLessThan(1);
   expect(dbfs(output.minRms)).toBeGreaterThan(-25);
+  await settings.getByRole('button', { name: 'Latency', exact: true }).click();
+  await expect(tone).toHaveAttribute('aria-pressed', 'false');
+  await settings.getByRole('button', { name: 'Device', exact: true }).click();
+  await tone.click();
+  await expect(tone).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
-  await expect(page.locator('#audio-panel')).toBeHidden();
+  await expect(settings).toBeHidden();
   await expect(tone).toHaveAttribute('aria-pressed', 'false');
   // The audio it started keeps running.
   await expect(page.locator('#status-text')).toHaveText('ACTIVE');
@@ -1181,8 +1187,14 @@ test('NAM models are loaded, played and kept', async ({ app: page }) => {
   expect(dbfs(playing.output.maxRms)).toBeGreaterThan(-30);
 
   // Its input level, from the interface's.
-  await inspector.getByLabel('Interface (dBu)').fill('15.5');
-  await inspector.getByLabel('Interface (dBu)').press('Enter');
+  await expect(inspector.getByRole('button', { name: 'CALIBRATE' })).toBeDisabled();
+  await inspector.getByRole('button', { name: 'Interface level: not set' }).click();
+  const level = settingsWindow(page).getByLabel('Maximum input level');
+  await expect(level).toBeFocused();
+  await level.fill('15.5');
+  await level.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(inspector.getByRole('button', { name: 'Interface level: 15.5 dBu' })).toBeVisible();
   await inspector.getByRole('button', { name: 'CALIBRATE' }).click();
   await expect(inspector.getByLabel('Input (dB)', { exact: true })).toHaveValue('3.5');
 

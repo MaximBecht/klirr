@@ -12,6 +12,7 @@ const KEYS = {
   /** From before the library was one of several panels; only read. */
   libraryOpen: 'klirr.library-open',
   tourSeen: 'klirr.tour-seen',
+  hints: 'klirr.hints',
 } as const;
 
 export type RigField = keyof typeof KEYS;
@@ -103,4 +104,13 @@ export function loadTourSeen(store: RigStore): boolean {
 
 export function saveTourSeen(store: RigStore): void {
   store.write('tourSeen', true);
+}
+
+/** Whether the line of hints is shown below the canvas; it is until the user hides it. */
+export function loadHints(store: RigStore): boolean {
+  return store.read('hints') !== false;
+}
+
+export function saveHints(store: RigStore, visible: boolean): void {
+  store.write('hints', visible);
 }

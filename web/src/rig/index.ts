@@ -66,7 +66,7 @@ import { Dock } from './dock';
 import { RigEditor } from './editor';
 import { gestureBar } from './gestures';
 import { PresetGallery, type PresetCard } from './gallery';
-import { CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
+import { CATEGORY_NAMES, Inspector, INTERFACE_DBU, type LaneLibrary } from './inspector';
 import { itemMenu } from './item-menu';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
@@ -74,10 +74,12 @@ import { miniature } from './miniature';
 import { PLAYER, Players, sampleOf } from './player';
 import { RigLink, type RigEngine } from './link';
 import {
+  loadHints,
   loadInterfaceDbu,
   loadLayout,
   loadRig,
   loadTourSeen,
+  saveHints,
   saveInterfaceDbu,
   saveLayout,
   saveRig,
@@ -99,6 +101,8 @@ export interface RigOptions {
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
   say: (message: string, isError?: boolean) => void;
+  /** Opens the setting for the level that the audio interface clips at. */
+  askInterfaceDbu: () => void;
   lanes: LaneLibrary;
   presets: PresetLibrary;
   models: ModelLibrary;
@@ -187,6 +191,11 @@ export class Rig {
   /** What comes with Klirr. */
   private readonly builtIn: { lanes: BuiltInLane[]; rigs: BuiltInRig[] };
   private readonly params: RigOptions['params'];
+  private readonly store: RigStore;
+  /** See `interfaceDbu`. */
+  private level: number | null;
+  /** The line of hints below the canvas. */
+  private readonly gestures = gestureBar();
   private readonly players: Players;
   private readonly tour: Tour;
   /** Whether this is the first visit: no rig was kept, and the tour was not seen. */
@@ -310,17 +319,15 @@ export class Rig {
       this.gallery.setPlaying(players.playing);
     };
     this.canvas = new RigCanvas(editor, analyzers, loopers, players, cabinets);
-    let interfaceDbu = loadInterfaceDbu(store);
+    this.store = store;
+    this.level = loadInterfaceDbu(store);
     const inspector = new Inspector(
       editor,
       this.library,
       {
         info: (id) => this.models.find((m) => m.id === id),
-        interfaceDbu: () => interfaceDbu,
-        setInterfaceDbu: (dbu) => {
-          interfaceDbu = dbu;
-          saveInterfaceDbu(store, dbu);
-        },
+        interfaceDbu: () => this.level,
+        askInterfaceDbu: opts.askInterfaceDbu,
       },
       (id) => loopers.hasLoop(id),
     );
@@ -561,7 +568,7 @@ export class Rig {
     this.element.append(
       toolbar,
       dock.element,
-      gestureBar(),
+      this.gestures,
       this.menu.element,
       jackMenu.element,
       contextMenu.element,
@@ -569,6 +576,7 @@ export class Rig {
       samplePicker,
       irPicker,
     );
+    this.gestures.hidden = !loadHints(store);
     this.bindDrop();
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -626,6 +634,40 @@ export class Rig {
     place.append(status);
     this.view.append(place);
     this.dock.setStatus(status);
+  }
+
+  // ── What the app's settings set ──────────────────────────
+
+  /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
+  get interfaceDbu(): number | null {
+    return this.level;
+  }
+
+  setInterfaceDbu(dbu: number | null): void {
+    const { min, max } = INTERFACE_DBU;
+    this.level = dbu === null ? null : Math.min(max, Math.max(min, dbu));
+    saveInterfaceDbu(this.store, this.level);
+    this.inspector.rebuild();
+  }
+
+  /** Whether the line of hints is shown below the canvas. */
+  get hints(): boolean {
+    return !this.gestures.hidden;
+  }
+
+  showHints(visible: boolean): void {
+    this.gestures.hidden = !visible;
+    saveHints(this.store, visible);
+  }
+
+  /** Puts the panels back where they were at first. */
+  resetLayout(): void {
+    this.dock.reset();
+  }
+
+  /** The folder the library is in; null if it is not in one. */
+  get libraryFolder(): string | null {
+    return this.modelLibrary.folder?.path() ?? null;
   }
 
   // ── The library ──────────────────────────────────────────
@@ -966,13 +1008,15 @@ export class Rig {
     this.say(`${DELETED[kind]} deleted: ${name}`);
   }
 
-  private openFolder(): void {
+  /** Shows the library's folder in the file manager. */
+  openFolder(): void {
     this.modelLibrary.folder?.open().catch((err: unknown) => {
       this.say(messageOf(err), true);
     });
   }
 
-  private async chooseFolder(): Promise<void> {
+  /** Asks for another folder for the library. */
+  async chooseFolder(): Promise<void> {
     const { folder } = this.modelLibrary;
     try {
       if (!folder || !(await folder.choose())) return;

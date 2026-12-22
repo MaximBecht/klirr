@@ -1,0 +1,414 @@
+/* A window with pages: see `paged-window.ts`. */
+
+.window {
+  /* One size for all of them, whatever is on the page: nothing jumps from page to page. */
+  width: min(940px, calc(100vw - 32px));
+  height: min(700px, calc(100vh - 48px));
+  height: min(700px, calc(100dvh - 48px));
+  margin: auto;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  box-shadow:
+    0 20px 60px #000c,
+    0 0 0 1px #000;
+  font-family: var(--font-body);
+}
+.window:popover-open {
+  display: flex;
+}
+.window::backdrop {
+  background: #0d0d0fb3;
+  backdrop-filter: blur(2px);
+}
+
+.window-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.window-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.6rem;
+  line-height: 1.1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--amber-glow);
+}
+.window-close {
+  margin-left: auto;
+}
+.window-back {
+  display: none;
+}
+
+.window-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* ── The list of pages ─────────────────────────────────── */
+.window-nav {
+  position: relative;
+  /* The results of the search lie over the page, too. */
+  z-index: 1;
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+}
+.window-finder {
+  position: relative;
+  padding: 16px 12px 0;
+}
+.window-links {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 16px;
+  overflow-y: auto;
+}
+.window-search {
+  width: 100%;
+  padding: 7px 10px 7px 32px;
+  background: var(--bg3) var(--search-icon) no-repeat 9px center;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+}
+.window-search:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+.window-group {
+  padding: 16px 10px 5px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--metal);
+}
+.window-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+.window-link > .icon {
+  color: var(--metal);
+}
+.window-link:hover {
+  background: var(--bg3);
+}
+.window-link[aria-current] {
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+}
+.window-link[aria-current] > .icon {
+  color: inherit;
+}
+
+/* ── What the search finds ─────────────────────────────── */
+.window-results {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 12px;
+  width: 340px;
+  max-height: min(430px, calc(100vh - 200px));
+  padding: 5px;
+  overflow-y: auto;
+  background: var(--bg3);
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  box-shadow: 0 12px 36px #000c;
+}
+.window-results[hidden] {
+  display: none;
+}
+.window-result-group + .window-result-group {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+/* The names below a page are in line with its own, which has an icon before it. */
+.window-result {
+  padding: 5px 10px 5px 36px;
+  border-radius: 3px;
+  font-size: 0.86rem;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.window-result--page {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: center;
+  padding-left: 10px;
+}
+.window-result--page > .icon {
+  color: var(--amber);
+}
+.window-result-title {
+  font-weight: 600;
+  color: var(--text-hi);
+}
+.window-result-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.window-result--page > .window-result-line {
+  grid-column: 2;
+}
+.window-result-excerpt {
+  margin-left: 4px;
+  font-size: 0.78rem;
+  color: var(--metal);
+}
+.window-result[aria-selected='true'] {
+  background: var(--border);
+}
+.window-results mark {
+  background: none;
+  color: var(--amber-glow);
+}
+.window-none {
+  padding: 9px 10px;
+  font-size: 0.86rem;
+  color: var(--metal);
+}
+.window-none:empty {
+  display: none;
+}
+
+/* ── A page ────────────────────────────────────────────── */
+.window-pages {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 26px 26px;
+  overflow-y: auto;
+}
+.window-page-title {
+  margin-bottom: 14px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.35rem;
+  letter-spacing: 0.12em;
+  color: var(--text-hi);
+}
+.window-page-title:focus {
+  outline: none;
+}
+/* Over the lower edge of the page, while there is something to say. */
+.window-status {
+  position: absolute;
+  inset: auto 0 0 210px;
+  padding: 9px 26px;
+  background: var(--panel);
+  border-top: 1px solid var(--border-hi);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  line-height: 1.5;
+  color: var(--green-glow);
+}
+.window-status:empty {
+  display: none;
+}
+.window-status.is-error {
+  color: var(--red-glow);
+}
+
+/* A card of settings: on each row its name, with what it is for, and the control. */
+.setting-heading {
+  margin: 20px 0 7px;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 0.62rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--metal);
+}
+.window-page-title + .setting-heading {
+  margin-top: 0;
+}
+.setting-card {
+  padding: 0 16px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding: 11px 0;
+}
+.setting[hidden] {
+  display: none;
+}
+/* Not `+`: there may be a hidden one between them. */
+.setting:not([hidden]) ~ .setting {
+  border-top: 1px solid var(--border);
+}
+.setting-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+.setting-hint {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--metal);
+}
+.setting-hint:empty {
+  display: none;
+}
+.setting-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  max-width: 60%;
+  font-size: 0.86rem;
+}
+.setting-control > .device-select {
+  width: 270px;
+  background-color: var(--panel);
+}
+.setting-control > .text-input {
+  width: 110px;
+}
+.setting-value {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: var(--text-hi);
+  white-space: nowrap;
+}
+.setting-value--main {
+  color: var(--amber-glow);
+}
+.setting-path {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  user-select: text;
+}
+/* Where a search has led to: the row from edge to edge, or the card. */
+.setting,
+.setting-card {
+  position: relative;
+}
+.setting:focus,
+.setting-card:focus {
+  outline: none;
+}
+.is-found::after {
+  content: '';
+  position: absolute;
+  inset: 0 -16px;
+  border: 1px solid var(--amber);
+  border-radius: 4px;
+  background: #e8820a24;
+  pointer-events: none;
+  animation: setting-found 2.6s ease-in forwards;
+}
+.setting-card.is-found::after {
+  inset: -1px;
+}
+@keyframes setting-found {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-found::after {
+    animation: none;
+  }
+}
+
+/* About the whole card. */
+.setting-card > .notice {
+  margin: 0 0 12px;
+}
+
+@media (max-width: 720px) {
+  .window {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+  }
+  .window.is-listing .window-pages,
+  .window:not(.is-listing) .window-nav {
+    display: none;
+  }
+  .window:not(.is-listing) .window-back {
+    display: block;
+  }
+  .window-nav {
+    flex: 1;
+    border-right: none;
+  }
+  .window-status {
+    left: 0;
+    padding-inline: 14px;
+  }
+  .window-link {
+    padding-block: 11px;
+  }
+  .window-results {
+    right: 12px;
+    width: auto;
+  }
+  .window-result {
+    padding-block: 9px;
+  }
+  .window-link[aria-current] {
+    background: none;
+    color: var(--text);
+  }
+  .window-link[aria-current] > .icon {
+    color: var(--metal);
+  }
+  .window-pages {
+    padding: 16px 14px 20px;
+  }
+}
+@media (max-width: 520px) {
+  .setting:has(> .setting-control > .device-select) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .setting:has(> .setting-control > .device-select) > .setting-control {
+    max-width: none;
+  }
+  .setting-control > .device-select {
+    width: 100%;
+  }
+}
