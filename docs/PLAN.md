@@ -249,8 +249,31 @@ The desktop window around the canvas is the user's to size and maximize, and ope
 it; the canvas takes what the menus, the toolbar and the panels leave, as in a browser window. It is
 never narrower than the amp. Around the amp the window stays as large as the amp.
 
-The **library**, the **inspector** and the **tuner** are panels beside the canvas (`web/src/rig/dock.ts`), on either
-side or one below the other: dragged there by the title bar, or moved with the button in it. The
+**Where something new goes.** A control is on the thing it controls:
+
+| It is about | Place |
+|---|---|
+| The app or the computer | The upper row: the menus, *Settings*, *Help*; at the right how it goes |
+| The rig, all the time while playing | The toolbar |
+| The rig, now and then | The menu *Rig*, *Edit* or *View* |
+| The view of the canvas | On the canvas, in its corner |
+| One node, lane or cable | On it, in its right-click menu, and in the inspector |
+
+What opens is one of three kinds:
+
+- A **panel** is for what one uses with the rig in view: the library, the inspector, the tuner. It
+  docks beside the canvas, stays open, can go into a window of its own, and is open again on the next
+  visit. It has a button in the toolbar, which is lit while it is open, and an entry in *View*.
+- A **window** is for what one opens, finishes and leaves: the settings, the help, the presets. It
+  lies over the dimmed app, and Escape or a click beside it closes it.
+- A **menu** is a choice about what was just clicked. It closes with the choice.
+
+Each has one button that opens it, and its menu entry; what else leads there only links to a page of
+it. Nothing else opens over the rig. What the app has to say is a line at the lower edge of the
+canvas, and covers nothing that can be clicked.
+
+The **library**, the **inspector** and the **tuner** are panels beside the canvas
+(`web/src/rig/dock.ts`), on either side or one below the other: dragged there by the title bar, or moved with the button in it. The
 lines between them size them. In a narrow window one panel at a time lies over the canvas. The
 inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
 with many of them; what is done with a node is in the node's menu. The layout is kept as `layout`,
