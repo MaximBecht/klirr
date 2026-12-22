@@ -1,5 +1,5 @@
-// The menu of a right click: what can be done with what is under the pointer. It is for the
-// keyboard as well: arrow keys, Home and End move, a letter jumps to the next entry that starts
+// A menu: of a right click, with what can be done with what is under the pointer, or of the row above
+// the rig. It is for the keyboard as well: arrow keys, Home and End move, a letter jumps to the next entry that starts
 // with it, and Escape or Tab gives the keyboard back.
 
 import './context-menu.css';
@@ -18,6 +18,8 @@ export interface ContextEntry {
   disabled?: boolean;
   /** Whether it takes something away. */
   danger?: boolean;
+  /** For what is on or off: which of the two it is. */
+  checked?: boolean;
   run: () => void;
 }
 
@@ -27,6 +29,11 @@ export interface MenuOrigin {
   byKeyboard: boolean;
   /** Gives the keyboard back to what had it. */
   back: () => void;
+  /** Buttons that open and close it themselves: a press there is not one beside the menu. */
+  openers?: readonly HTMLElement[];
+  onClose?: () => void;
+  /** For a menu among others: goes to the one before it, or after it. */
+  onSide?: (by: 1 | -1) => void;
 }
 
 /** Space left to the edges of the window. */
@@ -35,7 +42,7 @@ const MARGIN = 8;
 export class ContextMenu {
   readonly element = el('div', 'rig-context');
   private items: { element: HTMLButtonElement; entry: ContextEntry }[] = [];
-  private back: () => void = () => undefined;
+  private origin: MenuOrigin | null = null;
   /** Ends listening to the page, while the menu is open. */
   private listening: AbortController | null = null;
 
@@ -77,10 +84,10 @@ export class ContextMenu {
     at: Point,
     label: string,
     groups: readonly (readonly ContextEntry[])[],
-    { byKeyboard, back }: MenuOrigin,
+    origin: MenuOrigin,
   ): void {
     this.close();
-    this.back = back;
+    this.origin = origin;
     this.items = [];
     const { element } = this;
     element.setAttribute('aria-label', label);
@@ -100,7 +107,7 @@ export class ContextMenu {
     }
     element.showPopover();
     this.fit(at);
-    if (byKeyboard) this.step(0, 1);
+    if (origin.byKeyboard) this.step(0, 1);
     else element.focus();
     this.listen();
   }
@@ -109,7 +116,8 @@ export class ContextMenu {
     const item = el('button', 'rig-context-entry');
     item.type = 'button';
     item.tabIndex = -1;
-    item.setAttribute('role', 'menuitem');
+    item.setAttribute('role', entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+    if (entry.checked !== undefined) item.setAttribute('aria-checked', String(entry.checked));
     // Not `disabled`: a screen reader is to find it, and say so.
     if (entry.disabled) item.setAttribute('aria-disabled', 'true');
     if (entry.danger) item.classList.add('is-danger');
@@ -123,6 +131,7 @@ export class ContextMenu {
       if (entry.keys.aria) item.setAttribute('aria-keyshortcuts', entry.keys.aria);
       item.append(keys);
     }
+    if (entry.checked) item.append(icon('check'));
     item.addEventListener('click', () => {
       if (entry.disabled) return;
       this.closeWithKeyboard();
@@ -131,16 +140,17 @@ export class ContextMenu {
     return item;
   }
 
-  private close(): void {
+  close(): void {
     if (!this.listening) return;
     this.listening.abort();
     this.listening = null;
     this.element.hidePopover();
+    this.origin?.onClose?.();
   }
 
   private closeWithKeyboard(): void {
     this.close();
-    this.back();
+    this.origin?.back();
   }
 
   /** At the point, on the side of it where there is room, and inside the window. */
@@ -149,7 +159,11 @@ export class ContextMenu {
     const { clientWidth, clientHeight } = element.ownerDocument.documentElement;
     const place = (v: number, size: number, end: number) =>
       Math.max(MARGIN, v + size <= end - MARGIN ? v : Math.min(v, end - MARGIN) - size);
-    element.style.left = `${place(at.x, element.offsetWidth, clientWidth)}px`;
+    // Below a button it only moves over, to stay below it.
+    const left = this.origin?.openers
+      ? Math.max(MARGIN, Math.min(at.x, clientWidth - MARGIN - element.offsetWidth))
+      : place(at.x, element.offsetWidth, clientWidth);
+    element.style.left = `${left}px`;
     element.style.top = `${place(at.y, element.offsetHeight, clientHeight)}px`;
   }
 
@@ -158,7 +172,9 @@ export class ContextMenu {
     const { signal } = this.listening;
     const { element } = this;
     const closeOutside = (e: Event) => {
-      if (!(e.target instanceof Node && element.contains(e.target))) this.close();
+      const { target } = e;
+      const own = [element, ...(this.origin?.openers ?? [])];
+      if (!(target instanceof Node && own.some((o) => o.contains(target)))) this.close();
     };
     const page = element.ownerDocument;
     page.addEventListener('pointerdown', closeOutside, { capture: true, signal });
@@ -184,6 +200,10 @@ export class ContextMenu {
         return this.step(0, 1);
       case 'End':
         return this.step(items.length - 1, -1);
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        this.origin?.onSide?.(e.key === 'ArrowLeft' ? -1 : 1);
+        return true;
       case 'Escape':
       case 'Tab':
         this.closeWithKeyboard();

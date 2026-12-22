@@ -263,6 +263,10 @@ there by `main.ts`. What the audio runs on is in the tooltip of the state, and b
 window; what is wrong with it (dropouts, a silent input) is said beside it in any case, or on a phone
 by an amber light.
 
+The menus *Rig*, *Edit* and *View* (`web/src/rig/rig-menus.ts`) have everything that can be done with
+the rig, with its keys; the toolbar repeats what is used all the time. They are built with the menu of
+a right click. Cut, copy and paste are not in *Edit*: a page may not read the clipboard without asking.
+
 What only changes the view of the canvas is on the canvas: zoom and *Fit*, in its lower right corner,
 or at the left where a panel lies over the right side. Messages share that line, or go above it, and
 the framed rig stays clear of it.

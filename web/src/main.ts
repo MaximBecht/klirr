@@ -689,7 +689,10 @@ if (rigModule) {
   const header = document.querySelector('.amp-header');
   const menuBar = document.querySelector('.menu-bar');
   const transport = document.querySelector('.transport');
-  if (menuBar) document.querySelector('.brand')?.after(menuBar);
+  if (menuBar) {
+    document.querySelector('.brand')?.after(menuBar);
+    menuBar.prepend(...rig.menus.buttons);
+  }
   header?.insertBefore(unmuteBtn, statusCluster);
   if (transport) rig.holdTransport(transport);
   setupRigSettings(rig);

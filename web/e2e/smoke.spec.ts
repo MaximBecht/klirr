@@ -12,6 +12,7 @@ import {
   LOOP_MS,
   engage,
   openRig,
+  chooseIn,
   openSettings,
   settingsWindow,
   drag,
@@ -339,7 +340,7 @@ async function addTo(page: Page, cable: string, name: string): Promise<void> {
   await expect(inspector).toContainText(cable);
   await page.getByRole('button', { name: '+ ADD' }).click();
   await page.getByRole('group', { name: 'Add a node' }).getByText(name, { exact: true }).click();
-  await page.getByRole('button', { name: 'TIDY UP' }).click();
+  await chooseIn(page, 'Rig', 'Tidy up');
   await expect(node(page, name)).not.toHaveClass(/is-unplugged/);
 }
 
@@ -572,7 +573,7 @@ test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await expect(node(page, 'EQ')).not.toHaveClass(/is-unplugged/);
 
   // Copied with the keyboard; the copy is selected and goes away with Delete.
-  await page.getByRole('button', { name: 'TIDY UP' }).click();
+  await chooseIn(page, 'Rig', 'Tidy up');
   await node(page, 'EQ').locator('.rig-title').click();
   await page.keyboard.press('Control+c');
   await page.keyboard.press('Control+v');

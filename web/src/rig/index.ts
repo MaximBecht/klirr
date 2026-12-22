@@ -52,6 +52,8 @@ import { builtInLanes, builtInRigs, type BuiltInLane, type BuiltInRig } from './
 import { Cabinets } from './cabinet';
 import { RigCanvas, type Spot } from './canvas';
 import { ContextMenu } from './context-menu';
+import { MenuBar } from './menu-bar';
+import { rigMenus } from './rig-menus';
 import {
   CAB,
   defaultRig,
@@ -165,12 +167,17 @@ const DEFAULT_RIG = 'klirr:default';
 
 const SAVE_MS = 300;
 
+/** How much one press of a zoom button zooms. */
+const ZOOM_STEP = 1.2;
+
 const CATEGORIES = Object.keys(CATEGORY_NAMES) as (keyof typeof CATEGORY_NAMES)[];
 
 export class Rig {
   readonly element = el('section', 'rig');
   /** The presets as cards, for the panel of presets. */
   readonly gallery: PresetGallery;
+  /** The rig's menus, for the row above it. */
+  readonly menus: MenuBar;
   private readonly cat = rigCatalogue();
   private readonly editor: RigEditor;
   private readonly canvas: RigCanvas;
@@ -429,33 +436,27 @@ export class Rig {
     this.dock = dock;
     // A browser asks for files only in the window where the user clicked.
     panel.element.append(anyPicker);
-    const libraryButton = toolButton(
-      'library',
-      'LIBRARY',
-      () => {
-        if (dock.toggle('library')) panel.focus();
-      },
-      { title: 'NAM models, cabinets, samples, presets and lanes' },
-    );
+    const toggleLibrary = () => {
+      if (dock.toggle('library')) panel.focus();
+    };
+    const toggleInspector = () => {
+      dock.toggle('inspector');
+    };
+    const toggleTuner = () => {
+      const isNew = !dock.isShown('tuner');
+      if (dock.toggle('tuner') && isNew) tuner.opened();
+    };
+    const libraryButton = toolButton('library', 'LIBRARY', toggleLibrary, {
+      title: 'NAM models, cabinets, samples, presets and lanes',
+    });
     dock.setToggle('library', libraryButton);
-    const inspectorButton = toolButton(
-      'inspector',
-      'INSPECTOR',
-      () => {
-        dock.toggle('inspector');
-      },
-      { title: 'The settings of what is selected, with exact values' },
-    );
+    const inspectorButton = toolButton('inspector', 'INSPECTOR', toggleInspector, {
+      title: 'The settings of what is selected, with exact values',
+    });
     dock.setToggle('inspector', inspectorButton);
-    const tunerButton = toolButton(
-      'tuner',
-      'TUNER',
-      () => {
-        const isNew = !dock.isShown('tuner');
-        if (dock.toggle('tuner') && isNew) tuner.opened();
-      },
-      { title: 'Names the note you play, and keeps the amp silent meanwhile' },
-    );
+    const tunerButton = toolButton('tuner', 'TUNER', toggleTuner, {
+      title: 'Names the note you play, and keeps the amp silent meanwhile',
+    });
     dock.setToggle('tuner', tunerButton);
 
     const iconOnly = true;
@@ -500,22 +501,17 @@ export class Rig {
     viewTools.setAttribute('role', 'group');
     viewTools.setAttribute('aria-label', 'Zoom');
     viewTools.append(
-      zoomButton('remove', 'Zoom out', 1 / 1.2),
+      zoomButton('remove', 'Zoom out', 1 / ZOOM_STEP),
       zoom,
-      zoomButton('add', 'Zoom in', 1.2),
+      zoomButton('add', 'Zoom in', ZOOM_STEP),
       fit,
     );
     this.foot.append(viewTools);
     this.canvas.keepClear(viewTools);
-    const tidy = toolButton(
-      'tidy',
-      'TIDY UP',
-      () => {
-        editor.tidy();
-        this.canvas.fit();
-      },
-      { title: 'Lines everything up along the cables' },
-    );
+    const tidy = () => {
+      editor.tidy();
+      this.canvas.fit();
+    };
     const openAdd = () => {
       const r = add.getBoundingClientRect();
       this.openMenu({ x: r.left, y: r.bottom + 4 }, null, null, add);
@@ -543,9 +539,41 @@ export class Rig {
       tunerButton,
       el('span', 'rig-between'),
       add,
-      tidy,
       undo,
       redo,
+    );
+    this.menus = new MenuBar(
+      rigMenus(editor, {
+        showPresets: showGallery,
+        add: openAdd,
+        tidy,
+        zoom: (by) => {
+          this.canvas.zoomBy(by === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP);
+        },
+        fit: () => {
+          this.canvas.fit();
+        },
+        panels: [
+          {
+            icon: 'library',
+            name: 'Library',
+            isShown: () => dock.isShown('library'),
+            toggle: toggleLibrary,
+          },
+          {
+            icon: 'inspector',
+            name: 'Inspector',
+            isShown: () => dock.isShown('inspector'),
+            toggle: toggleInspector,
+          },
+          {
+            icon: 'tuner',
+            name: 'Tuner',
+            isShown: () => dock.isShown('tuner'),
+            toggle: toggleTuner,
+          },
+        ],
+      }),
     );
     this.menu.onClose = () => {
       this.canvas.letGo();
@@ -605,6 +633,7 @@ export class Rig {
       this.menu.element,
       jackMenu.element,
       contextMenu.element,
+      this.menus.element,
       picker,
       samplePicker,
       irPicker,

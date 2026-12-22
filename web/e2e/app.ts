@@ -154,6 +154,15 @@ async function goTo(window: Locator, name: string): Promise<Locator> {
   return window;
 }
 
+/** Chooses something in one of the menus above the rig. */
+export async function chooseIn(page: Page, menu: string, entry: string): Promise<void> {
+  await page.locator('.menu-bar').getByRole('button', { name: menu.toUpperCase() }).click();
+  await page
+    .getByRole('menu', { name: menu, exact: true })
+    .getByRole('menuitem', { name: entry, exact: true })
+    .click();
+}
+
 export async function openRig(page: Page): Promise<void> {
   await page.goto('/?rig');
   await expect(page.locator('.rig-node')).toHaveCount(8);
