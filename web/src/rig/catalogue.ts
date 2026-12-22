@@ -579,6 +579,8 @@ export const NODE_ABOUT: Readonly<Record<string, string>> = {
 
 /** What an analyzer shows, or what else there is to know of a node, for the inspector. */
 export const NODE_NOTES: Readonly<Record<string, string>> = {
+  [CAB]:
+    'Besides the two built-in cabinets it plays any that you have an impulse response of: a short .wav recording of a speaker and microphone. Choose "Add a file…" in its menu, or drop one on the rig: it stays in your library.',
   looper:
     'The footswitch records, then plays the loop, then adds to it and plays by turns. A loop is at most a minute long, and is not saved: it is gone when the audio stops or the node is deleted.',
   player:

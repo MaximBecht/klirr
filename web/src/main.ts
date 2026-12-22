@@ -616,8 +616,9 @@ if (rigModule) {
     $('help-panel').hidePopover();
     rig?.startTour();
   });
-  $('cabinet-info').textContent =
-    'Besides the two built-in cabinets, a cabinet in the rig plays through any cabinet you have an impulse response of: a short .wav recording of a speaker and microphone. Load one here, or in the menu on the cabinet. It stays in your library.';
+  // The amp has one cabinet. Here each is a node with a menu of its own, which loads files too.
+  $('menu-cabinet').remove();
+  $('cabinet-panel').remove();
   $('preset-info').textContent =
     'A preset holds the whole rig. Saving under the name of a saved rig updates it. Undo brings back the rig from before you opened one.';
 }
@@ -1499,10 +1500,6 @@ latMeasureBtn.addEventListener('click', () => {
 /** Whether an impulse response is loaded, so the custom cabinet can be chosen. */
 let irLoaded = false;
 async function loadIr(file: File): Promise<void> {
-  if (rig) {
-    await rig.addFiles([file], { kind: 'ir' });
-    return;
-  }
   try {
     // Without a name, as the amp has but one.
     await engine.loadIr('', await file.arrayBuffer());
