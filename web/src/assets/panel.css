@@ -130,16 +130,25 @@
   flex: 1;
 }
 
+/* As high whatever is in it, so that the list stays where it is. */
 .assets-details {
   flex: none;
-  max-height: 45%;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  height: clamp(118px, 24%, 190px);
   padding: 10px;
   border-top: 1px solid var(--border);
   background: var(--bg3);
 }
+.assets-none {
+  margin: auto;
+  font-size: 0.78rem;
+  text-align: center;
+  color: var(--metal);
+}
 .assets-name {
   display: block;
+  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -151,7 +160,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 3px 10px;
-  margin: 6px 0 10px;
+  flex: 1;
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 6px 0;
   font-size: 0.74rem;
 }
 .assets-facts dt {
@@ -227,6 +240,23 @@
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
+  }
+  /* One line: what it is, and what to do with it. */
+  .assets-details {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 10px;
+  }
+  .assets-details > .assets-name {
+    flex: 1;
+  }
+  .assets-details > .assets-facts {
+    display: none;
+  }
+  .assets-details > .assets-buttons {
+    flex-wrap: nowrap;
   }
   .assets-foot {
     padding: 5px 10px;

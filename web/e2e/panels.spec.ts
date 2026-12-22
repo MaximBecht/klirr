@@ -261,3 +261,40 @@ test('one line of hints and the messages are in view in a small window', async (
   expect(toast.y).toBeGreaterThan(canvas.y + canvas.height / 2);
   expect(toast.bottom).toBeLessThan(canvas.bottom);
 });
+
+test('a double-click in the library uses what was clicked, wherever it is in the list', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  await toggle(page, 'LIBRARY').click();
+  const library = panel(page, 'Library');
+  const list = library.getByRole('listbox');
+  // The last one in view, near the details: nothing may open or scroll under the pointer.
+  const name = 'Nordlicht: rhythm';
+  const row = list.getByRole('option').filter({ hasText: name });
+  await row.scrollIntoViewIfNeeded();
+  const before = await box(row);
+  await row.click();
+  expect(await box(row)).toEqual(before);
+  await page.reload();
+  await row.scrollIntoViewIfNeeded();
+  await row.dblclick();
+  await expect(page.locator('#footer-status')).toHaveText(`Sample loaded: ${name}`);
+});
+
+test('the library works in a low panel, too', async ({ app: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openRig(page);
+  await toggle(page, 'LIBRARY').click();
+  const library = panel(page, 'Library');
+  await library.getByRole('button', { name: 'Move panel to the right' }).click();
+  const options = library.getByRole('listbox').getByRole('option');
+  await options.nth(1).click();
+  const { bottom } = await box(library);
+  for (const name of ['USE', 'ADD FILES…']) {
+    expect((await box(library.getByRole('button', { name }))).bottom).toBeLessThan(bottom);
+  }
+  // Two in full, at least.
+  const list = await box(library.getByRole('listbox'));
+  expect(list.height).toBeGreaterThan(2 * (await box(options.first())).height);
+});

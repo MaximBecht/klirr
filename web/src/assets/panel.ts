@@ -124,7 +124,8 @@ export class AssetPanel {
     });
     list.addEventListener('click', (e) => {
       const row = rowOf(e.target);
-      if (row) this.choose(Number(row.dataset.at));
+      // What is clicked is in view, and must stay where it is for a second click.
+      if (row) this.choose(Number(row.dataset.at), false);
     });
     list.addEventListener('dblclick', (e) => {
       if (rowOf(e.target)) this.useChosen();
@@ -246,12 +247,12 @@ export class AssetPanel {
     return this.shown.findIndex((a) => assetKey(a) === this.chosen);
   }
 
-  private choose(at: number): void {
+  private choose(at: number, scroll = true): void {
     const asset = this.shown[Math.max(0, Math.min(this.shown.length - 1, at))];
     if (!asset) return;
     this.chosen = assetKey(asset);
     this.renderChosen();
-    this.scrollToChosen();
+    if (scroll) this.scrollToChosen();
   }
 
   private scrollToChosen(): void {
@@ -289,15 +290,16 @@ export class AssetPanel {
     const asset = this.shown[at];
     if (asset) this.list.setAttribute('aria-activedescendant', rowId(at));
     else this.list.removeAttribute('aria-activedescendant');
-    this.details.hidden = !asset;
-    this.details.replaceChildren(...(asset ? this.describe(asset) : []));
+    // It has its place before there is something in it: a list that got lower with the first click
+    // would move away under the second.
+    this.details.hidden = this.shown.length === 0;
+    this.details.replaceChildren(...(asset ? this.describe(asset) : [nothingChosen()]));
   }
 
   private describe(asset: Asset): HTMLElement[] {
     const { on } = this;
     const name = el('strong', 'assets-name');
     name.textContent = asset.name;
-    name.title = asset.name;
     const facts = el('dl', 'assets-facts');
     const about = asset.place === 'here' ? asset.about : '';
     for (const [what, value] of [
@@ -313,6 +315,12 @@ export class AssetPanel {
       dd.textContent = value;
       facts.append(dt, dd);
     }
+    // A low panel has no room for the facts.
+    const told = [...facts.children].map((e) => e.textContent);
+    name.title = [
+      asset.name,
+      ...told.flatMap((t, i) => (i % 2 ? [`${told[i - 1] ?? ''}: ${t}`] : [])),
+    ].join('\n');
     const buttons = el('div', 'assets-buttons');
     if (asset.place === 'missing') {
       const add = textButton('ADD ITS FILE…', () => {
@@ -369,6 +377,12 @@ export class AssetPanel {
     b.classList.add('btn--icon', 'assets-delete');
     return b;
   }
+}
+
+function nothingChosen(): HTMLElement {
+  const e = el('p', 'assets-none');
+  e.textContent = 'Choose something to see more about it. Double-click to use it.';
+  return e;
 }
 
 const rowId = (at: number) => `asset-${at}`;

@@ -112,8 +112,8 @@ export function tourStops({ cat, graph, fit, show, playing }: TourScene): TourSt
       title: 'Lanes: many nodes, one switch',
       get text() {
         return hasLane()
-          ? 'The blue frame is a lane. Its light bypasses everything in it at once, and its arrow folds it up. To make one, Shift-drag a box around some nodes and press Ctrl+G.'
-          : 'A lane holds part of a rig, with one light for all of it. + ADD has ready-made ones. To make your own, Shift-drag a box around some nodes and press Ctrl+G.';
+          ? 'The blue frame is a lane. Its light bypasses all of it, its arrow folds it up. To make one, Shift-drag over nodes and press Ctrl+G, or right-click (or hold) one.'
+          : 'A lane holds part of a rig, with one light. + ADD has ready-made ones. For your own, Shift-drag over nodes and press Ctrl+G, or right-click (or hold) one.';
       },
       target: () => of('lane', lane(), '.rig-lane-head') ?? find('.rig-add'),
       arrive: () => {
