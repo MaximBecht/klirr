@@ -3,6 +3,7 @@
 import './gestures.css';
 
 import { el } from '../ui/knob';
+import type { Shortcuts } from '../ui/shortcuts';
 
 export interface Gesture {
   how: string;
@@ -16,8 +17,11 @@ export interface Gesture {
   keywords?: string;
 }
 
+/** What tells the keys of a command. */
+type Keys = Pick<Shortcuts, 'labelOf'>;
+
 /** The most useful ones first: where there is no room for all of them, the last ones go. */
-export const GESTURES: readonly Gesture[] = [
+const gestures = (keys: Keys): readonly Gesture[] => [
   {
     how: 'Click a red light',
     what: 'on / bypassed',
@@ -50,10 +54,10 @@ export const GESTURES: readonly Gesture[] = [
     more: 'Draws a box around them. Shift-click adds one more.',
   },
   {
-    how: 'Ctrl+G',
+    how: keys.labelOf('group')?.text ?? 'Menu Edit',
     what: 'group into a lane',
     keywords: 'ungroup folder shortcut',
-    more: 'A lane has a name, one light for everything in it, and an arrow that folds it up. Drag nodes in or out; Ctrl+Shift+G dissolves it.',
+    more: `A lane has a name, one light for everything in it, and an arrow that folds it up. Drag nodes in or out; ${keys.labelOf('ungroup')?.text ?? 'Ungroup in the menu Edit'} dissolves it.`,
   },
   {
     how: 'On a touch screen',
@@ -70,7 +74,7 @@ export const GESTURES: readonly Gesture[] = [
     rare: true,
   },
   {
-    how: 'Ctrl+Z',
+    how: keys.labelOf('undo')?.text ?? 'Menu Edit',
     what: 'undo',
     keywords: 'redo shortcut',
     more: 'Also brings back the rig from before a preset.',
@@ -89,7 +93,13 @@ export const GESTURES: readonly Gesture[] = [
 export function gestureBar(): HTMLElement {
   const bar = el('ul', 'rig-gestures');
   bar.setAttribute('aria-label', 'On the canvas');
-  for (const { how, what, more, rare } of GESTURES) {
+  return bar;
+}
+
+/** Writes them into that line. */
+export function showGestures(bar: HTMLElement, keys: Keys): void {
+  bar.replaceChildren();
+  for (const { how, what, more, rare } of gestures(keys)) {
     if (rare) continue;
     const item = el('li');
     if (more !== undefined) item.title = more;
@@ -98,12 +108,12 @@ export function gestureBar(): HTMLElement {
     item.append(strong, what);
     bar.append(item);
   }
-  return bar;
 }
 
 /** Fills the list in the Help. */
-export function describeGestures(list: HTMLElement): void {
-  for (const { how, what, more, keywords } of GESTURES) {
+export function describeGestures(list: HTMLElement, keys: Keys): void {
+  list.replaceChildren();
+  for (const { how, what, more, keywords } of gestures(keys)) {
     const name = el('div', 'setting-name');
     name.textContent = how;
     const text = el('p', 'setting-hint');

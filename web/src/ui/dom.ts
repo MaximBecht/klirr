@@ -13,3 +13,13 @@ export function isElement(target: EventTarget | null): target is Element {
 export function isField(target: EventTarget | null): target is HTMLElement {
   return isElement(target) && target.matches('input, textarea, select');
 }
+
+/** Whether it is in a panel with keys of its own, beside the rig or in another window. */
+export function hasOwnKeys(target: EventTarget | null): boolean {
+  return (
+    isElement(target) &&
+    target.closest(
+      ':is([data-panel="library"], [data-panel="tuner"], [data-panel="metronome"])',
+    ) !== null
+  );
+}

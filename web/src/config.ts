@@ -66,6 +66,8 @@ export interface DesktopConfig {
   tourSeen?: unknown;
   /** Whether the line of hints is shown below the rig. */
   hints?: unknown;
+  /** The keyboard shortcuts that the user changed (`ui/shortcuts.ts`). */
+  shortcuts?: unknown;
   /** The folder the user chose for their library: NAM models and sounds. */
   modelFolder?: unknown;
   /** The window around the rig canvas, as the user left it (`window.ts`). */

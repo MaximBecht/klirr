@@ -40,8 +40,8 @@ import {
   type Rect,
   type Size,
 } from '../graph';
-import { isElement, isField } from '../ui/dom';
-import { isMac } from '../ui/keys';
+import { hasOwnKeys, isElement, isField } from '../ui/dom';
+import { comboOf, isMac } from '../ui/keys';
 import { el } from '../ui/knob';
 import type { Analyzers } from './analyzers';
 import type { Cabinets } from './cabinet';
@@ -1162,7 +1162,10 @@ export class RigCanvas {
 
   // ── Keyboard and clipboard ───────────────────────────────
 
-  /** Hears the keys and the clipboard of a window: this one, or that of a panel. */
+  /**
+   * Hears the clipboard of a window, this one or that of a panel, and the keys that nobody can
+   * change. The others are commands, which `ui/shortcuts.ts` hears first.
+   */
   listenTo(view: Window): void {
     const { document } = view;
     const elsewhere = (target: EventTarget | null) => isField(target) || isPanelOpen(document);
@@ -1171,22 +1174,9 @@ export class RigCanvas {
     });
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
-        // Never the browser's, which would open its search: not from a field either, where the
-        // key means nothing else.
-        e.preventDefault();
-        if (isPanelOpen(document)) return;
-        // What was typed into the field counts, before the field goes.
-        if (isField(e.target)) e.target.blur();
-        if (e.shiftKey) this.editor.ungroup();
-        else this.editor.group();
-        return;
-      }
-      if (elsewhere(e.target)) return;
-      // In the library, keys are its own, but what it did to the rig can be undone from there. The
-      // tuner and the metronome have nothing to do with the rig at all.
-      const isUndo = (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
-      if (hasOwnKeys(e.target) && !isUndo) return;
+      // Never the browser's, which would open its search, even if no command is on it.
+      if (/^Mod\+(Shift\+)?G$/.test(comboOf(e) ?? '')) e.preventDefault();
+      if (elsewhere(e.target) || hasOwnKeys(e.target)) return;
       if (this.onKey(e)) e.preventDefault();
     });
     const copy = (e: ClipboardEvent) => {
@@ -1211,30 +1201,12 @@ export class RigCanvas {
   /** Whether the key meant something here. */
   private onKey(e: KeyboardEvent): boolean {
     const editor = this.editor;
-    if (e.ctrlKey || e.metaKey) {
-      switch (e.key.toLowerCase()) {
-        case 'z':
-          if (e.shiftKey) editor.redo();
-          else editor.undo();
-          return true;
-        case 'y':
-          editor.redo();
-          return true;
-        case 'a':
-          editor.selectAll();
-          return true;
-      }
-      return false;
-    }
+    if (e.ctrlKey || e.metaKey) return false;
     switch (e.key) {
       case 'Escape':
         if (this.drag) this.cancelDrag();
         else if (this.gathering) this.gather(false);
         else editor.clearSelection();
-        return true;
-      case 'Delete':
-      case 'Backspace':
-        editor.removeSelected();
         return true;
       case 'ContextMenu':
         return this.onMenuKey(e.target);
@@ -1267,16 +1239,6 @@ const ARROWS: Readonly<Record<string, Point>> = {
 };
 
 // ── Helpers ────────────────────────────────────────────────
-
-/** Whether an element is in a panel with keys of its own, beside the rig or in another window. */
-function hasOwnKeys(target: EventTarget | null): boolean {
-  return (
-    isElement(target) &&
-    target.closest(
-      ':is([data-panel="library"], [data-panel="tuner"], [data-panel="metronome"])',
-    ) !== null
-  );
-}
 
 /**
  * Whether a finger that rests there means the right button. Fields have the browser's own menu,

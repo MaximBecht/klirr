@@ -8,11 +8,11 @@ test('the settings have pages, and open where they were left', async ({ app: pag
   const links = settings.locator('.window-link');
   const heading = settings.getByRole('heading', { level: 3 });
   await page.locator('#menu-settings').click();
-  await expect(links).toHaveText(['Device', 'Latency', 'Workspace']);
+  await expect(links).toHaveText(['Device', 'Latency', 'Workspace', 'Shortcuts']);
   await expect(heading).toHaveText('Device');
 
   // Every page has an icon.
-  await expect(settings.locator('.window-link > svg')).toHaveCount(3);
+  await expect(settings.locator('.window-link > svg')).toHaveCount(4);
   await links.nth(1).click();
   await expect(heading).toHaveText('Latency');
 
@@ -45,7 +45,7 @@ test('the search lists settings below their pages, and goes to them', async ({ a
   await expect(device.getByText('Output')).toHaveCount(0);
   await expect(device.locator('mark').first()).toHaveText('Input');
   // The list of pages stays as it is.
-  await expect(settings.locator('.window-link')).toHaveCount(3);
+  await expect(settings.locator('.window-link')).toHaveCount(4);
 
   // A single one is one entry, with its page. A click goes there and shows which one it is.
   await search.fill('hints');
@@ -107,7 +107,11 @@ test('the search finds figures that only show while audio runs', async ({ app: p
 
 test('the amp has no settings of the rig', async ({ app: page }) => {
   await page.locator('#menu-settings').click();
-  await expect(settingsWindow(page).locator('.window-link')).toHaveText(['Device', 'Latency']);
+  await expect(settingsWindow(page).locator('.window-link')).toHaveText([
+    'Device',
+    'Latency',
+    'Shortcuts',
+  ]);
   await expect(page.locator('#interface-level')).toHaveCount(0);
 });
 

@@ -23,6 +23,7 @@ import {
 import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
 import { icon, kindIcon, setIcon, setLabel, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
+import type { Shortcuts } from '../ui/shortcuts';
 import { fromPosition, toPosition } from '../ui/taper';
 import { describe, NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
@@ -90,6 +91,7 @@ export class Inspector {
     private readonly models: ModelSettings,
     /** Whether a node has a loop recorded, which would be lost if it were built anew. */
     private readonly hasLoop: (node: string) => boolean,
+    private readonly shortcuts: Pick<Shortcuts, 'withKeys'>,
   ) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Selection');
@@ -138,7 +140,7 @@ export class Inspector {
       this.editor.group();
     });
     setLabel(group, 'group', 'GROUP INTO A LANE');
-    group.title = 'Pack them into a new lane (Ctrl+G)';
+    group.title = this.shortcuts.withKeys('Pack them into a new lane', 'group');
     return [
       head(counts.join(', '), 'Selected'),
       section(

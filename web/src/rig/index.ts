@@ -43,9 +43,11 @@ import { describe, hasCab, NAM_PREFIX, type ModelInfo, type ModelLibrary } from 
 import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
 import { SOUND_FILES, type Samples } from '../samples/library';
 import { readSound } from '../samples/sound';
+import type { CommandId } from '../ui/commands';
 import { isElement, isField } from '../ui/dom';
 import { el } from '../ui/knob';
 import type { Metronome } from '../ui/metronome-panel';
+import type { Shortcuts } from '../ui/shortcuts';
 import type { Tuner } from '../ui/tuner-panel';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
@@ -68,7 +70,7 @@ import {
 } from './catalogue';
 import { Dock } from './dock';
 import { RigEditor } from './editor';
-import { gestureBar } from './gestures';
+import { gestureBar, showGestures } from './gestures';
 import { PresetGallery, type PresetCard } from './gallery';
 import { CATEGORY_NAMES, Inspector, INTERFACE_DBU, type LaneLibrary } from './inspector';
 import { itemMenu } from './item-menu';
@@ -117,6 +119,8 @@ export interface RigOptions {
   /** The user's impulse responses and samples. */
   sounds: SoundStore;
   samples: Samples;
+  /** Hears the keys, and knows which are for what. */
+  shortcuts: Shortcuts;
   /** Shows a file in its folder: a sound of a kind, or a NAM model. Only where there is one. */
   reveal?: ((kind: SoundKind | null, id: string) => Promise<void>) | undefined;
 }
@@ -210,6 +214,7 @@ export class Rig {
   private readonly store: RigStore;
   /** See `interfaceDbu`. */
   private level: number | null;
+  private readonly shortcuts: Shortcuts;
   /** The line of hints below the canvas. */
   private readonly gestures = gestureBar();
   private readonly players: Players;
@@ -233,7 +238,8 @@ export class Rig {
   private readonly refresh: () => void;
 
   constructor(opts: RigOptions) {
-    const { engine, store, say } = opts;
+    const { engine, store, say, shortcuts } = opts;
+    this.shortcuts = shortcuts;
     this.library = opts.lanes;
     this.modelLibrary = opts.models;
     this.samples = opts.samples;
@@ -346,6 +352,7 @@ export class Rig {
         askInterfaceDbu: opts.askInterfaceDbu,
       },
       (id) => loopers.hasLoop(id),
+      shortcuts,
     );
     this.inspector = inspector;
     const link = new RigLink({
@@ -431,6 +438,7 @@ export class Rig {
         },
         say,
         join: (view) => {
+          shortcuts.listenTo(view);
           this.canvas.listenTo(view);
           this.takeDrops(view);
           view.addEventListener('focus', () => void this.listFiles());
@@ -478,7 +486,7 @@ export class Rig {
       () => {
         editor.undo();
       },
-      { iconOnly, title: 'Undo (Ctrl+Z)' },
+      { iconOnly, title: 'Undo' },
     );
     const redo = toolButton(
       'redo',
@@ -486,7 +494,7 @@ export class Rig {
       () => {
         editor.redo();
       },
-      { iconOnly, title: 'Redo (Ctrl+Y)' },
+      { iconOnly, title: 'Redo' },
     );
     const zoom = el('span', 'rig-zoom');
     this.canvas.onZoom = (z) => {
@@ -555,38 +563,40 @@ export class Rig {
       undo,
       redo,
     );
+    const keysOf = (id: CommandId) => shortcuts.labelOf(id);
+    const fitRig = () => {
+      this.canvas.fit();
+    };
     this.menus = new MenuBar(
-      rigMenus(editor, {
+      rigMenus(editor, keysOf, {
         showPresets: showGallery,
         add: openAdd,
         tidy,
         zoom: (by) => {
           this.canvas.zoomBy(by === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP);
         },
-        fit: () => {
-          this.canvas.fit();
-        },
+        fit: fitRig,
         panels: [
           {
-            icon: 'library',
+            id: 'library',
             name: 'Library',
             isShown: () => dock.isShown('library'),
             toggle: toggleLibrary,
           },
           {
-            icon: 'inspector',
+            id: 'inspector',
             name: 'Inspector',
             isShown: () => dock.isShown('inspector'),
             toggle: toggleInspector,
           },
           {
-            icon: 'tuner',
+            id: 'tuner',
             name: 'Tuner',
             isShown: () => dock.isShown('tuner'),
             toggle: toggleTuner,
           },
           {
-            icon: 'metronome',
+            id: 'metronome',
             name: 'Metronome',
             isShown: () => dock.isShown('metronome'),
             toggle: toggleMetronome,
@@ -594,6 +604,61 @@ export class Rig {
         ],
       }),
     );
+    /** What was typed into a field counts, before the field goes. */
+    const leaving = (target: EventTarget | null) => {
+      if (isField(target)) target.blur();
+    };
+    shortcuts.provide({
+      library: toggleLibrary,
+      inspector: toggleInspector,
+      tuner: toggleTuner,
+      metronome: toggleMetronome,
+      undo: () => {
+        editor.undo();
+      },
+      redo: () => {
+        editor.redo();
+      },
+      selectAll: () => {
+        editor.selectAll();
+      },
+      duplicate: () => {
+        editor.duplicate();
+      },
+      delete: () => {
+        editor.removeSelected();
+      },
+      group: (target) => {
+        leaving(target);
+        editor.group();
+      },
+      ungroup: (target) => {
+        leaving(target);
+        editor.ungroup();
+      },
+      add: () => {
+        // It may be asked for in the window of a panel.
+        window.focus();
+        openAdd();
+      },
+      tidy,
+      zoomIn: () => {
+        this.canvas.zoomBy(ZOOM_STEP);
+      },
+      zoomOut: () => {
+        this.canvas.zoomBy(1 / ZOOM_STEP);
+      },
+      fit: fitRig,
+    });
+    shortcuts.mark(libraryButton, 'library');
+    shortcuts.mark(inspectorButton, 'inspector');
+    shortcuts.mark(tunerButton, 'tuner');
+    shortcuts.mark(metronomeButton, 'metronome');
+    shortcuts.mark(presets, 'presets');
+    shortcuts.mark(add, 'add');
+    shortcuts.mark(undo, 'undo');
+    shortcuts.mark(redo, 'redo');
+    shortcuts.mark(fit, 'fit');
     this.menu.onClose = () => {
       this.canvas.letGo();
     };
@@ -618,7 +683,7 @@ export class Rig {
     };
     const contextMenu = new ContextMenu();
     this.canvas.onItems = (screen, origin) => {
-      const { label, groups } = itemMenu(editor, this.library, {
+      const { label, groups } = itemMenu(editor, this.library, keysOf, {
         copy: () => this.copy(),
         save: ({ id, name }) => {
           this.library.save(name, editor.storedLane(id));
@@ -658,6 +723,13 @@ export class Rig {
       irPicker,
     );
     this.gestures.hidden = !loadHints(store);
+    showGestures(this.gestures, shortcuts);
+    shortcuts.onChange(() => {
+      showGestures(this.gestures, shortcuts);
+      this.menus.showKeys();
+      contextMenu.showKeys();
+      inspector.rebuild();
+    });
     this.bindDrop();
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1256,6 +1328,7 @@ export class Rig {
           canvas.show(id);
         },
         playing: () => players.playing,
+        groupKeys: () => this.shortcuts.labelOf('group')?.text,
       }),
     );
   }

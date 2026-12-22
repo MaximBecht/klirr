@@ -15,13 +15,15 @@ export interface TourScene {
   show: (id: string) => void;
   /** Whether a sample plays. */
   playing: () => boolean;
+  /** The keys that group what is selected, if there are any. */
+  groupKeys: () => string | undefined;
 }
 
 const find = (selector: string) => document.querySelector(selector);
 const of = (attribute: string, id: string | undefined, part = '') =>
   id === undefined ? null : find(`[data-${attribute}="${CSS.escape(id)}"] ${part}`);
 
-export function tourStops({ cat, graph, fit, show, playing }: TourScene): TourStop[] {
+export function tourStops({ cat, graph, fit, show, playing, groupKeys }: TourScene): TourStop[] {
   const visible = () => Object.values(graph().nodes).filter((n) => !isHidden(graph(), n.id));
   const player = () => visible().find((n) => n.type === PLAYER)?.id;
   const isAmp = (n: GraphNode) => cat.get(n.type)?.category === 'amp';
@@ -111,9 +113,11 @@ export function tourStops({ cat, graph, fit, show, playing }: TourScene): TourSt
     {
       title: 'Lanes: many nodes, one switch',
       get text() {
+        const keys = groupKeys();
+        const how = `Shift-drag over nodes${keys === undefined ? ', and' : ` and press ${keys}, or`} right-click (or hold) one.`;
         return hasLane()
-          ? 'The blue frame is a lane. Its light bypasses all of it, its arrow folds it up. To make one, Shift-drag over nodes and press Ctrl+G, or right-click (or hold) one.'
-          : 'A lane holds part of a rig, with one light. + ADD has ready-made ones. For your own, Shift-drag over nodes and press Ctrl+G, or right-click (or hold) one.';
+          ? `The blue frame is a lane. Its light bypasses all of it, its arrow folds it up. To make one, ${how}`
+          : `A lane holds part of a rig, with one light. + ADD has ready-made ones. For your own, ${how}`;
       },
       target: () => of('lane', lane(), '.rig-lane-head') ?? find('.rig-add'),
       arrive: () => {
