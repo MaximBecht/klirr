@@ -62,6 +62,7 @@ import {
   withoutUnnamedIr,
 } from './catalogue';
 import { RigEditor } from './editor';
+import { gestureBar } from './gestures';
 import { PresetGallery, type PresetCard } from './gallery';
 import { CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
 import { itemMenu } from './item-menu';
@@ -164,6 +165,8 @@ export class Rig {
   private readonly cat = rigCatalogue();
   private readonly editor: RigEditor;
   private readonly canvas: RigCanvas;
+  /** The canvas, and what lies on it. */
+  private readonly view = el('div', 'rig-view');
   private readonly menu = new AddMenu();
   private readonly library: LaneLibrary;
   private readonly modelLibrary: ModelLibrary;
@@ -518,11 +521,13 @@ export class Rig {
       contextMenu.open(screen, label, groups, origin);
     };
     const stage = el('div', 'rig-stage');
-    stage.append(panel.element, this.canvas.element);
+    this.view.append(this.canvas.element);
+    stage.append(panel.element, this.view);
     this.element.append(
       toolbar,
       stage,
       inspector.element,
+      gestureBar(),
       this.menu.element,
       jackMenu.element,
       contextMenu.element,
@@ -579,6 +584,14 @@ export class Rig {
     void this.listFiles();
     // Another tab may add files, or the user puts some into the folder.
     window.addEventListener('focus', () => void this.listFiles());
+  }
+
+  /** Shows the app's status line on the lower edge of the canvas. */
+  holdStatus(status: HTMLElement): void {
+    const place = el('div', 'rig-toast-place');
+    status.classList.add('rig-toast');
+    place.append(status);
+    this.view.append(place);
   }
 
   // ── The library ──────────────────────────────────────────

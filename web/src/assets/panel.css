@@ -2,18 +2,13 @@
 
 .rig-stage {
   position: relative;
+  flex: 1 0 420px;
   display: flex;
-}
-.rig-stage > .rig-canvas {
-  flex: 1;
-  min-width: 0;
+  border-bottom: 1px solid var(--border);
 }
 :root[data-platform='desktop'] .rig-stage {
-  flex: 1;
+  flex-shrink: 1;
   min-height: 0;
-}
-:root[data-platform='desktop'] .rig-stage > .rig-canvas {
-  height: auto;
 }
 
 .assets {

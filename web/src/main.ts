@@ -610,8 +610,10 @@ if (rigModule) {
   app.classList.add('has-rig');
   knobPanel.after(rig.element);
   $('drop-what').textContent = 'DROP NAM MODEL (.NAM), IMPULSE RESPONSE (.WAV) OR SOUND FILE';
-  // The bar under the canvas says what can be done there.
-  $('footer-hint').textContent = 'Drag knobs up and down · Shift for fine · Double-click to reset';
+  // The line under the canvas says what can be done there: that is all there is below it.
+  const footer = footerStatus.parentElement;
+  rig.holdStatus(footerStatus);
+  footer?.remove();
   setLabel(bypassBtn, 'bypass', 'BYPASS ALL');
   $('guide-section').hidden = false;
   rigModule.describeGestures($('guide-list'));

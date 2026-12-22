@@ -1,4 +1,6 @@
-// What can be done on the canvas that nothing on it says: for the bar below it and the Help.
+// What can be done on the canvas that nothing on it says: for the line below it and the Help.
+
+import './gestures.css';
 
 import { el } from '../ui/knob';
 
@@ -12,6 +14,7 @@ export interface Gesture {
   rare?: boolean;
 }
 
+/** The most useful ones first: where there is no room for all of them, the last ones go. */
 export const GESTURES: readonly Gesture[] = [
   {
     how: 'Click a red light',
@@ -51,6 +54,12 @@ export const GESTURES: readonly Gesture[] = [
     rare: true,
   },
   {
+    how: 'Turn a knob',
+    what: 'drag it up or down',
+    more: 'Hold Shift for fine steps, and double-click to reset it. After a click on a knob, scrolling turns it too.',
+    rare: true,
+  },
+  {
     how: 'Ctrl+Z',
     what: 'undo',
     more: 'Also brings back the rig from before a preset.',
@@ -64,7 +73,7 @@ export const GESTURES: readonly Gesture[] = [
   },
 ];
 
-/** The bar that shows them while nothing is selected. */
+/** The line below the canvas that shows them. */
 export function gestureBar(): HTMLElement {
   const bar = el('ul', 'rig-gestures');
   bar.setAttribute('aria-label', 'On the canvas');

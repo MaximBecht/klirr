@@ -5,28 +5,55 @@
 .amp-shell.has-rig .knob-panel {
   display: none;
 }
-:root[data-platform='web'] .amp-shell.has-rig {
-  width: 97vw;
-}
-.amp-shell.has-rig .amp-footer {
-  margin-top: 0;
-  border-top: none;
-}
-/* The desktop app's window has the size the user gives it: the canvas takes what is left. */
-:root[data-platform='desktop'] .amp-shell.has-rig {
+/*
+ * The canvas takes what the header and the toolbar leave of the window. In a browser window that
+ * is too low for that, or on a phone, the page scrolls.
+ */
+.amp-shell.has-rig {
   display: flex;
   flex-direction: column;
+}
+.has-rig > * {
+  flex: none;
+}
+.has-rig > .rig {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+:root[data-platform='web'] body:has(> .has-rig) {
+  padding: 8px 0;
+}
+:root[data-platform='web'] .amp-shell.has-rig {
+  width: calc(100% - 16px);
+  min-height: calc(100vh - 16px);
+  min-height: calc(100dvh - 16px);
+  padding-bottom: 0;
+}
+/* In line with the toolbar. */
+.has-rig > .amp-header {
+  gap: 12px 24px;
+  padding: 14px 20px 12px;
+}
+/* Shorter meters and buttons keep it in one row in a smaller window. */
+@media (max-width: 1100px) {
+  .has-rig > .amp-header {
+    column-gap: 16px;
+  }
+  .has-rig .transport > .btn {
+    padding-inline: 11px;
+  }
+  .has-rig .meter-track {
+    width: 80px;
+  }
+}
+/* The desktop app's window has the size the user gives it. */
+:root[data-platform='desktop'] .amp-shell.has-rig {
   width: 100%;
   height: 100vh;
-  padding-bottom: 12px;
-}
-:root[data-platform='desktop'] .has-rig > * {
-  flex: none;
 }
 :root[data-platform='desktop'] .has-rig > .rig {
   flex: 1;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
 }
 /* The panel line would run across the canvas. */
@@ -78,9 +105,16 @@
 }
 
 /* ── Canvas ────────────────────────────────────────────── */
+.rig-view {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
 .rig-canvas {
   position: relative;
-  height: 480px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   background: #0f0f12 radial-gradient(circle, #24242c 1px, transparent 1.5px);
   box-shadow: inset 0 0 40px #0009;
@@ -89,13 +123,6 @@
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-}
-:root[data-platform='web'] .rig-canvas {
-  height: max(420px, calc(100vh - 330px));
-}
-:root[data-platform='desktop'] .rig-canvas {
-  flex: 1;
-  min-height: 0;
 }
 .rig-canvas.is-panning {
   cursor: grabbing;
@@ -164,6 +191,42 @@
   .rig-canvas.is-far .rig-node :is(.knob, select, button:not(.rig-jack)) {
     pointer-events: none;
   }
+}
+
+/* What the app has to say. It is in the way of nothing, and in view when the page scrolls. */
+.rig-toast-place {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding: 14px;
+  pointer-events: none;
+}
+.rig-toast.footer-status {
+  position: sticky;
+  bottom: 14px;
+  flex: 0 1 auto;
+  max-width: 640px;
+  padding: 9px 16px;
+  border: 1px solid var(--amber);
+  border-radius: 5px;
+  background: #1d1d23f2;
+  box-shadow: 0 8px 28px #000c;
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--text-hi);
+}
+.rig-toast.is-error {
+  border-color: var(--red);
+  background: #2b1518f2;
+}
+/* Not `display: none`: a status that is not there when it changes is not read out. */
+.rig-toast:empty {
+  opacity: 0;
 }
 
 /* ── Nodes ─────────────────────────────────────────────── */
@@ -853,7 +916,7 @@
   gap: 8px 14px;
   min-height: 64px;
   padding: 8px 20px;
-  border-block: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
 }
 .rig-selected {
@@ -881,20 +944,6 @@
   font-size: 0.6rem;
   letter-spacing: 0.06em;
   color: var(--text-dim);
-}
-/* While nothing is selected: what can be done on the canvas. */
-.rig-gestures {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 22px;
-  list-style: none;
-  font-size: 0.8rem;
-  color: var(--metal);
-}
-.rig-gestures strong {
-  margin-right: 6px;
-  font-weight: 600;
-  color: var(--text);
 }
 .rig-field {
   display: flex;

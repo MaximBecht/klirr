@@ -1,0 +1,36 @@
+/* The line below the canvas: what can be done on it. */
+
+.rig-gestures {
+  --line: 1.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  /* One line. What does not fit into it wraps into the next one, which is not shown. */
+  box-sizing: content-box;
+  height: var(--line);
+  margin: 11px 20px;
+  overflow: hidden;
+  list-style: none;
+  font-size: 0.8rem;
+  line-height: var(--line);
+  color: var(--metal);
+}
+.rig-gestures > li {
+  white-space: nowrap;
+}
+.rig-gestures strong {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* On a phone hardly one of them fits: there the line scrolls. */
+@media (max-width: 600px) {
+  .rig-gestures {
+    flex-wrap: nowrap;
+    margin-inline: 0;
+    padding-inline: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
