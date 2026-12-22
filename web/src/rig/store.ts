@@ -3,12 +3,14 @@
 
 import { DEFAULT_LAYOUT, readLayout, setOpen, type DockLayout } from './dock-layout';
 import { graphFromDocument, graphToDocument, type Catalogue, type Graph } from '../graph';
+import type { PresetView } from './gallery-filter';
 
 /** What is kept, by the name it has in the settings file, and its key in the storage. */
 const KEYS = {
   rig: 'klirr.rig.v1',
   interfaceDbu: 'klirr.interface-dbu',
   layout: 'klirr.rig-layout',
+  presetView: 'klirr.preset-view',
   /** From before the library was one of several panels; only read. */
   libraryOpen: 'klirr.library-open',
   tourSeen: 'klirr.tour-seen',
@@ -75,6 +77,19 @@ export function loadRig(store: RigStore, cat: Catalogue): Graph | null {
 
 export function saveRig(store: RigStore, g: Graph): void {
   store.write('rig', graphToDocument(g));
+}
+
+/** How the presets are shown. */
+export function loadPresetView(store: RigStore): PresetView {
+  const { layout, sort } = (store.read('presetView') ?? {}) as Partial<Record<string, unknown>>;
+  return {
+    layout: layout === 'list' ? 'list' : 'cards',
+    sort: sort === 'saved' ? 'saved' : 'name',
+  };
+}
+
+export function savePresetView(store: RigStore, view: PresetView): void {
+  store.write('presetView', view);
 }
 
 /** The input level (dBu) the user's audio interface clips at; null if they have not said. */

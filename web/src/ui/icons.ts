@@ -2,8 +2,8 @@
 // them. Lines run through the middle of a pixel (.5) where they can, to be sharp. They are for the
 // eye only; what a button does is in its text or its `aria-label`.
 //
-// An icon alone is for what everyone knows: undo, redo, zoom, delete, close. Anything else has its
-// name beside it.
+// An icon alone is for what everyone knows: undo, redo, zoom, delete, close, the star of
+// a favourite, the pen that edits. Anything else has its name beside it.
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -39,6 +39,7 @@ const PATHS = {
   copy: 'M5.5 3.5h-2v10h9v-10h-2M5.5 1.5h5V5h-5z',
   cut: 'M5.6 5.4l7.9 7.1M5.6 10.6l7.9-7.1M2.4 4.2a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M2.4 11.8a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0',
   rename: 'M2.5 13.5l.8-3l7.2-7.2l2.2 2.2l-7.2 7.2zM8.9 4.9l2.2 2.2',
+  star: 'M8 1.8l1.9 4l4.4.6l-3.2 3l.8 4.4L8 11.7l-3.9 2.1l.8-4.4l-3.2-3l4.4-.6z',
   reset: 'M2.8 8a5.2 5.2 0 1 0 1.6-3.8L2.5 6M2.5 2.5V6H6',
   freeze: 'M5.5 3.5v9M10.5 3.5v9',
   select: 'M2.5 5V2.5H5M7 2.5h2M11 2.5h2.5V5M2.5 7v2M2.5 11v2.5H5M11.5 8.5v6M8.5 11.5h6',

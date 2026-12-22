@@ -1385,7 +1385,7 @@ test('the sample player in the rig', async ({ app: page }) => {
 
 test('the showcase plays four voices at once, in stereo', async ({ app: page }) => {
   await openRig(page);
-  await openPreset(page, page.locator('.gallery-cards--built-in .gallery-card').last());
+  await openPreset(page, presetCard(page, 'Showcase: Nordlicht'));
   await expect(page.locator('.rig-lane')).toHaveCount(6);
   await expect(page.locator('.rig-node.is-unplugged')).toHaveCount(0);
   const players = node(page, 'Sample Player');

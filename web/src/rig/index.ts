@@ -69,7 +69,8 @@ import {
 import { Dock } from './dock';
 import { RigEditor } from './editor';
 import { gestureBar } from './gestures';
-import { PresetGallery, type PresetCard } from './gallery';
+import { PresetGallery } from './gallery';
+import type { PresetEntry } from './gallery-filter';
 import { CATEGORY_NAMES, Inspector, INTERFACE_DBU, type LaneLibrary } from './inspector';
 import { itemMenu } from './item-menu';
 import { JackMenu } from './jack-menu';
@@ -81,15 +82,18 @@ import {
   loadHints,
   loadInterfaceDbu,
   loadLayout,
+  loadPresetView,
   loadRig,
   loadTourSeen,
   saveHints,
   saveInterfaceDbu,
   saveLayout,
+  savePresetView,
   saveRig,
   saveTourSeen,
   type RigStore,
 } from './store';
+import type { PresetChange, PresetNotes } from '../presets';
 import { toolButton } from './tool-button';
 import { Tour } from './tour';
 import { tourStops } from './tour-stops';
@@ -123,7 +127,7 @@ export interface RigOptions {
 
 /** The saved presets, which the rig does not keep itself. */
 export interface PresetLibrary {
-  list: () => readonly StoredPreset[];
+  list: () => readonly (StoredPreset & PresetNotes)[];
   /** Opens one, and says so; whether it could be opened. */
   open: (kind: StoredPreset['kind'], name: string) => boolean;
   /** None of them is on the canvas any more, but something that comes with Klirr. */
@@ -131,6 +135,11 @@ export interface PresetLibrary {
   /** Shows and hides the gallery. */
   showGallery: (visible: boolean) => void;
   remove: (kind: StoredPreset['kind'], name: string) => void;
+  /** Changes what is kept with one. Returns what is wrong with that, or null. */
+  change: (kind: StoredPreset['kind'], name: string, change: PresetChange) => string | null;
+  /** The favourites among what comes with Klirr, by id. */
+  favourites: () => readonly string[];
+  setFavourite: (id: string, isFavourite: boolean) => void;
 }
 
 /** What to do with files that are added to the library. */
@@ -167,6 +176,8 @@ const DELETED: Readonly<Record<Exclude<AssetKind, 'preset' | 'lane'>, string>> =
 
 /** The default rig among the presets that come with Klirr. */
 const DEFAULT_RIG = 'klirr:default';
+/** What the picture of the default rig is drawn from; an amp preset has the same. */
+const DEFAULT_SOURCE = {};
 
 const SAVE_MS = 300;
 
@@ -177,7 +188,7 @@ const CATEGORIES = Object.keys(CATEGORY_NAMES) as (keyof typeof CATEGORY_NAMES)[
 
 export class Rig {
   readonly element = el('section', 'rig');
-  /** The presets as cards, for the panel of presets. */
+  /** The window of the presets. */
   readonly gallery: PresetGallery;
   /** The rig's menus, for the row above it. */
   readonly menus: MenuBar;
@@ -249,21 +260,39 @@ export class Rig {
       saveTourSeen(store);
       this.canvas.fit();
     });
-    this.gallery = new PresetGallery({
-      open: (id) => {
-        if (this.openCard(id)) this.presets.showGallery(false);
+    this.gallery = new PresetGallery(
+      {
+        open: (id) => {
+          if (this.openCard(id)) this.presets.showGallery(false);
+        },
+        listen: (id) => {
+          this.listen(id);
+        },
+        stop: () => {
+          const [node] = this.playerIds();
+          if (node !== undefined) this.samples.stop(...this.playingWith(node));
+        },
+        remove: (id) => {
+          this.presets.remove(kindOf(id), nameOf(id));
+        },
+        edit: (id, name, tags) => this.presets.change(kindOf(id), nameOf(id), { name, tags }),
+        setFavourite: (id, favourite) => {
+          if (id.startsWith('klirr:')) this.presets.setFavourite(id, favourite);
+          else this.presets.change(kindOf(id), nameOf(id), { favourite });
+        },
+        draw: (source) => {
+          const isDefault = source === DEFAULT_SOURCE;
+          const g = isDefault
+            ? defaultRig(this.cat, this.params())
+            : graphFromDocument(source, this.cat);
+          return miniature(g, this.cat);
+        },
+        keepView: (view) => {
+          savePresetView(store, view);
+        },
       },
-      listen: (id) => {
-        this.listen(id);
-      },
-      stop: () => {
-        const [node] = this.playerIds();
-        if (node !== undefined) this.samples.stop(...this.playingWith(node));
-      },
-      remove: (id) => {
-        this.presets.remove(kindOf(id), nameOf(id));
-      },
-    });
+      loadPresetView(store),
+    );
     const editor = new RigEditor(
       this.cat,
       withoutUnnamedIr(stored ?? defaultRig(this.cat, opts.params())),
@@ -1180,36 +1209,67 @@ export class Rig {
     this.gallery.setCurrent(id);
   }
 
+  /** A preset has another name, and so another id. */
+  renamePreset(from: string, to: string): void {
+    if (this.opened?.id === from) this.opened = { ...this.opened, id: to };
+    this.gallery.renamed(from, to);
+  }
+
   /** Brings the gallery up to date. */
   showPresets(): void {
     const { cat, opened } = this;
     const isThere = opened !== null && this.editor.isFrom(opened.graph);
     this.gallery.setCurrent(isThere ? opened.id : null);
-    const card = (
-      id: string,
-      g: Graph,
-      more: Omit<PresetCard, 'id' | 'picture' | 'canListen'>,
-    ) => ({
-      ...more,
-      id,
-      picture: miniature(g, cat),
-      canListen: Object.values(g.nodes).some((n) => n.type === PLAYER),
-    });
-    const ofAmp = defaultRig(cat, this.params());
-    const builtIn = this.builtIn.rigs.map((b) =>
-      card(builtInId(b), graphFromDocument(b.rig, cat), { ...b, canRemove: false }),
-    );
-    const simple = {
-      name: 'Default Rig',
-      style: 'Basics',
-      about: 'One amp and the essentials around it: the simplest place to start building',
+    const favourites = new Set(this.presets.favourites());
+    const entry = (
+      p: Pick<PresetEntry, 'id' | 'name' | 'place' | 'source'> & Partial<PresetEntry>,
+      nodes: readonly unknown[],
+    ): PresetEntry => {
+      const { style = '', note = '', tags = [] } = p;
+      const types = nodes.map(typeOf);
+      return {
+        category: [style, note, ...tags].join(' '),
+        style,
+        note,
+        tags,
+        isFavourite: favourites.has(p.id),
+        saved: 0,
+        about: contents(types, cat),
+        canListen: types.includes(PLAYER),
+        ...p,
+      };
     };
-    const own = this.presets.list().map(({ kind, name, rig }) => {
-      const g = rig ? graphFromDocument(rig, cat) : ofAmp;
-      const style = kind === 'rig' ? 'Rig' : 'Amp preset';
-      return card(`${kind}:${name}`, g, { name, style, about: contents(g, cat), canRemove: true });
-    });
-    this.gallery.show([card(DEFAULT_RIG, ofAmp, { ...simple, canRemove: false }), ...builtIn], own);
+    const ofDefault = Object.values(defaultRig(cat, this.params()).nodes);
+    const simple = entry(
+      {
+        id: DEFAULT_RIG,
+        name: 'Default Rig',
+        place: 'klirr',
+        style: 'Basics',
+        about: 'One amp and the essentials around it: the simplest place to start building',
+        source: DEFAULT_SOURCE,
+      },
+      ofDefault,
+    );
+    const builtIn = this.builtIn.rigs.map(({ name, style, about, rig, ...b }) =>
+      entry({ id: builtInId(b), name, place: 'klirr', style, about, source: rig }, rig.nodes),
+    );
+    const own = this.presets.list().map(({ kind, name, rig, tags = [], favourite, saved = 0 }) =>
+      entry(
+        {
+          id: `${kind}:${name}`,
+          name,
+          place: 'own',
+          note: kind === 'rig' ? '' : 'Amp preset',
+          tags,
+          isFavourite: favourite === true,
+          saved,
+          source: rig ?? DEFAULT_SOURCE,
+        },
+        rig ? nodesOf(rig) : ofDefault,
+      ),
+    );
+    this.gallery.show([...own, simple, ...builtIn]);
     this.gallery.setPlaying(this.players.playing);
   }
 
@@ -1475,9 +1535,20 @@ export class Rig {
 const kindOf = (id: string): StoredPreset['kind'] => (id.startsWith('rig:') ? 'rig' : 'amp');
 const nameOf = (id: string) => id.slice(id.indexOf(':') + 1);
 
+/** The nodes in a stored rig, unchecked: with hundreds of them, reading each in full takes long. */
+function nodesOf(rig: object): readonly unknown[] {
+  const { nodes } = rig as { nodes?: unknown };
+  return Array.isArray(nodes) ? (nodes as unknown[]) : [];
+}
+
+function typeOf(node: unknown): string {
+  const { type } = (node ?? {}) as { type?: unknown };
+  return typeof type === 'string' ? type : '';
+}
+
 /** The names of the nodes that make the sound of a rig, for want of a better description. */
-function contents(g: Graph, cat: Catalogue): string {
-  const names = Object.values(g.nodes).flatMap(({ type }) => {
+function contents(types: readonly string[], cat: Catalogue): string {
+  const names = types.flatMap((type) => {
     const def = cat.get(type);
     return def && ['pedal', 'amp', 'cab'].includes(def.category) ? [def.label] : [];
   });

@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { P, defaults } from './params';
 import {
   MAX_NAME,
+  MAX_TAG,
+  changePreset,
   cleanName,
+  cleanTags,
   deletePreset,
+  favouritesFromRaw,
   findPreset,
+  loadFavourites,
   loadPresets,
   loadRigPresets,
   presetsFromRaw,
@@ -12,6 +17,7 @@ import {
   rigPresetsFromRaw,
   savePreset,
   saveRigPreset,
+  storeFavourites,
   storePresets,
   storeRigPresets,
 } from './presets';
@@ -137,5 +143,86 @@ describe('rig presets', () => {
         { name: 'good', rig: {} },
       ]),
     ).toEqual([{ name: 'Good', rig }]);
+  });
+});
+
+describe('what is kept with a preset', () => {
+  const rig = { nodes: [] };
+
+  it('cleans tags', () => {
+    expect(cleanTags(['  big   room ', 'Lead', 'lead', '', '  ', 'Clean'])).toEqual([
+      'big room',
+      'Clean',
+      'Lead',
+    ]);
+    expect(cleanTags(['x'.repeat(100)])[0]).toHaveLength(MAX_TAG);
+    expect(cleanTags(['Take 10', 'Take 2'])).toEqual(['Take 2', 'Take 10']);
+  });
+
+  it('stays when it is saved again, unless it is changed', () => {
+    let list = saveRigPreset([], 'Lead', rig, { tags: ['live', 'Live', 'A'], saved: 1 });
+    expect(list).toEqual([{ name: 'Lead', rig, tags: ['A', 'live'], saved: 1 }]);
+    list = changePreset(list, 'Lead', { favourite: true }) ?? [];
+    list = saveRigPreset(list, 'LEAD', { nodes: [1] }, { saved: 2 });
+    expect(list).toEqual([
+      { name: 'LEAD', rig: { nodes: [1] }, tags: ['A', 'live'], favourite: true, saved: 2 },
+    ]);
+    list = saveRigPreset(list, 'Lead', rig, { tags: [] });
+    expect(list).toEqual([{ name: 'Lead', rig, favourite: true, saved: 2 }]);
+
+    const amp = savePreset([], 'Amp', params(0.5), { tags: ['x'] });
+    expect(savePreset(amp, 'amp', params(0.6))[0]?.tags).toEqual(['x']);
+  });
+
+  it('changes without opening the preset, and never takes the name of another', () => {
+    const list = saveRigPreset(saveRigPreset([], 'B', rig, { tags: ['x'] }), 'C', rig);
+    expect(changePreset(list, 'b', { name: ' D  d ', tags: ['y'] })).toEqual([
+      { name: 'C', rig },
+      { name: 'D d', rig, tags: ['y'] },
+    ]);
+    // Another spelling of its own name is fine.
+    expect(changePreset(list, 'B', { name: 'b' })?.map((p) => p.name)).toEqual(['b', 'C']);
+    expect(changePreset(list, 'B', { name: 'c' })).toBeNull();
+    expect(changePreset(list, 'B', { name: '  ' })).toBeNull();
+    expect(changePreset(list, 'nope', { tags: [] })).toBeNull();
+    const starred = changePreset(list, 'B', { favourite: true }) ?? [];
+    expect(starred[0]).toEqual({ name: 'B', rig, tags: ['x'], favourite: true });
+    expect(changePreset(starred, 'B', { favourite: false, tags: [] })).toEqual([
+      { name: 'B', rig },
+      { name: 'C', rig },
+    ]);
+  });
+
+  it('round-trips through storage', () => {
+    const storage = memoryStorage();
+    const notes = { tags: ['a', 'b'], saved: 5 };
+    const rigs = changePreset(saveRigPreset([], 'Rig', rig, notes), 'Rig', { favourite: true });
+    storeRigPresets(storage, rigs ?? []);
+    expect(loadRigPresets(storage)).toEqual([{ name: 'Rig', rig, favourite: true, ...notes }]);
+    const amps = savePreset([], 'Amp', params(0.5), notes);
+    storePresets(storage, amps);
+    expect(loadPresets(storage)).toEqual(amps);
+  });
+
+  it('leaves out what is broken in it, and keeps the preset', () => {
+    expect(
+      rigPresetsFromRaw([
+        { name: 'A', rig, tags: 'live', favourite: 1, saved: 'today' },
+        { name: 'B', rig, tags: [1, null, ' ok ', 'OK'], favourite: false },
+      ]),
+    ).toEqual([
+      { name: 'A', rig },
+      { name: 'B', rig, tags: ['ok'] },
+    ]);
+  });
+
+  it('has a list of the favourites that come with Klirr', () => {
+    const storage = memoryStorage();
+    expect(loadFavourites(storage)).toEqual([]);
+    expect(storeFavourites(storage, ['klirr:showcase'])).toBe(true);
+    expect(loadFavourites(storage)).toEqual(['klirr:showcase']);
+    expect(storeFavourites(undefined, [])).toBe(false);
+    expect(favouritesFromRaw(['a', 3, 'a', null])).toEqual(['a']);
+    expect(favouritesFromRaw({})).toEqual([]);
   });
 });

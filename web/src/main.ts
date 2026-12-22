@@ -21,10 +21,13 @@ import { downloadText, openInBrowser, setupHelp } from './help';
 import type { ModelLibrary } from './models/types';
 import { CABINET_CUSTOM, CABINET_NAMES, CHANNEL_NAMES, P, PARAMS, spec } from './params';
 import {
+  changePreset,
   cleanName,
   deletePreset,
+  favouritesFromRaw,
   findPreset,
   lanesFromRaw,
+  loadFavourites,
   loadLanes,
   loadPresets,
   loadRigPresets,
@@ -34,10 +37,13 @@ import {
   saveLane,
   savePreset,
   saveRigPreset,
+  storeFavourites,
   storeLanes,
   storePresets,
   storeRigPresets,
   type Preset,
+  type PresetChange,
+  type PresetNotes,
   type RigPreset,
   type SavedLane,
 } from './presets';
@@ -177,7 +183,7 @@ if (!rigModule) for (const e of document.querySelectorAll('[data-rig]')) e.remov
 const settingsWindow = new PagedWindow($('settings-window'));
 const helpWindow = new PagedWindow($('help-window'));
 /** What is in front of the status line, when it is open. */
-const windows = [settingsWindow, helpWindow];
+const windows: Pick<PagedWindow, 'tell'>[] = [settingsWindow, helpWindow];
 /** Where the settings file is; the browser has none. */
 const configPath = document.getElementById('config-path');
 
@@ -205,6 +211,7 @@ if (Native) {
         ...writeConfig(loaded.config, settings, defaultHost),
         presets: presetsToRaw(loadPresets(storage)),
         rigPresets: loadRigPresets(storage),
+        favouritePresets: loadFavourites(storage),
         rigLanes: loadLanes(storage),
       };
       void Native.saveConfig(config).catch(() => undefined);
@@ -238,6 +245,8 @@ let presets: Preset[] = config ? presetsFromRaw(config.presets) : loadPresets(st
 let rigPresets: RigPreset[] = config
   ? rigPresetsFromRaw(config.rigPresets)
   : loadRigPresets(storage);
+/** The favourites among the rigs that come with Klirr. */
+let favourites = config ? favouritesFromRaw(config.favouritePresets) : loadFavourites(storage);
 
 // The custom IR itself is not stored, so a stored "custom" cabinet cannot be restored.
 if (settings.params[P.Cabinet] === CABINET_CUSTOM)
@@ -648,13 +657,17 @@ if (rigModule && metronome) {
     presets: {
       list: () => [
         ...rigPresets.map((p) => ({ kind: 'rig' as const, ...p })),
-        ...presets.map(({ name }) => ({ kind: 'amp' as const, name })),
+        ...presets.map((p) => ({ kind: 'amp' as const, ...p })),
       ],
       open: choosePreset,
       remove: removePreset,
+      change: editPreset,
+      favourites: () => favourites,
+      setFavourite,
       leave: () => {
         currentPreset = null;
         presetName.value = '';
+        rig?.gallery.forgetTags();
         renderPresets();
       },
       showGallery: (visible) => {
@@ -725,8 +738,7 @@ if (rigModule && metronome) {
   $('cabinet-panel').remove();
   $('menu-tuner').remove();
   $('tuner-panel').remove();
-  $('preset-info').textContent =
-    'A preset holds the whole rig. Saving under the name of a saved rig updates it. Undo brings back the rig from before you opened one.';
+  $('preset-info').textContent = 'A preset holds the whole rig. Opening one can be undone.';
 }
 
 if (!rig) {
@@ -1580,7 +1592,7 @@ window.addEventListener('drop', (e) => {
 type PresetKind = 'amp' | 'rig';
 /** What is saved here: rigs on the canvas. */
 const ownKind: PresetKind = rig ? 'rig' : 'amp';
-const presetsOf = (kind: PresetKind): readonly { name: string }[] =>
+const presetsOf = (kind: PresetKind): readonly (PresetNotes & { name: string })[] =>
   kind === 'rig' ? rigPresets : presets;
 
 /** The preset last loaded or saved, shown in the menu. */
@@ -1604,6 +1616,10 @@ function keepPresets(kind: PresetKind, done: string): void {
   } else {
     kept = kind === 'rig' ? storeRigPresets(storage, rigPresets) : storePresets(storage, presets);
   }
+  sayKept(kept, done);
+}
+
+function sayKept(kept: boolean, done: string): void {
   if (kept) say(done);
   else say('Could not keep the presets: storage is full or turned off.', true);
 }
@@ -1638,8 +1654,10 @@ function openPreset(kind: PresetKind, name: string): Opened | null {
 
 function renderSaveButton(): void {
   const name = cleanName(presetName.value);
+  const known = findPreset(presetsOf(ownKind), name);
   presetSave.disabled = !name;
-  presetSave.textContent = findPreset(presetsOf(ownKind), name) ? 'UPDATE' : 'SAVE';
+  presetSave.textContent = known ? 'UPDATE' : 'SAVE';
+  rig?.gallery.offerTags(known?.tags ?? []);
 }
 
 function setDeleteArmed(armed: boolean): void {
@@ -1704,6 +1722,7 @@ function choosePreset(kind: PresetKind, name: string): boolean {
   }
   currentPreset = { kind, name };
   presetName.value = name;
+  rig?.gallery.forgetTags();
   renderPresets();
   const lacks = {
     ok: '',
@@ -1731,6 +1750,44 @@ function removePreset(kind: PresetKind, name: string): void {
   renderPresets();
 }
 
+/** Changes the name, the tags or the star of a preset. Returns what is wrong with that, or null. */
+function editPreset(kind: PresetKind, name: string, change: PresetChange): string | null {
+  const next = change.name === undefined ? name : cleanName(change.name);
+  if (!next) return 'It needs a name.';
+  const changed =
+    kind === 'rig' ? changePreset(rigPresets, name, change) : changePreset(presets, name, change);
+  if (!changed) return `There is another preset with the name ${next}.`;
+  if (kind === 'rig') rigPresets = changed as RigPreset[];
+  else presets = changed as Preset[];
+  if (currentPreset?.kind === kind && currentPreset.name === name) {
+    // The form is about it, unless another name was typed into it.
+    if (presetName.value === name) presetName.value = next;
+    currentPreset = { kind, name: next };
+  }
+  rig?.renamePreset(presetValue(kind, name), presetValue(kind, next));
+  keepPresets(kind, change.favourite === undefined ? `Preset changed: ${next}` : starred(change));
+  renderPresets();
+  return null;
+}
+
+const starred = ({ favourite }: Pick<PresetChange, 'favourite'>) =>
+  favourite ? 'Added to the favourites' : 'Taken out of the favourites';
+
+/** Stars a rig that comes with Klirr: there is no preset to keep that with. */
+function setFavourite(id: string, favourite: boolean): void {
+  favourites = favourites.filter((f) => f !== id);
+  if (favourite) favourites.push(id);
+  let kept = true;
+  if (config) {
+    config = { ...config, favouritePresets: favourites };
+    persist();
+  } else {
+    kept = storeFavourites(storage, favourites);
+  }
+  sayKept(kept, starred({ favourite }));
+  renderPresets();
+}
+
 presetDelete.addEventListener('click', () => {
   if (currentPreset === null) return;
   if (!deleteArmed) {
@@ -1747,29 +1804,36 @@ presetForm.addEventListener('submit', (e) => {
   const name = cleanName(presetName.value);
   if (!name) return;
   const existed = findPreset(presetsOf(ownKind), name) !== undefined;
+  const notes = { tags: rig?.gallery.tagField.value, saved: Date.now() };
   if (rig) {
     const content = rig.toPreset();
     if (!content) {
       say('The rig is empty: there is nothing to save.', true);
       return;
     }
-    rigPresets = saveRigPreset(rigPresets, name, content);
+    rigPresets = saveRigPreset(rigPresets, name, content, notes);
   } else {
-    presets = savePreset(presets, name, settings.params);
+    presets = savePreset(presets, name, settings.params, notes);
   }
   currentPreset = { kind: ownKind, name };
   presetName.value = name;
+  rig?.gallery.forgetTags();
   rig?.setPreset(presetValue(ownKind, name));
   keepPresets(ownKind, `${existed ? 'Preset updated' : 'Preset saved'}: ${name}`);
   renderPresets();
+  rig?.gallery.reveal(presetValue(ownKind, name));
 });
 renderPresets();
 if (rig) {
   const shown = rig;
-  $('preset-menu-row').after(shown.gallery.element);
-  presetsPanel.addEventListener('toggle', (e) => {
+  const info = $('preset-info').parentElement ?? $('preset-info');
+  shown.gallery.mount({ panel: presetsPanel, form: presetForm, name: presetName, info });
+  windows.push(shown.gallery);
+  presetsPanel.addEventListener('beforetoggle', (e) => {
     if (e.newState === 'open') shown.showPresets();
-    else shown.keepTried();
+  });
+  presetsPanel.addEventListener('toggle', (e) => {
+    if (e.newState === 'closed') shown.keepTried();
   });
 }
 

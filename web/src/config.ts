@@ -52,6 +52,8 @@ export interface DesktopConfig {
   presets?: unknown;
   /** Presets saved on the rig canvas, likewise. */
   rigPresets?: unknown;
+  /** The favourites among the presets that come with Klirr, likewise. */
+  favouritePresets?: unknown;
   /** Lanes saved on the rig canvas, likewise. */
   rigLanes?: unknown;
   /** The rig as it was left (`rig/store.ts`). */
@@ -60,6 +62,8 @@ export interface DesktopConfig {
   interfaceDbu?: unknown;
   /** The panels beside the rig: where they are, how large, and which are open. */
   layout?: unknown;
+  /** How the presets are shown, and in what order. */
+  presetView?: unknown;
   /** Whether the library is shown beside the rig, from before there was a `layout`. */
   libraryOpen?: unknown;
   /** Whether the tour of the rig canvas was taken, or skipped. */
