@@ -21,9 +21,9 @@ import {
   defaultRig,
   namType,
   rigCatalogue,
+  usesLostIr,
   usesLostSample,
-  withoutCustomIr,
-  withoutLostSamples,
+  withoutUnnamedIr,
 } from './catalogue';
 
 const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
@@ -58,14 +58,21 @@ function engineType(x: KlirrExports, type: string, config: Config): EngineType {
 function expectSame(x: KlirrExports, key: string, config: Config): void {
   const def = RIG_TYPES.find((d) => d.key === key);
   if (!def) throw new Error(key);
-  const theirs = engineType(x, key, config);
+  const theirs = engineType(x, key, engineConfig(def, config));
   expect(def.label).toBe(theirs.label);
   expect(def.category).toBe(theirs.category);
   expectSameShape(def, theirs, config);
 }
 
+/** What the engine is told of a config. */
+function engineConfig(def: NodeTypeDef, config: Config): Config {
+  return Object.fromEntries(
+    Object.entries(config).filter(([key]) => !def.editorOnly?.includes(key)),
+  );
+}
+
 function expectSameShape(def: NodeTypeDef, theirs: EngineType, config: Config): void {
-  expect(def.defaultConfig).toEqual(
+  expect(engineConfig(def, def.defaultConfig)).toEqual(
     Object.fromEntries(theirs.config.map((c) => [c.key, c.default])),
   );
   expect(def.ports(config).map((p) => [p.id, p.dir, p.channels])).toEqual(
@@ -124,7 +131,7 @@ describe('rig catalogue', () => {
     const nodes = RIG_TYPES.map((def) => ({
       id: def.key,
       type: def.key,
-      config: configFor(def),
+      config: engineConfig(def, configFor(def)),
       bypass: false,
       params: Object.fromEntries(
         activeParams(def, def.defaultConfig).map((p) => [p.name, p.default]),
@@ -207,14 +214,26 @@ describe('default rig', () => {
     expect(difference).toBeLessThan(1e-4);
   });
 
-  it('takes a lost impulse response out of its cabinets', () => {
+  it('knows which cabinets play an impulse response that is not here', () => {
     const params = defaults();
     params[P.Cabinet] = 3;
-    const g = withoutCustomIr(defaultRig(cat, params));
+    const old = defaultRig(cat, params);
+    const none = () => false;
+    expect(usesLostIr(defaultRig(cat, defaults()), none)).toBe(false);
+    expect(usesLostIr(old, none)).toBe(true);
+    // Which one it was, nobody knows.
+    const g = withoutUnnamedIr(old);
     expect(g.nodes.cab?.params.cabinet).toBe(1);
+    const cab = old.nodes.cab;
+    if (!cab) throw new Error('no cabinet');
+    const config = { ...cab.config, ir: 'file-1' };
+    const named = { ...old, nodes: { ...old.nodes, cab: { ...cab, config } } };
+    expect(withoutUnnamedIr(named).nodes.cab).toBe(named.nodes.cab);
+    expect(usesLostIr(named, none)).toBe(true);
+    expect(usesLostIr(named, (key) => key === 'file-1')).toBe(false);
   });
 
-  it('takes a lost sound file out of its sample players', () => {
+  it('knows which sample players play a file that is not here', () => {
     const g = defaultRig(cat, defaults());
     const has = (key: string) => key === '' || key === 'riff';
     const playing = (sample: string) => {
@@ -225,10 +244,8 @@ describe('default rig', () => {
     };
     for (const there of [g, playing('riff')]) {
       expect(usesLostSample(there, has)).toBe(false);
-      expect(withoutLostSamples(there, has)).toBe(there);
     }
     expect(usesLostSample(playing('file'), has)).toBe(true);
-    expect(withoutLostSamples(playing('file'), has).nodes.player?.config.sample).toBe('');
   });
 
   it('changes nodes of the running rig', async () => {

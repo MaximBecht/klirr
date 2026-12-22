@@ -25,7 +25,7 @@ import {
   saveLane,
   storeLanes,
 } from '../presets';
-import { RIG_TYPES, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
+import { RIG_TYPES, rigCatalogue, usesLostIr, withoutUnnamedIr } from './catalogue';
 import { RigEditor } from './editor';
 import { ampRig } from './fixtures.test-util';
 import { RigLink } from './link';
@@ -370,14 +370,14 @@ describe('copy and paste', () => {
     expect(laneOf(editor.selectedItems[0] ?? '')).toBe(lane);
   });
 
-  it('leaves out an impulse response that is not here', () => {
+  it('leaves out an impulse response from before they had names', () => {
     editor.setParam('cab', 'cabinet', CABINET_CUSTOM);
     editor.selectItems(['cab']);
     const text = editor.copy() ?? '';
     const other = new RigEditor(cat, emptyGraph());
-    other.adapt = withoutCustomIr;
+    other.adapt = withoutUnnamedIr;
     other.paste(text, { x: 0, y: 0 });
-    expect(usesCustomIr(other.graph)).toBe(false);
+    expect(usesLostIr(other.graph, () => false)).toBe(false);
   });
 });
 
@@ -488,6 +488,9 @@ describe('the footswitch', () => {
       loadModel: () => Promise.resolve(),
       onError: () => undefined,
       onModelError: () => undefined,
+      hasIr: () => false,
+      loadIr: () => Promise.resolve(),
+      onIrError: () => undefined,
     });
     const lane = group('gate', 'amp');
     link.update(editor.graph);

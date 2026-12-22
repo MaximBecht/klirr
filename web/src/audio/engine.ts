@@ -11,6 +11,7 @@ import {
   PROCESSOR_NAME,
   type FromWorklet,
   type PreparedModel,
+  type CustomIr,
   type Recording,
   type ToWorklet,
   type TunerState,
@@ -97,7 +98,8 @@ export class AudioEngine implements AmpEngine {
   private readonly models = new Map<string, Uint8Array>();
   /** Those the worklet has. */
   private readonly sentModels = new Set<string>();
-  private ir: Ir | null = null;
+  /** The custom IRs for cabinets, by key. */
+  private readonly irs = new Map<string, Ir>();
   /** The recordings for sample players, by key. */
   private readonly recordings = new Map<string, Sound>();
   private recordingWaiters: ((error: Utf8 | null) => void)[] = [];
@@ -190,6 +192,7 @@ export class AudioEngine implements AmpEngine {
       });
       const copy = wasm.slice(0);
       const recordings = [...this.recordings].map(([key, sound]) => toRecording(key, sound));
+      const irs = [...this.irs].map(([key, ir]) => toCustomIr(key, ir));
       this.sentModels.clear();
       this.post(
         {
@@ -200,9 +203,10 @@ export class AudioEngine implements AmpEngine {
           tuner: this.tuner,
           models: this.rig ? this.unsentModels(this.rig) : [],
           recordings,
+          irs,
           rig: this.rig && utf8(JSON.stringify(this.rig)),
         },
-        [copy, ...recordings.map((r) => r.samples.buffer)],
+        [copy, ...[...recordings, ...irs].map((r) => r.samples.buffer)],
       );
       await ready;
       this.abortStart = null;
@@ -213,7 +217,6 @@ export class AudioEngine implements AmpEngine {
       node.connect(this.amp).connect(ctx.destination);
       if (opts.outputDeviceId) await this.setOutputDevice(opts.outputDeviceId);
       await ctx.resume();
-      if (this.ir) void this.sendIr(this.ir);
       this.watchDropouts(ctx);
       this.setState('running');
     } catch (err) {
@@ -240,8 +243,8 @@ export class AudioEngine implements AmpEngine {
     if (this.stream) closeInput(this.stream);
     const ctx = this.ctx;
     this.ctx = this.node = this.source = this.stream = null;
-    for (const w of this.irWaiters.splice(0)) w(100);
     // Kept for the next start.
+    for (const w of this.irWaiters.splice(0)) w(0);
     for (const w of this.rigWaiters.splice(0)) w(null);
     for (const w of this.recordingWaiters.splice(0)) w(null);
     this.measureWaiter?.({ ok: false, reason: 'stopped' });
@@ -440,15 +443,13 @@ export class AudioEngine implements AmpEngine {
     return result;
   }
 
-  async loadIr(name: string, bytes: ArrayBuffer): Promise<void> {
-    const ir = await decodeIr(name, bytes, this.ctx?.sampleRate ?? 48000);
-    if (!this.node) {
-      this.ir = ir;
-      return;
+  async loadIr(key: string, bytes: ArrayBuffer): Promise<void> {
+    const ir = await decodeIr(bytes, this.ctx?.sampleRate ?? 48000);
+    if (this.node) {
+      const code = await this.sendIr(key, ir);
+      if (code !== 0) throw new Error(IR_ERRORS[code] ?? `error ${code}`);
     }
-    const code = await this.sendIr(ir);
-    if (code !== 0) throw new Error(IR_ERRORS[code] ?? `error ${code}`);
-    this.ir = ir;
+    this.irs.set(key, ir);
   }
 
   async loadRecording(key: string, sound: Sound): Promise<void> {
@@ -462,10 +463,10 @@ export class AudioEngine implements AmpEngine {
     this.recordings.set(key, sound);
   }
 
-  private sendIr(ir: Ir): Promise<number> {
-    const samples = ir.samples.slice();
+  private sendIr(key: string, ir: Ir): Promise<number> {
     const result = new Promise<number>((resolve) => this.irWaiters.push(resolve));
-    this.post({ type: 'ir', samples, sampleRate: ir.sampleRate }, [samples.buffer]);
+    const copy = toCustomIr(key, ir);
+    this.post({ type: 'ir', ...copy }, [copy.samples.buffer]);
     return result;
   }
 
@@ -530,6 +531,11 @@ function toRecording(
   sound: Sound,
 ): Recording & { samples: Float32Array<ArrayBuffer> } {
   return { ...sound, key: utf8(key), samples: sound.samples.slice() };
+}
+
+/** A copy of an IR for the worklet. */
+function toCustomIr(key: string, ir: Ir): CustomIr & { samples: Float32Array<ArrayBuffer> } {
+  return { ...ir, key: utf8(key), samples: ir.samples.slice() };
 }
 
 function closeInput(stream: MediaStream): void {

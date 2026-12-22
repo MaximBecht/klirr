@@ -1,0 +1,230 @@
+/* The library beside the rig. */
+
+.rig-stage {
+  position: relative;
+  display: flex;
+}
+.rig-stage > .rig-canvas {
+  flex: 1;
+  min-width: 0;
+}
+:root[data-platform='desktop'] .rig-stage {
+  flex: 1;
+  min-height: 0;
+}
+:root[data-platform='desktop'] .rig-stage > .rig-canvas {
+  height: auto;
+}
+
+.assets {
+  /* As high as the canvas, never higher. */
+  contain: size;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  border-right: 1px solid var(--border);
+  background: var(--bg2);
+}
+.assets[hidden],
+.assets [hidden] {
+  display: none;
+}
+.assets-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.assets-search {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-hi);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+}
+.assets-search:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+.assets-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.assets-tab {
+  padding: 3px 7px;
+  border: 1px solid var(--border-hi);
+  border-radius: 2px;
+  background: var(--bg3);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  cursor: pointer;
+}
+.assets-tab > span {
+  color: var(--metal);
+}
+.assets-tab[aria-pressed='true'] {
+  border-color: var(--amber);
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+}
+.assets-tab[aria-pressed='true'] > span {
+  color: inherit;
+}
+
+.assets-list {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.assets-list:focus-visible {
+  outline: 1px solid var(--amber);
+  outline-offset: -1px;
+}
+.assets-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.assets-row[draggable='true'] {
+  cursor: grab;
+}
+.assets-row:hover {
+  background: #ffffff0a;
+}
+.assets-row[aria-selected='true'] {
+  background: #e8820a2b;
+}
+.assets-row-name,
+.assets-row-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assets-row-name {
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--text-hi);
+}
+.assets-row-about {
+  grid-column: 2;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--metal);
+}
+/* Where it is: a full dot for a file here, a ring for what is built in, a dashed one if missing. */
+.assets-mark {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--metal);
+  border-radius: 50%;
+}
+[data-place='here'] > .assets-mark {
+  border-color: var(--green);
+  background: var(--green);
+}
+[data-place='missing'] > .assets-mark {
+  border: 1.5px dashed var(--red-glow);
+}
+[data-place='missing'] > .assets-row-about {
+  color: var(--red-glow);
+}
+.assets-empty {
+  padding: 14px 12px;
+  font-size: 0.78rem;
+  color: var(--metal);
+}
+.assets-list[hidden] + .assets-empty {
+  flex: 1;
+}
+
+.assets-details {
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg3);
+}
+.assets-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+.assets-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 6px 0 10px;
+  font-size: 0.74rem;
+}
+.assets-facts dt {
+  color: var(--metal);
+}
+.assets-facts dd {
+  overflow-wrap: anywhere;
+}
+.assets-buttons,
+.assets-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.assets .btn {
+  padding: 5px 9px;
+  font-size: 0.64rem;
+  color: var(--text);
+}
+.assets .assets-use {
+  border-color: var(--amber);
+  color: var(--amber-glow);
+}
+.assets .is-armed {
+  border-color: var(--red);
+  color: var(--red-glow);
+}
+.assets-foot {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+.assets-count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--metal);
+}
+
+/* While something from the library is over the canvas. */
+.rig-canvas.is-receiving {
+  box-shadow: inset 0 0 0 2px var(--amber);
+}
+.rig-select.is-lost {
+  border-color: var(--red-dim);
+  color: var(--red-glow);
+}
+
+/* No room for both: the library lies over the canvas. */
+@media (max-width: 900px) {
+  .assets {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 2;
+    max-width: 100%;
+    box-shadow: 8px 0 24px #000a;
+  }
+}

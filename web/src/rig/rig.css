@@ -47,6 +47,10 @@
   padding: 10px 20px;
   border-bottom: 1px solid var(--border);
 }
+.rig-toolbar .btn[aria-pressed='true'] {
+  border-color: var(--amber);
+  color: var(--amber-glow);
+}
 .rig-space {
   flex: 1;
 }

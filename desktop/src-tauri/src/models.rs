@@ -68,7 +68,7 @@ impl Library {
     /// there is no folder.
     pub fn list(&mut self) -> Vec<Entry> {
         let mut paths = Vec::new();
-        find_files(&self.folder, 0, &mut paths);
+        find_files(&self.folder, &["nam"], 0, &mut paths);
         paths.sort();
         self.known
             .retain(|path, _| paths.binary_search(path).is_ok());
@@ -129,6 +129,11 @@ impl Library {
         load_model(&file)
     }
 
+    /// Where the file of model `id` of the last [`Library::list`] is.
+    pub fn path(&self, id: &str) -> Option<&Path> {
+        self.files.get(id).map(PathBuf::as_path)
+    }
+
     /// Puts a model file into the folder, unless the model is there already.
     pub fn add(&mut self, name: &str, file: &[u8]) -> Result<Entry, String> {
         load_model(file)?;
@@ -137,15 +142,15 @@ impl Library {
         if let Some(entry) = find(self.list()) {
             return Ok(entry);
         }
-        write_new(&self.folder, &safe_name(name), file)
+        write_new(&self.folder, &safe_name(name, "Model"), "nam", file)
             .map_err(|e| format!("could not save it to {}: {e}", self.folder.display()))?;
         find(self.list()).ok_or_else(|| "the model library is full".to_owned())
     }
 }
 
-/// Adds the `.nam` files in `folder` to `out`. Links to folders are not followed: they could
-/// lead round in circles.
-fn find_files(folder: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+/// Adds the files in `folder` with one of `extensions` to `out`. Links to folders are not
+/// followed: they could lead round in circles.
+pub(crate) fn find_files(folder: &Path, extensions: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -153,11 +158,11 @@ fn find_files(folder: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if depth < MAX_DEPTH {
-                find_files(&path, depth + 1, out);
+                find_files(&path, extensions, depth + 1, out);
             }
         } else if path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("nam"))
+            .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
             && out.len() < MAX_FILES
         {
             out.push(path);
@@ -171,8 +176,9 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// A file name (without extension) that every system takes, from one of any origin.
-fn safe_name(name: &str) -> String {
+/// A file name (without `.nam`) that every system takes, from one of any origin; `fallback` if
+/// nothing is left of it.
+pub(crate) fn safe_name(name: &str, fallback: &str) -> String {
     let name = match name.len().checked_sub(4) {
         Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(".nam") => {
             &name[..at]
@@ -194,20 +200,20 @@ fn safe_name(name: &str) -> String {
     let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
         || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")));
     match clean {
-        "" => "Model".to_owned(),
+        "" => fallback.to_owned(),
         c if device => format!("{c}-"),
         c => c.to_owned(),
     }
 }
 
-/// Writes `file` as `name.nam`, or `name (2).nam` and so on: never over another file.
-fn write_new(folder: &Path, name: &str, file: &[u8]) -> io::Result<()> {
+/// Writes `file` as `name.ext`, or `name (2).ext` and so on: never over another file.
+pub(crate) fn write_new(folder: &Path, name: &str, ext: &str, file: &[u8]) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let mut tried = 1;
     loop {
         let path = folder.join(match tried {
-            1 => format!("{name}.nam"),
-            n => format!("{name} ({n}).nam"),
+            1 => format!("{name}.{ext}"),
+            n => format!("{name} ({n}).{ext}"),
         });
         match fs::OpenOptions::new()
             .write(true)
@@ -312,13 +318,13 @@ mod tests {
 
     #[test]
     fn file_names_are_made_safe() {
-        assert_eq!(safe_name("Plexi.nam"), "Plexi");
-        assert_eq!(safe_name("Plexi.NAM"), "Plexi");
-        assert_eq!(safe_name("../../evil.nam"), "-..-evil");
-        assert_eq!(safe_name("C:\\evil"), "C--evil");
-        assert_eq!(safe_name(".nam"), "Model");
-        assert_eq!(safe_name(" . "), "Model");
-        assert_eq!(safe_name("con.nam"), "con-");
-        assert_eq!(safe_name("Verstärker é"), "Verstärker é");
+        assert_eq!(safe_name("Plexi.nam", "Model"), "Plexi");
+        assert_eq!(safe_name("Plexi.NAM", "Model"), "Plexi");
+        assert_eq!(safe_name("../../evil.nam", "Model"), "-..-evil");
+        assert_eq!(safe_name("C:\\evil", "Model"), "C--evil");
+        assert_eq!(safe_name(".nam", "Model"), "Model");
+        assert_eq!(safe_name(" . ", "Model"), "Model");
+        assert_eq!(safe_name("con.nam", "Model"), "con-");
+        assert_eq!(safe_name("Verstärker é", "Model"), "Verstärker é");
     }
 }

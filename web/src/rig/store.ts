@@ -4,7 +4,11 @@
 import { graphFromDocument, graphToDocument, type Catalogue, type Graph } from '../graph';
 
 /** What is kept, by the name it has in the settings file, and its key in the storage. */
-const KEYS = { rig: 'klirr.rig.v1', interfaceDbu: 'klirr.interface-dbu' } as const;
+const KEYS = {
+  rig: 'klirr.rig.v1',
+  interfaceDbu: 'klirr.interface-dbu',
+  libraryOpen: 'klirr.library-open',
+} as const;
 
 export type RigField = keyof typeof KEYS;
 
@@ -76,4 +80,13 @@ export function loadInterfaceDbu(store: RigStore): number | null {
 
 export function saveInterfaceDbu(store: RigStore, dbu: number | null): void {
   store.write('interfaceDbu', dbu);
+}
+
+/** Whether the library is shown beside the rig. */
+export function loadLibraryOpen(store: RigStore): boolean {
+  return store.read('libraryOpen') === true;
+}
+
+export function saveLibraryOpen(store: RigStore, open: boolean): void {
+  store.write('libraryOpen', open);
 }

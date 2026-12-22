@@ -64,6 +64,8 @@ export interface NodeTypeDef {
    * engine is not told. It stays on a node whose type is missing: a name to show it by.
    */
   fixedConfig?: Config;
+  /** Keys of `defaultConfig` that the engine is not told: a file's name, to show it by. */
+  editorOnly?: readonly string[];
   /** Size of the node's face; when absent, `geometry.nodeSize` picks one. */
   size?: Size | ((config: Config) => Size);
 }

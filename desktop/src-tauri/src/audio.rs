@@ -149,7 +149,8 @@ enum Request {
     ),
     Stop(Reply<()>),
     Params(Vec<(Param, f32)>),
-    Ir(Vec<f32>, f32, Reply<Result<(), String>>),
+    /// The key cabinets have for it, the samples and their rate.
+    Ir(String, Vec<f32>, f32, Reply<Result<(), String>>),
     /// The key sample players have for it, and the recording.
     Recording(String, Recording, Reply<Result<(), String>>),
     Measure(Reply<MeasureReply>),
@@ -232,9 +233,10 @@ impl Audio {
             .map_err(|_| "the audio controller has stopped".to_owned())
     }
 
-    /// Loads a custom IR (mono samples at `rate`), now if audio runs and on every start.
-    pub fn load_ir(&self, samples: Vec<f32>, rate: f32) -> Result<(), String> {
-        self.call(|reply| Request::Ir(samples, rate, reply))?
+    /// Loads a custom IR (mono samples at `rate`) for the cabinets whose setting is `key`, now if
+    /// audio runs and on every start.
+    pub fn load_ir(&self, key: String, samples: Vec<f32>, rate: f32) -> Result<(), String> {
+        self.call(|reply| Request::Ir(key, samples, rate, reply))?
     }
 
     /// Loads a recording for the sample players whose setting is `key`, now if audio runs and on
@@ -327,8 +329,8 @@ struct Controller {
     params: Vec<(Param, f32)>,
     /// Parameters the audio thread has not taken yet.
     unsent: Vec<(Param, f32)>,
-    /// The custom IR and its sample rate, for the next start.
-    ir: Option<(Vec<f32>, f32)>,
+    /// The custom IRs and their sample rates by key, for the next start.
+    irs: HashMap<String, (Vec<f32>, f32)>,
     /// The recordings for sample players by key, for the next start.
     recordings: HashMap<String, Arc<Recording>>,
     /// Whether the tuner is on, and whether it mutes the amp.
@@ -378,21 +380,25 @@ impl Controller {
                     remember(&mut self.unsent, param, value);
                 }
             }
-            Request::Ir(samples, rate, reply) => {
+            Request::Ir(key, samples, rate, reply) => {
                 let result = match &mut self.running {
-                    Some(r) => r.duplex.load_ir(&samples, rate).map_err(|e| e.to_string()),
+                    Some(r) => r
+                        .duplex
+                        .load_ir(&key, &samples, rate)
+                        .map_err(|e| e.to_string()),
                     None => CustomIr::new(&samples, rate, CHECK_RATE)
                         .map(drop)
                         .map_err(|e| e.to_string()),
                 };
                 match &result {
-                    Ok(()) => {
-                        log::info(format!("IR loaded: {} samples at {rate} Hz", samples.len()))
-                    }
+                    Ok(()) => log::info(format!(
+                        "IR {key:?} loaded: {} samples at {rate} Hz",
+                        samples.len()
+                    )),
                     Err(e) => log::error(format!("IR refused: {e}")),
                 }
                 if result.is_ok() {
-                    self.ir = Some((samples, rate));
+                    self.irs.insert(key, (samples, rate));
                 }
                 let _ = reply.send(result);
             }
@@ -507,7 +513,7 @@ impl Controller {
         };
         self.tuner_unsent = false;
         let params = &self.params;
-        let ir = &self.ir;
+        let irs = &self.irs;
         let recordings = &self.recordings;
         let (tuner_on, tuner_mute) = self.tuner;
         let topology = &self.topology;
@@ -529,9 +535,9 @@ impl Controller {
                 }
             }
             engine.set_tuner(tuner_on, tuner_mute);
-            if let Some((samples, rate)) = ir {
+            for (key, (samples, rate)) in irs {
                 // Checked when it was loaded; it can only fail for a broken sample rate.
-                let _ = engine.load_custom_ir(control, samples, *rate);
+                let _ = engine.load_custom_ir(control, key, samples, *rate);
             }
         };
         let mut buffer_refused = None;

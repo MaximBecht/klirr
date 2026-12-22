@@ -280,12 +280,28 @@ of the rig's sound, so it is kept with the lane and is not a setting of the app.
 a hidden A/B-Y in front of such a lane and a hidden mixer behind it
 (`web/src/graph/footswitch.ts`), so a press of the switch re-patches nothing.
 
-NAM models are nodes too. A `.nam` file comes in by dropping it on the canvas or through the
-Add menu, and is an amp or a pedal as its `gear_type` says. The models form a **library**: on the
-web in IndexedDB, on the desktop a folder the user can choose, whose files Klirr never changes
-or deletes. A model goes by the hash of its file, so a rig finds it again under any file name. A
-rig whose model is not here opens with that node kept, unplugged and named, and plays once
-the file is added. The inspector has the model's levels and, for files that state theirs in
+The **library** is a panel beside the canvas with everything there is to build rigs from: NAM
+models, cabinets (the built-in ones and impulse responses), samples, presets and lanes. It has a
+search, says of each asset where it is and which rigs and lanes use it, and puts it into the rig:
+into the selected node, or wherever it is dragged.
+
+- An asset **comes with Klirr**, is **on this computer**, or is **missing**: something uses it, but
+  its file is not here. (`Place` in `web/src/assets/library.ts`. An online source would be one more
+  place, and a store next to the ones for local files.)
+- Files are the user's own and are never uploaded. On the web they are copied into IndexedDB; on
+  the desktop they are the files in a folder the user can choose, subfolders included. Klirr adds
+  files there, but never changes or deletes one.
+- A file goes by the hash of its contents, so a rig finds it again under any name. A rig whose file
+  is missing keeps the reference and shows the file's name; it plays the file once that is added.
+  Until then a cabinet sounds like the default one, and a sample player is silent.
+- A sound file is an impulse response if it is a `.wav` of less than 3 seconds, else a sample. In
+  the desktop's folder, a subfolder's name can say so instead (`IRs`, `Samples`); in the panel,
+  files added while it shows only cabinets, or only samples, are added as those.
+- Every cabinet has an impulse response of its own.
+
+NAM models are nodes too. A `.nam` file comes in by dropping it on the canvas, through the Add
+menu or through the library, and is an amp or a pedal as its `gear_type` says. A node whose model
+is missing is kept, unplugged and named. The inspector has the model's levels and, for files that state theirs in
 dBu, a Calibrate button that works them out from the audio interface's own level.
 
 Stereo: the guitar, amps, cabinets and NAM models are mono; what comes after them can be
@@ -314,8 +330,8 @@ rig is opened.
 The *Sample Player* plays a riff that comes with Klirr, or a sound file, along with whatever comes
 in. The default rig has one right after the Input, where a recording is heard like the guitar
 itself; further on it can play a backing track past the amp. It plays from the start to the end,
-once or round and round. Files are not saved: in a rig that is opened later without them, the
-player goes back to the first riff.
+once or round and round. Its files are kept in the library. (The web version's amp view has no
+library: there, files are kept until the page is closed.)
 
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
 *Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
@@ -398,7 +414,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   long for the audio thread, where the browser's wasm runs, so the page **prepares** it (weights
   and settled state in a compact form) and the worklet loads that in about 1 ms. The wasm is
   built with SIMD: it runs an A2 model in about 6 % of real time instead of 20 to 40 %.
-- There is one custom IR, and every cabinet has it, also one that a later patch adds.
+- **Custom IRs** are loaded under a key, and a cabinet plays the one that its `ir` setting names,
+  also when a later patch adds the cabinet. The amp has one IR, under the empty key.
 - **Stereo**: the hosts run the rig with one input and two output channels. On a device with
   more outputs every pair plays left and right; a mono one plays both sides. The reverb's two
   tanks hear the sum of both sides and have delays of different lengths, so one side answers on
@@ -625,6 +642,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] Phaser and fuzz pedals
 - [x] Looper: record, overdub, undo
 - [x] Sample player: riffs and sound files, in the default rig and in the web version's amp view
+- [x] Library: NAM models, impulse responses, samples, presets and lanes in one panel, with the
+  user's own files kept on their computer, and an impulse response for each cabinet
 - [ ] Keyboard shortcuts for nodes: a footswitch or an action, for hands that play
 - [ ] Loopers that play in time with each other: the first loop sets the length
 - [ ] Loops that are kept, and loaded from `.wav` files
@@ -634,6 +653,8 @@ master glide starts one cabinet latency, 32 samples, earlier).
   then only `?rig` opens it
 
 ### Later ideas
+- An online source for the library: assets to look through and download next to the local ones.
+  It needs hosting, licenses for what is shared, and a check of what is uploaded
 - Presets: local presets are in (saved by name; browser storage on the web, the settings
   file on the desktop). Next: preset files to export and import, optionally sharing via a
   small Worker API with KV/D1

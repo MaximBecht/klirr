@@ -58,7 +58,9 @@ export interface DesktopConfig {
   rig?: unknown;
   /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
   interfaceDbu?: unknown;
-  /** The folder the user chose for their NAM models. */
+  /** Whether the library is shown beside the rig. */
+  libraryOpen?: unknown;
+  /** The folder the user chose for their library: NAM models and sounds. */
   modelFolder?: unknown;
   /** The window around the rig canvas, as the user left it (`window.ts`). */
   window?: unknown;

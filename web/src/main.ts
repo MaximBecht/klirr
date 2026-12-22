@@ -5,6 +5,7 @@ import '@fontsource/barlow/400.css';
 import '@fontsource/barlow/600.css';
 import './style.css';
 
+import { guessKind, type SoundStore } from './assets/sounds';
 import type { AudioEngine } from './audio/engine';
 import type { BufferChoice, HostInfo, NativeEngine } from './audio/native';
 import type {
@@ -55,7 +56,6 @@ import {
   saveTunerPrefs,
   target,
 } from './tuner';
-import { wavSeconds } from './audio/wav';
 import * as fmt from './ui/format';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
@@ -480,12 +480,8 @@ if (!DESKTOP && !rigModule) {
   document.getElementById('sample-section')?.remove();
 }
 
-/** Loads a sound file for the sample player, which plays it if audio runs. */
+/** Loads a sound file for the amp's sample player, which plays it if audio runs. */
 async function loadSample(file: File): Promise<void> {
-  if (rig) {
-    await rig.addSound(file);
-    return;
-  }
   try {
     sampleStrip?.choose(await samples.addFile(file), engine.running);
   } catch (err) {
@@ -523,6 +519,19 @@ async function openModels(): Promise<ModelLibrary> {
   );
 }
 
+/** The user's impulse responses and samples, likewise; and what shows a file in the folder. */
+async function openSounds(): Promise<{
+  sounds: SoundStore;
+  reveal?: typeof import('./assets/native').revealFile;
+}> {
+  if (!DESKTOP) {
+    const { BrowserSounds } = await import('./assets/browser');
+    return { sounds: new BrowserSounds() };
+  }
+  const { NativeSounds, revealFile } = await import('./assets/native');
+  return { sounds: new NativeSounds(), reveal: revealFile };
+}
+
 if (rigModule) {
   /** Saved lanes, sorted by name; kept where the presets are. */
   let lanes = config ? lanesFromRaw(config.rigLanes) : loadLanes(storage);
@@ -530,6 +539,7 @@ if (rigModule) {
   if (!config) {
     window.addEventListener('storage', () => {
       lanes = loadLanes(storage);
+      rig?.showLibrary();
     });
   }
   const keepLanes = (next: SavedLane[], done: string) => {
@@ -543,12 +553,22 @@ if (rigModule) {
     }
     if (kept) say(done);
     else say('Could not keep the lane: storage is full or turned off.', true);
+    rig?.showLibrary();
   };
   const inStorage = rigModule.storageRigStore(storage);
   rig = new rigModule.Rig({
     engine,
     models: await openModels(),
+    ...(await openSounds()),
     samples,
+    presets: {
+      list: () => [
+        ...rigPresets.map((p) => ({ kind: 'rig' as const, ...p })),
+        ...presets.map(({ name }) => ({ kind: 'amp' as const, name })),
+      ],
+      open: choosePreset,
+      remove: removePreset,
+    },
     store: config
       ? rigModule.configRigStore(
           () => config ?? {},
@@ -580,6 +600,8 @@ if (rigModule) {
   $('drop-what').textContent = 'DROP NAM MODEL (.NAM), IMPULSE RESPONSE (.WAV) OR SOUND FILE';
   $('footer-hint').textContent =
     'Drag from jack to jack to patch · Right-click to add · Double-click a cable to unplug · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
+  $('cabinet-info').textContent =
+    'Besides the two built-in cabinets, a cabinet in the rig plays through any cabinet you have an impulse response of: a short .wav recording of a speaker and microphone. Load one here, or in the menu on the cabinet. It stays in your library.';
   $('preset-info').textContent =
     'A preset holds the whole rig. Choosing one loads it, and UNDO brings back the rig from before; saving under the name of a saved rig updates it. An amp preset opens as the default rig.';
 }
@@ -1459,8 +1481,13 @@ latMeasureBtn.addEventListener('click', () => {
 /** Whether an impulse response is loaded, so the custom cabinet can be chosen. */
 let irLoaded = false;
 async function loadIr(file: File): Promise<void> {
+  if (rig) {
+    await rig.addFiles([file], { kind: 'ir' });
+    return;
+  }
   try {
-    await engine.loadIr(file.name, await file.arrayBuffer());
+    // Without a name, as the amp has but one.
+    await engine.loadIr('', await file.arrayBuffer());
   } catch (err) {
     say(`Could not load ${file.name}: ${err instanceof Error ? err.message : String(err)}`, true);
     return;
@@ -1469,11 +1496,6 @@ async function loadIr(file: File): Promise<void> {
   irName.title = file.name;
   irName.classList.add('is-loaded');
   irLoaded = true;
-  if (rig) {
-    rig.useCustomIr();
-    say(`Cabinet IR loaded: ${file.name}`);
-    return;
-  }
   cabinetButtons.setEnabled(CABINET_CUSTOM, true, file.name);
   cabinetButtons.select(CABINET_CUSTOM);
   setParam(P.Cabinet, CABINET_CUSTOM);
@@ -1489,14 +1511,10 @@ irFile.addEventListener('change', () => {
   if (file) void loadIr(file);
 });
 
-/** Impulse responses are short: a longer .wav is a recording to play, as is any other format. */
-const IR_SECONDS = 3;
 async function openDropped(file: File): Promise<void> {
-  if (!rig && !sampleStrip) return loadIr(file);
-  const isWav = /\.wav$/i.test(file.name);
-  // The header comes first, but other data may come before the sound.
-  const seconds = isWav ? wavSeconds(await file.arrayBuffer()) : null;
-  return isWav && (seconds ?? 0) < IR_SECONDS ? loadIr(file) : loadSample(file);
+  if (!sampleStrip) return loadIr(file);
+  const isIr = guessKind(file.name, await file.arrayBuffer()) === 'ir';
+  return isIr ? loadIr(file) : loadSample(file);
 }
 
 let dragDepth = 0;
@@ -1522,8 +1540,7 @@ window.addEventListener('drop', (e) => {
   dragDepth = 0;
   dropOverlay.hidden = true;
   const files = [...(e.dataTransfer?.files ?? [])];
-  const models = rig ? files.filter((f) => /\.nam$/i.test(f.name)) : [];
-  if (rig && models.length > 0) void rig.addModels(models);
+  if (rig) rig.dropFiles(files, e);
   else if (files[0]) void openDropped(files[0]);
 });
 
@@ -1641,12 +1658,11 @@ function renderPresets(): void {
   presetSelect.disabled = none;
   presetDelete.disabled = currentPreset === null;
   renderSaveButton();
+  rig?.showLibrary();
 }
 
-presetSelect.addEventListener('change', () => {
-  const { value } = presetSelect;
-  const kind: PresetKind = value.startsWith('rig:') ? 'rig' : 'amp';
-  const name = value.slice(presetValue(kind, '').length);
+/** Opens a preset, and says so. */
+function choosePreset(kind: PresetKind, name: string): void {
   const opened = openPreset(kind, name);
   if (opened === null) return;
   if (opened === 'broken') {
@@ -1659,12 +1675,28 @@ presetSelect.addEventListener('change', () => {
   renderPresets();
   const lacks = {
     ok: '',
-    'no-model': '. It uses a NAM model that is not here: load its file with ADD.',
-    'no-ir': '. It uses a custom IR: load one in the Cabinet menu.',
-    'no-sample': '. It plays a sound file that is not here: load it in the sample player.',
+    'no-model': '. It uses a NAM model that is not here: add its file to the library.',
+    'no-ir': rig
+      ? '. It uses a cabinet IR that is not here: add its file, or choose another in the cabinet.'
+      : '. It uses a custom IR: load one in the Cabinet menu.',
+    'no-sample': '. It plays a sound file that is not here: add it to the library.',
   }[opened];
   say(`Preset loaded: ${name}${lacks}`);
+}
+
+presetSelect.addEventListener('change', () => {
+  const { value } = presetSelect;
+  const kind: PresetKind = value.startsWith('rig:') ? 'rig' : 'amp';
+  choosePreset(kind, value.slice(presetValue(kind, '').length));
 });
+
+function removePreset(kind: PresetKind, name: string): void {
+  if (kind === 'rig') rigPresets = deletePreset(rigPresets, name);
+  else presets = deletePreset(presets, name);
+  if (currentPreset?.kind === kind && currentPreset.name === name) currentPreset = null;
+  keepPresets(kind, `Preset deleted: ${name}`);
+  renderPresets();
+}
 
 presetDelete.addEventListener('click', () => {
   if (currentPreset === null) return;
@@ -1672,12 +1704,7 @@ presetDelete.addEventListener('click', () => {
     setDeleteArmed(true);
     return;
   }
-  const { kind, name } = currentPreset;
-  if (kind === 'rig') rigPresets = deletePreset(rigPresets, name);
-  else presets = deletePreset(presets, name);
-  currentPreset = null;
-  keepPresets(kind, `Preset deleted: ${name}`);
-  renderPresets();
+  removePreset(currentPreset.kind, currentPreset.name);
   presetSelect.focus();
 });
 

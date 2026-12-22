@@ -19,6 +19,13 @@ export interface Recording {
   sampleRate: number;
 }
 
+/** A custom IR, under the key cabinets know it by. */
+export interface CustomIr {
+  key: Utf8;
+  samples: Float32Array;
+  sampleRate: number;
+}
+
 /** Main thread → worklet. */
 export type ToWorklet =
   | {
@@ -30,6 +37,7 @@ export type ToWorklet =
       /** The models the rig graph uses. */
       models: PreparedModel[];
       recordings: Recording[];
+      irs: CustomIr[];
       /** The rig graph to run (see `FlatGraph`) as JSON; null for the default rig. */
       rig: Utf8 | null;
     }
@@ -41,7 +49,7 @@ export type ToWorklet =
   | { type: 'node-action'; node: Utf8; action: Utf8 }
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
-  | { type: 'ir'; samples: Float32Array; sampleRate: number }
+  | ({ type: 'ir' } & CustomIr)
   | ({ type: 'recording' } & Recording)
   | { type: 'measure-latency' }
   | ({ type: 'tuner' } & TunerState);

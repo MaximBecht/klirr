@@ -1,10 +1,13 @@
 // Keeps the audio engine playing the rig the editor shows. Turning a knob must not re-patch
 // the engine (which dips the sound), and moving a node must not send anything at all. A rig
-// with NAM models waits until they are loaded; the one before plays on meanwhile.
+// with files (NAM models, impulse responses) waits until they are loaded; the one before plays on
+// meanwhile.
 
 import type { AmpEngine } from '../audio/types';
 import { flatten, type Catalogue, type FlatGraph, type Graph } from '../graph';
 import { NAM_PREFIX } from '../models/types';
+import { P, spec } from '../params';
+import { irOf } from './catalogue';
 
 export type RigEngine = Pick<AmpEngine, 'setRig' | 'setNodeParam' | 'setNodeBypass'>;
 
@@ -17,6 +20,12 @@ export interface RigLinkOptions {
   onError: (message: string) => void;
   /** A model would not load: its type is out of the catalogue now. */
   onModelError: (id: string, message: string) => void;
+  /** Whether there is an impulse response with this key. */
+  hasIr: (key: string) => boolean;
+  /** Gets an impulse response ready for the engine. */
+  loadIr: (key: string) => Promise<void>;
+  /** An impulse response would not load: its cabinets sound like the default one. */
+  onIrError: (key: string, message: string) => void;
 }
 
 export class RigLink {
@@ -27,14 +36,19 @@ export class RigLink {
   /** The models the engine has, and those on their way to it. */
   private readonly loaded = new Set<string>();
   private readonly loading = new Set<string>();
+  /** Likewise the impulse responses, and those that cannot be loaded. */
+  private readonly irs = new Set<string>();
+  private readonly loadingIrs = new Set<string>();
+  private readonly badIrs = new Set<string>();
 
   constructor(private readonly opts: RigLinkOptions) {}
 
   /** Brings the engine to `g`, with as little as possible. */
   update(g: Graph): void {
     this.graph = g;
-    const next = flatten(g, this.opts.cat);
-    if (this.needsModels(next)) return;
+    const next = this.withoutLostIrs(flatten(g, this.opts.cat));
+    const needsModels = this.needsModels(next);
+    if (this.needsIrs(next) || needsModels) return;
     const { engine } = this.opts;
     const before = this.sent;
     this.sent = next;
@@ -65,6 +79,41 @@ export class RigLink {
       .filter((id) => !this.loaded.has(id));
     for (const id of missing) void this.load(id);
     return missing.length > 0;
+  }
+
+  /** The rig with the default cabinet in place of impulse responses that cannot be had. */
+  private withoutLostIrs(rig: FlatGraph): FlatGraph {
+    const nodes = rig.nodes.map((n) => {
+      const key = irOf(n);
+      if (key === null || (this.opts.hasIr(key) && !this.badIrs.has(key))) return n;
+      return { ...n, params: { ...n.params, cabinet: spec(P.Cabinet).default } };
+    });
+    return { ...rig, nodes };
+  }
+
+  /** Whether `rig` has to wait for impulse responses; loads them, then tries again. */
+  private needsIrs(rig: FlatGraph): boolean {
+    const missing = rig.nodes
+      .map(irOf)
+      .filter((key) => key !== null)
+      .filter((key) => !this.irs.has(key));
+    for (const key of new Set(missing)) void this.loadIr(key);
+    return missing.length > 0;
+  }
+
+  private async loadIr(key: string): Promise<void> {
+    if (this.loadingIrs.has(key)) return;
+    this.loadingIrs.add(key);
+    try {
+      await this.opts.loadIr(key);
+      this.irs.add(key);
+    } catch (err) {
+      this.badIrs.add(key);
+      this.opts.onIrError(key, messageOf(err));
+    } finally {
+      this.loadingIrs.delete(key);
+    }
+    if (this.graph) this.update(this.graph);
   }
 
   private async load(id: string): Promise<void> {

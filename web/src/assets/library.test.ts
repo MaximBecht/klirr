@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { modelInfo } from '../models/types';
+import { CABINET_CUSTOM } from '../params';
+import {
+  duration,
+  fileOf,
+  fileSize,
+  filesOf,
+  findAssets,
+  listAssets,
+  settingOf,
+  type AssetFilter,
+  type Inventory,
+} from './library';
+import type { SoundFile } from './sounds';
+
+const id = (c: string) => c.repeat(32);
+const amp = (c: string, name = '') => ({ type: `nam:${id(c)}`, config: { name } });
+const cab = (c: string, fileName = '', cabinet = CABINET_CUSTOM) => ({
+  type: 'cab',
+  params: { cabinet },
+  config: { ir: `file-${id(c)}`, fileName },
+});
+const player = (sample: string, fileName = '') => ({
+  type: 'player',
+  config: { sample, fileName },
+});
+const sound = (kind: SoundFile['kind'], c: string, name: string): SoundFile => ({
+  id: id(c),
+  kind,
+  name,
+  size: 48_000,
+  seconds: kind === 'ir' ? 0.5 : 65,
+});
+const plexi = modelInfo({ id: id('a'), name: 'Plexi', gearMake: 'Marshall', gearType: 'amp' });
+if (!plexi) throw new Error('no model');
+
+const EMPTY: Inventory = {
+  models: [],
+  sounds: [],
+  riffs: [],
+  presets: [],
+  lanes: [],
+  rig: [],
+};
+const ALL: AssetFilter = { text: '', kind: null, place: null };
+
+describe('the files a node plays', () => {
+  it('are models, impulse responses and samples', () => {
+    expect(fileOf(amp('a', 'Plexi'))).toEqual({ kind: 'nam', id: id('a'), name: 'Plexi' });
+    expect(fileOf(cab('b', 'V30.wav'))).toEqual({ kind: 'ir', id: id('b'), name: 'V30.wav' });
+    expect(fileOf(player(`file-${id('c')}`))).toEqual({ kind: 'sample', id: id('c'), name: '' });
+  });
+
+  it('are none for what is built in, or broken', () => {
+    const others = [
+      cab('b', '', 1),
+      player(''),
+      player('riff-blues'),
+      { type: 'delay' },
+      { type: 'cab', params: { cabinet: CABINET_CUSTOM } },
+      { type: 5, config: null },
+      null,
+      'cab',
+    ];
+    for (const n of others) expect(fileOf(n)).toBeNull();
+  });
+
+  it('are listed once', () => {
+    expect(filesOf([amp('a'), amp('a'), cab('a')])).toHaveLength(2);
+  });
+});
+
+describe('the library', () => {
+  it('has what is built in, by kind and name', () => {
+    const riffs = [
+      { key: 'riff-b', name: 'Blues' },
+      { key: 'riff-a', name: 'Arpeggio' },
+    ];
+    const list = listAssets({ ...EMPTY, riffs });
+    expect(list.map((a) => [a.kind, a.id, a.name])).toEqual([
+      ['ir', '1', '1×12 combo'],
+      ['ir', '2', '4×12 stack'],
+      ['sample', 'riff-a', 'Arpeggio'],
+      ['sample', 'riff-b', 'Blues'],
+    ]);
+    expect(new Set(list.map((a) => a.place))).toEqual(new Set(['built-in']));
+  });
+
+  it('knows what uses a file, and which files are missing', () => {
+    const list = listAssets({
+      ...EMPTY,
+      models: [plexi],
+      sounds: [sound('ir', 'b', 'V30.wav')],
+      rig: filesOf([amp('a')]),
+      presets: [
+        { kind: 'rig', name: 'Lead', rig: { nodes: [amp('a'), cab('c', 'Greenback.wav')] } },
+        { kind: 'rig', name: 'Broken', rig: { nodes: 'none' } },
+        { kind: 'amp', name: 'Lead' },
+      ],
+      lanes: [{ name: 'Wet', lane: { nodes: [cab('b'), cab('c')] } }],
+    });
+    const get = (kind: string, i: string) => list.find((a) => a.kind === kind && a.id === i);
+    expect(get('nam', id('a'))).toMatchObject({
+      place: 'here',
+      usedIn: ['This rig', 'Preset Lead'],
+    });
+    expect(get('ir', id('b'))).toMatchObject({ place: 'here', usedIn: ['Lane Wet'] });
+    expect(get('ir', id('c'))).toMatchObject({
+      name: 'Greenback.wav',
+      place: 'missing',
+      usedIn: ['Preset Lead', 'Lane Wet'],
+    });
+    expect(get('preset', 'rig:Lead')).toMatchObject({
+      about: 'Rig · 1 file missing',
+      facts: [['Plays', 'Plexi, Greenback.wav (not here)']],
+    });
+    expect(get('preset', 'rig:Broken')).toMatchObject({ about: 'Rig', facts: [] });
+    expect(get('preset', 'amp:Lead')).toMatchObject({ about: 'Amp preset' });
+    expect(get('lane', 'Wet')).toMatchObject({ about: 'Lane · 1 file missing' });
+  });
+
+  it('is searched by words, kind and place', () => {
+    const list = listAssets({
+      ...EMPTY,
+      models: [plexi],
+      sounds: [sound('sample', 'b', 'Plexi take.wav')],
+      rig: filesOf([cab('c', 'Lost.wav')]),
+    });
+    const names = (filter: Partial<AssetFilter>) =>
+      findAssets(list, { ...ALL, ...filter }).map((a) => a.name);
+    expect(names({})).toHaveLength(list.length);
+    expect(names({ text: 'plexi' })).toEqual(['Plexi', 'Plexi take.wav']);
+    expect(names({ text: 'marsh' })).toEqual(['Plexi']);
+    expect(names({ text: 'plexi', kind: 'sample' })).toEqual(['Plexi take.wav']);
+    expect(names({ place: 'missing' })).toEqual(['Lost.wav']);
+  });
+
+  it('says what a node has in its settings', () => {
+    expect(settingOf({ id: 'riff-a', place: 'built-in' })).toBe('riff-a');
+    expect(settingOf({ id: id('a'), place: 'here' })).toBe(`file-${id('a')}`);
+  });
+
+  it('writes lengths and sizes short', () => {
+    expect([0.046, 2.5, 59, 65, 599.6].map(duration)).toEqual([
+      '0.05 s',
+      '2.5 s',
+      '59 s',
+      '1:05',
+      '10:00',
+    ]);
+    expect([10, 123_000, 5_000_000].map(fileSize)).toEqual(['1 KB', '120 KB', '4.8 MB']);
+  });
+});

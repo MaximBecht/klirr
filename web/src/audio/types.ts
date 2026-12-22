@@ -149,11 +149,11 @@ export interface AmpEngine {
   setTuner(on: boolean, mute: boolean): void;
 
   /**
-   * Decodes an impulse response (any format the webview decodes, normally WAV) and loads it.
-   * Resolves once the engine accepted it, or when audio is not running, once it is checked
+   * Decodes an impulse response (any format the webview decodes, normally WAV) and loads it for
+   * the cabinets whose `ir` setting is `key` (empty in the default rig). Resolves once the engine accepted it, or when audio is not running, once it is checked
    * (it is loaded on the next start).
    */
-  loadIr(name: string, bytes: ArrayBuffer): Promise<void>;
+  loadIr(key: string, bytes: ArrayBuffer): Promise<void>;
 
   /**
    * Loads a recording for the sample players whose `sample` setting is `key`, now and on every

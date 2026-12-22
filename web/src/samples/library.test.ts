@@ -65,6 +65,26 @@ describe('samples', () => {
     ]);
   });
 
+  it('are files too, read when they are played', async () => {
+    const sound: Sound = { samples: new Float32Array(8), channels: 1, sampleRate: 48000 };
+    const load = vi.fn(() => Promise.resolve(sound));
+    const changed = vi.fn();
+    samples.onChange(changed);
+    const file = { key: 'file-1', name: 'Take.wav', load };
+    samples.setFiles([file]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(samples.list().at(-1)).toBe(file);
+    expect(load).not.toHaveBeenCalled();
+    // Twice at once: the second waits for the file as well.
+    await Promise.all([samples.play('p', 'file-1'), samples.play('q', 'file-1')]);
+    expect(load).toHaveBeenCalledOnce();
+    expect(told.filter((t) => t.startsWith('load'))).toEqual(['load file-1']);
+    expect(told.indexOf('q play')).toBeGreaterThan(told.indexOf('load file-1'));
+    samples.setFiles([]);
+    expect(samples.riffs).toEqual(samples.list());
+    await expect(samples.play('p', 'file-1')).rejects.toThrow('not here');
+  });
+
   it('do not play if the audio does not start, or the engine refuses them', async () => {
     start.mockResolvedValue(false);
     await samples.play('p', '');

@@ -432,16 +432,21 @@ impl Duplex {
         self.commands.push(Command::Set(param, value)).is_ok()
     }
 
-    /// Loads a custom IR (mono samples at `ir_sample_rate`) into every cabinet of the running
-    /// rig, those of later graphs included. It is prepared here; the audio thread only swaps
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) into the cabinets of the running rig
+    /// whose `ir` setting is `key`, those of later graphs included. It is prepared here; the audio thread only swaps
     /// it in.
     ///
     /// # Errors
     ///
     /// If the IR is invalid, or the audio thread is not taking commands.
-    pub fn load_ir(&mut self, samples: &[f32], ir_sample_rate: f32) -> Result<(), Box<dyn Error>> {
+    pub fn load_ir(
+        &mut self,
+        key: &str,
+        samples: &[f32],
+        ir_sample_rate: f32,
+    ) -> Result<(), Box<dyn Error>> {
         self.collect();
-        for (handle, ir) in self.control.set_custom_ir(samples, ir_sample_rate)? {
+        for (handle, ir) in self.control.set_custom_ir(key, samples, ir_sample_rate)? {
             let ir = Box::new(ir);
             self.commands
                 .push(Command::Ir { handle, ir })

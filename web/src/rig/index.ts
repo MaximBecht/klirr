@@ -2,6 +2,23 @@
 
 import './rig.css';
 
+import {
+  filesOf,
+  listAssets,
+  settingOf,
+  type Asset,
+  type AssetKind,
+  type StoredPreset,
+} from '../assets/library';
+import { assetKey, AssetPanel, ASSET_TYPE } from '../assets/panel';
+import {
+  guessKind,
+  soundKey,
+  type SoundFile,
+  type SoundKind,
+  type SoundStore,
+} from '../assets/sounds';
+import { checkIr } from '../audio/ir';
 import type { AmpEngine } from '../audio/types';
 import {
   endInfo,
@@ -18,51 +35,100 @@ import {
   type Point,
   type Rect,
 } from '../graph';
-import { NAM_PREFIX, type ModelInfo, type ModelLibrary } from '../models/types';
-import { CABINET_CUSTOM } from '../params';
-import { SOUND_FILES, type Sample, type Samples } from '../samples/library';
+import { describe, hasCab, NAM_PREFIX, type ModelInfo, type ModelLibrary } from '../models/types';
+import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
+import { SOUND_FILES, type Samples } from '../samples/library';
+import { readSound } from '../samples/sound';
 import { el } from '../ui/knob';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
-import { RigCanvas } from './canvas';
+import { Cabinets } from './cabinet';
+import { RigCanvas, type Spot } from './canvas';
 import {
+  CAB,
   defaultRig,
   isNam,
   namType,
   rigCatalogue,
-  usesCustomIr,
+  usesLostIr,
   usesLostSample,
-  withoutCustomIr,
-  withoutLostSamples,
+  withoutUnnamedIr,
 } from './catalogue';
 import { RigEditor } from './editor';
-import { button, CATEGORY_NAMES, describe, hasCab, Inspector, type LaneLibrary } from './inspector';
+import { button, CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
 import { PLAYER, Players, sampleOf } from './player';
 import { RigLink, type RigEngine } from './link';
-import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig, type RigStore } from './store';
+import {
+  loadInterfaceDbu,
+  loadLibraryOpen,
+  loadRig,
+  saveInterfaceDbu,
+  saveLibraryOpen,
+  saveRig,
+  type RigStore,
+} from './store';
 
 export { configRigStore, storageRigStore } from './store';
 
 export interface RigOptions {
-  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction' | 'running'>;
+  engine: RigEngine &
+    Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction' | 'running' | 'loadIr'>;
   /** Where the rig is kept between visits. */
   store: RigStore;
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
   say: (message: string, isError?: boolean) => void;
   lanes: LaneLibrary;
+  presets: PresetLibrary;
   models: ModelLibrary;
+  /** The user's impulse responses and samples. */
+  sounds: SoundStore;
   samples: Samples;
+  /** Shows a file in its folder: a sound of a kind, or a NAM model. Only where there is one. */
+  reveal?: ((kind: SoundKind | null, id: string) => Promise<void>) | undefined;
 }
 
+/** The saved presets, which the rig does not keep itself. */
+export interface PresetLibrary {
+  list: () => readonly StoredPreset[];
+  /** Opens one, and says so. */
+  open: (kind: StoredPreset['kind'], name: string) => void;
+  remove: (kind: StoredPreset['kind'], name: string) => void;
+}
+
+/** What to do with files that are added to the library. */
+export interface AddOptions {
+  /** What sound files are for; if it is not said, that is guessed. */
+  kind?: SoundKind | undefined;
+  /** Whether one file alone goes into the rig as well; it does unless this is false. */
+  use?: boolean;
+  /** The node it is for. */
+  node?: string | null | undefined;
+  /** The missing file that is wanted. */
+  wanted?: Asset | undefined;
+}
+
+/** Where something is put: into a node, or else at a place, or (with neither) where it fits. */
+type Target = Partial<Spot>;
+
 /**
- * How a preset opened: in full, without a NAM model it uses (which is not in the library),
- * without the custom impulse response it uses (none is loaded), without a sound file that a
- * sample player had, or not at all, because there is no usable rig in it.
+ * How a preset opened: in full, without a file it uses that is not in the library (a NAM model, an
+ * impulse response, a sample), or not at all, because there is no usable rig in it.
  */
 export type Opened = 'ok' | 'no-model' | 'no-ir' | 'no-sample' | 'broken';
+
+type ModelAsset = Pick<Asset, 'id' | 'name'> & { kind: 'nam' };
+
+const modelAsset = ({ id, name }: ModelInfo): ModelAsset => ({ kind: 'nam', id, name });
+
+/** What is said to be deleted. */
+const DELETED: Readonly<Record<Exclude<AssetKind, 'preset' | 'lane'>, string>> = {
+  nam: 'NAM model',
+  ir: 'Cabinet IR',
+  sample: 'Sample',
+};
 
 const SAVE_MS = 300;
 
@@ -80,15 +146,21 @@ export class Rig {
   private models: ModelInfo[] = [];
   private readonly inspector: Inspector;
   private readonly link: RigLink;
-  private readonly filePicker = el('input');
+  /** Asks for NAM models. */
+  private readonly modelPicker: HTMLInputElement;
   private readonly samples: Samples;
-  private readonly soundPicker = el('input');
-  /** The sample player that a sound file is chosen for. */
-  private soundFor = '';
+  private readonly soundStore: SoundStore;
+  /** The impulse responses and samples in the library, as last listed. */
+  private sounds: SoundFile[] = [];
+  private readonly cabinets: Cabinets;
+  private readonly presets: PresetLibrary;
+  private readonly panel: AssetPanel;
+  /** What the panel shows, or would. */
+  private assets: Asset[] = [];
+  /** The last listing of the library: one waits for the other. */
+  private listing: Promise<void> = Promise.resolve();
   private readonly say: RigOptions['say'];
   private readonly isRunning: () => boolean;
-  /** Whether an impulse response is loaded. */
-  private hasIr = false;
   /** Brings the view up to date with the editor and the saved lanes. */
   private readonly refresh: () => void;
 
@@ -97,21 +169,49 @@ export class Rig {
     this.library = opts.lanes;
     this.modelLibrary = opts.models;
     this.samples = opts.samples;
+    this.soundStore = opts.sounds;
+    this.presets = opts.presets;
     this.isRunning = () => engine.running;
     this.say = say;
     const stored = loadRig(store, this.cat);
     const editor = new RigEditor(
       this.cat,
-      withoutLostSamples(
-        withoutCustomIr(stored ?? defaultRig(this.cat, opts.params())),
-        this.hasSample,
-      ),
+      withoutUnnamedIr(stored ?? defaultRig(this.cat, opts.params())),
     );
     this.editor = editor;
     const analyzers = new Analyzers(() => engine.sampleRate());
     const loopers = new Loopers((node, action) => {
       engine.nodeAction(node, action);
     });
+    /** What the next file is chosen for: a node, or a missing file. */
+    let asked: AddOptions = {};
+    const pickerFor = (label: string, accept: string, more: Partial<HTMLInputElement> = {}) => {
+      const input = el('input');
+      Object.assign(input, { type: 'file', accept, hidden: true, ...more });
+      input.setAttribute('aria-label', label);
+      input.addEventListener('change', () => {
+        const files = [...(input.files ?? [])];
+        input.value = '';
+        const options = asked;
+        asked = {};
+        if (files.length > 0) void this.addFiles(files, { ...kinds.get(input), ...options });
+      });
+      return input;
+    };
+    const ask = (picker: HTMLInputElement, options: AddOptions = {}) => {
+      asked = options;
+      picker.click();
+    };
+    const picker = pickerFor('NAM model files', '.nam', { multiple: true });
+    this.modelPicker = picker;
+    const samplePicker = pickerFor('Sound file', SOUND_FILES);
+    const irPicker = pickerFor('Impulse response file', SOUND_FILES);
+    const anyPicker = pickerFor('Files for the library', `.nam,${SOUND_FILES}`, { multiple: true });
+    const kinds = new Map<HTMLInputElement, AddOptions>([
+      [samplePicker, { kind: 'sample' }],
+      [irPicker, { kind: 'ir' }],
+      [anyPicker, { use: false }],
+    ]);
     const players = new Players(this.samples, {
       play: (node) => {
         this.playSample(node);
@@ -120,20 +220,29 @@ export class Rig {
         this.samples.stop(node);
       },
       choose: (node, key, playing) => {
-        editor.setConfig(node, 'sample', key);
+        const file = this.sounds.find((f) => f.kind === 'sample' && soundKey(f) === key);
+        editor.assign(node, { sample: key, fileName: file?.name ?? '' });
         if (playing) this.playSample(node);
       },
       open: (node) => {
-        this.soundFor = node;
-        this.soundPicker.click();
+        ask(samplePicker, { node });
       },
     });
+    const cabinets = new Cabinets({
+      choose: (node, cabinet) => {
+        this.setCabinet(node, cabinet);
+      },
+      open: (node) => {
+        ask(irPicker, { node });
+      },
+    });
+    this.cabinets = cabinets;
     engine.onTaps = (taps) => {
       analyzers.hear(taps);
       loopers.hear(taps);
       players.hear(taps);
     };
-    this.canvas = new RigCanvas(editor, analyzers, loopers, players);
+    this.canvas = new RigCanvas(editor, analyzers, loopers, players, cabinets);
     let interfaceDbu = loadInterfaceDbu(store);
     const inspector = new Inspector(
       editor,
@@ -162,8 +271,58 @@ export class Rig {
         inspector.rebuild();
         this.refresh();
       },
+      hasIr: this.hasIr,
+      loadIr: async (key) => {
+        const file = this.irOf(key);
+        if (!file) throw new Error('its file is not here');
+        await engine.loadIr(key, await this.soundStore.read(file));
+      },
+      onIrError: (key, message) => {
+        say(`Could not load the cabinet IR ${this.irOf(key)?.name ?? key}: ${message}`, true);
+      },
     });
     this.link = link;
+    const { folder } = this.modelLibrary;
+    const { reveal } = opts;
+    const panel = new AssetPanel({
+      use: (asset) => {
+        this.use(asset);
+      },
+      addFiles: (wanted) => {
+        const kind = wanted?.kind ?? panel.kind;
+        ask(anyPicker, { kind: kind === 'ir' || kind === 'sample' ? kind : undefined, wanted });
+      },
+      canRemove: (asset) => this.canRemove(asset),
+      remove: (asset) => void this.remove(asset),
+      canReveal: ({ kind, place }) =>
+        reveal !== undefined && place === 'here' && kind !== 'preset' && kind !== 'lane',
+      reveal: ({ kind, id }) => {
+        const sound = kind === 'ir' || kind === 'sample' ? kind : null;
+        reveal?.(sound, id).catch((err: unknown) => {
+          say(messageOf(err), true);
+        });
+      },
+      folder: folder && {
+        path: () => folder.path(),
+        open: () => {
+          this.openFolder();
+        },
+        choose: () => void this.chooseFolder(),
+      },
+    });
+    this.panel = panel;
+    panel.element.hidden = !loadLibraryOpen(store);
+    const libraryButton = button('LIBRARY', () => {
+      const open = panel.element.hidden !== false;
+      panel.element.hidden = !open;
+      libraryButton.setAttribute('aria-pressed', String(open));
+      saveLibraryOpen(store, open);
+      if (!open) return;
+      this.showLibrary();
+      panel.focus();
+    });
+    libraryButton.title = 'NAM models, cabinets, samples, presets and lanes';
+    libraryButton.setAttribute('aria-pressed', String(!panel.element.hidden));
 
     const undo = button('UNDO', () => {
       editor.undo();
@@ -191,6 +350,7 @@ export class Rig {
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Rig tools');
     toolbar.append(
+      libraryButton,
       add,
       button('TIDY UP', () => {
         editor.tidy();
@@ -199,7 +359,7 @@ export class Rig {
       undo,
       redo,
       button('DEFAULT RIG', () => {
-        editor.replace(withoutCustomIr(defaultRig(this.cat, opts.params())));
+        editor.replace(withoutUnnamedIr(defaultRig(this.cat, opts.params())));
         this.canvas.fit();
         say('Back to the default rig. Undo brings yours back.');
       }),
@@ -215,27 +375,6 @@ export class Rig {
       this.canvas.letGo();
     };
     this.element.setAttribute('aria-label', 'Rig');
-    const picker = this.filePicker;
-    picker.type = 'file';
-    picker.accept = '.nam';
-    picker.multiple = true;
-    picker.hidden = true;
-    picker.setAttribute('aria-label', 'NAM model files');
-    picker.addEventListener('change', () => {
-      const files = [...(picker.files ?? [])];
-      picker.value = '';
-      void this.addModels(files);
-    });
-    const sounds = this.soundPicker;
-    sounds.type = 'file';
-    sounds.accept = SOUND_FILES;
-    sounds.hidden = true;
-    sounds.setAttribute('aria-label', 'Sound file');
-    sounds.addEventListener('change', () => {
-      const file = sounds.files?.[0];
-      sounds.value = '';
-      if (file) void this.addSound(file, this.soundFor);
-    });
     const jackMenu = new JackMenu();
     this.canvas.onJack = (lane, jack, screen, opener) => {
       const l = editor.graph.lanes[lane];
@@ -252,23 +391,33 @@ export class Rig {
         },
       });
     };
+    const stage = el('div', 'rig-stage');
+    stage.append(panel.element, this.canvas.element);
     this.element.append(
       toolbar,
-      this.canvas.element,
+      stage,
       inspector.element,
       this.menu.element,
       jackMenu.element,
       picker,
-      sounds,
+      samplePicker,
+      irPicker,
+      anyPicker,
     );
+    this.bindDrop();
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
     let known = editor.graph;
+    let files = '';
     this.refresh = () => {
       undo.disabled = !editor.canUndo;
       redo.disabled = !editor.canRedo;
       this.canvas.render();
       inspector.render();
+      const now = JSON.stringify(this.filesInRig());
+      if (now === files) return;
+      files = now;
+      this.showLibrary();
     };
     editor.onChange = () => {
       this.refresh();
@@ -283,13 +432,13 @@ export class Rig {
     };
     editor.onMessage = say;
     editor.adapt = (g) => {
-      if (usesLostSample(g, this.hasSample)) {
-        say('This plays a sound file that is not here: load it in the sample player.');
-        g = withoutLostSamples(g, this.hasSample);
-      }
-      if (this.hasIr || !usesCustomIr(g)) return g;
-      say('This uses a custom IR: load one in the Cabinet menu.');
-      return withoutCustomIr(g);
+      const what = usesLostIr(g, this.hasIr)
+        ? 'a cabinet IR'
+        : usesLostSample(g, this.hasSample)
+          ? 'a sound file'
+          : null;
+      if (what !== null) say(`This plays ${what} that is not here: add its file to the library.`);
+      return withoutUnnamedIr(g);
     };
     this.canvas.onAdd = (at, screen, plug) => {
       // Beside the end of a cable, on the side it runs to.
@@ -298,50 +447,119 @@ export class Rig {
       this.openMenu(plug ? { ...screen, side } : screen, at, plug);
     };
     this.refresh();
-    // A rig with models waits for the list of them: it would be cut off where they are.
-    if (!Object.values(editor.graph.nodes).some((n) => isNam(n.type))) link.update(editor.graph);
-    void this.listModels();
-    // Another tab may add models, or the user puts files into the folder.
-    window.addEventListener('focus', () => void this.listModels());
+    // A rig with files waits for the list of them: it would play without them at first.
+    if (this.filesInRig().every((f) => f.kind === 'sample')) link.update(editor.graph);
+    void this.listFiles();
+    // Another tab may add files, or the user puts some into the folder.
+    window.addEventListener('focus', () => void this.listFiles());
   }
 
-  // ── NAM models ───────────────────────────────────────────
+  // ── The library ──────────────────────────────────────────
 
-  /** Looks what is in the model library, for the menus and the missing nodes. */
-  private async listModels(): Promise<void> {
-    let models = this.models;
+  private readonly irOf = (key: string) =>
+    this.sounds.find((f) => f.kind === 'ir' && soundKey(f) === key);
+  private readonly hasIr = (key: string) => this.irOf(key) !== undefined;
+  private readonly hasSample = (key: string) => this.samples.find(key) !== undefined;
+
+  private filesInRig() {
+    return filesOf(Object.values(this.editor.graph.nodes));
+  }
+
+  /** Looks what files are in the library, for the menus and the nodes that miss theirs. */
+  private listFiles(): Promise<void> {
+    this.listing = this.listing.then(() => this.readFiles());
+    return this.listing;
+  }
+
+  private async readFiles(): Promise<void> {
+    let { models, sounds } = this;
     try {
       models = await this.modelLibrary.list();
     } catch (err) {
       this.say(`Could not read the NAM models: ${messageOf(err)}`, true);
     }
-    if (JSON.stringify(models) !== JSON.stringify(this.models)) {
+    try {
+      // After the models: they are in the same folder, if they are in one.
+      sounds = await this.soundStore.list();
+    } catch (err) {
+      this.say(`Could not read the sound files: ${messageOf(err)}`, true);
+    }
+    const hasModels = JSON.stringify(models) !== JSON.stringify(this.models);
+    const hasSounds = JSON.stringify(sounds) !== JSON.stringify(this.sounds);
+    if (hasModels) {
       for (const m of this.models) this.cat.unregister(NAM_PREFIX + m.id);
       for (const m of models) this.cat.register(namType(m));
       this.models = models;
       this.inspector.rebuild();
       this.refresh();
     }
+    if (hasSounds) {
+      this.sounds = sounds;
+      this.samples.setFiles(
+        sounds
+          .filter((f) => f.kind === 'sample')
+          .map((f) => ({
+            key: soundKey(f),
+            name: f.name,
+            load: async () => readSound(new Blob([await this.soundStore.read(f)])),
+          })),
+      );
+      this.cabinets.setIrs(
+        sounds.filter((f) => f.kind === 'ir'),
+        this.editor.graph,
+      );
+    }
     this.link.update(this.editor.graph);
+    if (hasModels || hasSounds) this.showLibrary();
   }
 
-  /** Adds `.nam` files to the model library. One alone goes into the rig as well. */
-  async addModels(files: readonly File[]): Promise<void> {
-    const added: ModelInfo[] = [];
+  /** Brings the library up to date, if it is open. Call it when presets or lanes have changed. */
+  showLibrary(): void {
+    if (this.panel.element.hidden) return;
+    this.assets = listAssets({
+      models: this.models,
+      sounds: this.sounds,
+      riffs: this.samples.riffs,
+      presets: this.presets.list(),
+      lanes: this.library.list(),
+      rig: this.filesInRig(),
+    });
+    this.panel.show(this.assets);
+  }
+
+  /**
+   * Adds files to the library: NAM models, impulse responses and samples. One alone goes into the
+   * rig as well, unless it is only to be kept, or the rig was missing it.
+   */
+  async addFiles(files: readonly File[], opts: AddOptions = {}): Promise<void> {
+    const added: Pick<Asset, 'kind' | 'id' | 'name'>[] = [];
     const failed: string[] = [];
     for (const file of files) {
       try {
-        added.push(await this.modelLibrary.add(file.name, await file.arrayBuffer()));
+        added.push(await this.addFile(file, opts.kind));
       } catch (err) {
         failed.push(`${file.name}: ${messageOf(err)}`);
       }
     }
-    if (added.length > 0) await this.listModels();
-    const [model] = added;
-    if (model && files.length === 1) this.useModel(model);
-
+    const [one] = added;
     const said: string[] = [];
-    if (added.length > 0 && files.length > 1) said.push(`NAM models added: ${added.length}.`);
+    if (one) {
+      const wasMissing = this.isMissingInRig(one);
+      await this.listFiles();
+      const { wanted } = opts;
+      if (!this.panel.element.hidden) this.panel.reveal(one);
+      if (wanted && !added.some((a) => a.kind === wanted.kind && a.id === wanted.id)) {
+        said.push(`Added to the library, but this is another file than ${wanted.name}.`);
+      } else if (files.length > 1) {
+        said.push(
+          `Added to the library: ${added.length} ${added.length === 1 ? 'file' : 'files'}.`,
+        );
+      } else if (opts.use === false) {
+        said.push(`Added to the library: ${one.name}`);
+      } else {
+        said.push(this.useFile({ ...one, place: 'here' }, { node: opts.node ?? null }, wasMissing));
+      }
+    }
     const [first, ...more] = failed;
     if (first !== undefined) {
       const rest = more.length > 0 ? ` (and ${more.length} more)` : '';
@@ -350,55 +568,218 @@ export class Rig {
     if (said.length > 0) this.say(said.join(' '), failed.length > 0);
   }
 
-  /** Plays a model: in the selected node, if that is of its kind, else in a new one. */
-  private useModel(model: ModelInfo): void {
-    const { editor, cat } = this;
-    const key = NAM_PREFIX + model.id;
-    const nodes = Object.values(editor.graph.nodes);
-    const [selected] = editor.selectedItems.length === 1 ? editor.selectedItems : [];
-    const node = nodes.find((n) => n.id === selected);
-    const category = node && cat.get(node.type)?.category;
-    if (nodes.some((n) => n.type === key)) {
-      // The one that was missing.
-    } else if (node && category !== undefined && category === cat.get(key)?.category) {
-      editor.switchType(node.id, key);
-    } else {
-      editor.addNode(key, this.freeSpot());
+  /** Adds a file, if it is one that can be played. */
+  private async addFile(file: File, kind?: SoundKind): Promise<ModelAsset | SoundFile> {
+    const bytes = await file.arrayBuffer();
+    if (/\.nam$/i.test(file.name)) {
+      return modelAsset(await this.modelLibrary.add(file.name, bytes));
     }
-    const note = hasCab(model) ? '. It has its cabinet in it: bypass yours' : '';
-    this.say(`NAM model loaded: ${model.name}${note}`);
+    const use = kind ?? guessKind(file.name, bytes);
+    if (use === 'ir') await checkIr(bytes);
+    else await readSound(file);
+    return this.soundStore.add(use, file.name, bytes);
   }
 
-  private async removeModel(model: ModelInfo): Promise<void> {
-    try {
-      await this.modelLibrary.remove?.(model.id);
-    } catch (err) {
-      this.say(`Could not delete ${model.name}: ${messageOf(err)}`, true);
+  private isMissingInRig({ kind, id }: Pick<Asset, 'kind' | 'id'>): boolean {
+    const isHere =
+      kind === 'nam'
+        ? this.models.some((m) => m.id === id)
+        : this.sounds.some((f) => f.kind === kind && f.id === id);
+    return !isHere && this.filesInRig().some((f) => f.kind === kind && f.id === id);
+  }
+
+  /** Files that were dropped on the window. */
+  dropFiles(files: readonly File[], e: MouseEvent): void {
+    if (e.target instanceof Element && e.target.closest('.assets')) {
+      const { kind } = this.panel;
+      const sound = kind === 'ir' || kind === 'sample' ? kind : undefined;
+      void this.addFiles(files, { use: false, kind: sound });
       return;
     }
-    await this.listModels();
-    this.say(`NAM model deleted: ${model.name}`);
+    const spot = this.canvas.spotAt({ x: e.clientX, y: e.clientY });
+    void this.addFiles(files, { node: spot?.node });
+  }
+
+  /** Takes what is dragged from the library onto the canvas. */
+  private bindDrop(): void {
+    const { element } = this.canvas;
+    const isAsset = (e: DragEvent) => e.dataTransfer?.types.includes(ASSET_TYPE) ?? false;
+    element.addEventListener('dragover', (e) => {
+      if (!isAsset(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      element.classList.add('is-receiving');
+    });
+    element.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget instanceof Node && element.contains(e.relatedTarget)) return;
+      element.classList.remove('is-receiving');
+    });
+    element.addEventListener('drop', (e) => {
+      if (!isAsset(e)) return;
+      e.preventDefault();
+      element.classList.remove('is-receiving');
+      const key = e.dataTransfer?.getData(ASSET_TYPE);
+      const asset = this.assets.find((a) => assetKey(a) === key);
+      const spot = this.canvas.spotAt({ x: e.clientX, y: e.clientY });
+      if (!asset || !spot) return;
+      // On a node it goes into that, or else, if it cannot, where it fits.
+      this.use(asset, spot.node === null ? spot : { node: spot.node });
+    });
+  }
+
+  /** Uses something of the library: in the rig, or in its place. */
+  private use(asset: Asset, target: Target = {}): void {
+    const { editor } = this;
+    if (asset.place === 'missing') return;
+    if (asset.kind === 'preset') {
+      const name = asset.id.slice(asset.id.indexOf(':') + 1);
+      this.presets.open(asset.id.startsWith('rig:') ? 'rig' : 'amp', name);
+    } else if (asset.kind === 'lane') {
+      const lane = this.library.list().find((l) => l.name === asset.id)?.lane;
+      this.selectCable(target);
+      if (lane && editor.addStoredLane(lane, target.at ?? this.freeSpot())) return;
+      this.say(`Could not add ${asset.name}: there is no usable lane in it.`, true);
+    } else {
+      this.say(this.useFile(asset, target));
+    }
   }
 
   /**
-   * An impulse response was loaded: the selected cabinets play it, or all of them if none is
-   * selected.
+   * Plays a file of the library in the rig, or something built in, and gives what to say then.
+   * What the rig was missing is in its place already.
    */
-  useCustomIr(): void {
-    this.hasIr = true;
-    this.canvas.setCustomIr(true);
-    const { graph: g, selection } = this.editor;
-    const cabs = Object.values(g.nodes).filter((n) => n.type === 'cab');
-    const chosen = cabs.filter((n) => selection.nodes.has(n.id));
-    for (const n of chosen.length > 0 ? chosen : cabs) {
-      this.editor.setParam(n.id, 'cabinet', CABINET_CUSTOM);
+  private useFile(
+    asset: Pick<Asset, 'kind' | 'id' | 'name' | 'place'>,
+    target: Target,
+    isInPlace = false,
+  ): string {
+    const { kind, id, name } = asset;
+    if (kind === 'nam') {
+      const model = this.models.find((m) => m.id === id);
+      if (!model) return `Could not load ${name}: its file is gone`;
+      if (!isInPlace) this.useModel(model, target);
+      const note = hasCab(model) ? '. It has its cabinet in it: bypass yours' : '';
+      return `NAM model loaded: ${name}${note}`;
     }
-    this.editor.seal();
+    const type = kind === 'ir' ? CAB : PLAYER;
+    const node = isInPlace ? null : this.nodeFor(type, target);
+    if (kind === 'ir') {
+      const ir = this.irOf(soundKey({ id }));
+      if (node !== null) this.setCabinet(node, ir ?? Number(id));
+      return ir ? `Cabinet IR loaded: ${name}` : `Cabinet: ${CABINET_NAMES[Number(id)] ?? name}`;
+    }
+    if (node !== null) {
+      const fileName = asset.place === 'built-in' ? '' : name;
+      this.editor.assign(node, { sample: settingOf(asset), fileName });
+      if (this.isRunning()) this.playSample(node);
+    }
+    return `Sample loaded: ${name}`;
   }
 
-  // ── Samples ──────────────────────────────────────────────
+  /**
+   * The node of this type to put a file into: `target`, or else the selected one, or the first;
+   * a new one if there is none, or something is put on an empty place.
+   */
+  private nodeFor(type: string, target: Target): string | null {
+    const { editor } = this;
+    const nodes = Object.values(editor.graph.nodes).filter((n) => n.type === type);
+    const there = target.at
+      ? undefined
+      : (nodes.find((n) => n.id === target.node) ??
+        nodes.find((n) => editor.selection.nodes.has(n.id)) ??
+        nodes[0]);
+    if (there) return there.id;
+    this.selectCable(target);
+    return editor.addNode(type, target.at ?? this.freeSpot());
+  }
 
-  private readonly hasSample = (key: string) => this.samples.find(key) !== undefined;
+  /** What is added goes into the cable that it was dropped on; anywhere else, into none. */
+  private selectCable({ at, cable }: Target): void {
+    if (!at) return;
+    if (cable) this.editor.selectCable(cable);
+    else this.editor.clearSelection();
+  }
+
+  private setCabinet(node: string, cabinet: number | SoundFile): void {
+    if (typeof cabinet === 'number') {
+      this.editor.assign(node, { ir: '', fileName: '' }, { cabinet });
+    } else {
+      const config = { ir: soundKey(cabinet), fileName: cabinet.name };
+      this.editor.assign(node, config, { cabinet: CABINET_CUSTOM });
+    }
+  }
+
+  /** Plays a model: in the target or the selected node, if that is of its kind, else in a new one. */
+  private useModel(model: ModelInfo, target: Target): void {
+    const { editor, cat } = this;
+    const { nodes } = editor.graph;
+    const key = NAM_PREFIX + model.id;
+    const [selected] = editor.selectedItems.length === 1 ? editor.selectedItems : [];
+    const fits = (id: string | null | undefined) => {
+      const node = nodes[id ?? ''];
+      const category = node && cat.get(node.type)?.category;
+      return node && category !== undefined && category === cat.get(key)?.category ? node : null;
+    };
+    const node = target.at ? null : (fits(target.node) ?? fits(selected));
+    const there = Object.values(nodes).find((n) => n.type === key);
+    if (node) {
+      if (node.type !== key) editor.switchType(node.id, key);
+    } else if (there && !target.at) {
+      editor.selectItems([there.id]);
+    } else {
+      this.selectCable(target);
+      editor.addNode(key, target.at ?? this.freeSpot());
+    }
+  }
+
+  private canRemove({ kind, place }: Asset): boolean {
+    if (place !== 'here') return false;
+    if (kind === 'nam') return this.modelLibrary.remove !== undefined;
+    return kind === 'preset' || kind === 'lane' || this.soundStore.remove !== undefined;
+  }
+
+  private async remove({ kind, id, name }: Pick<Asset, 'kind' | 'id' | 'name'>): Promise<void> {
+    if (kind === 'preset') {
+      this.presets.remove(id.startsWith('rig:') ? 'rig' : 'amp', id.slice(id.indexOf(':') + 1));
+      return;
+    }
+    if (kind === 'lane') {
+      this.library.remove(id);
+      this.refresh();
+      return;
+    }
+    try {
+      if (kind === 'nam') {
+        await this.modelLibrary.remove?.(id);
+      } else {
+        const file = this.sounds.find((f) => f.kind === kind && f.id === id);
+        if (file) await this.soundStore.remove?.(file);
+      }
+    } catch (err) {
+      this.say(`Could not delete ${name}: ${messageOf(err)}`, true);
+      return;
+    }
+    await this.listFiles();
+    this.say(`${DELETED[kind]} deleted: ${name}`);
+  }
+
+  private openFolder(): void {
+    this.modelLibrary.folder?.open().catch((err: unknown) => {
+      this.say(messageOf(err), true);
+    });
+  }
+
+  private async chooseFolder(): Promise<void> {
+    const { folder } = this.modelLibrary;
+    try {
+      if (!folder || !(await folder.choose())) return;
+      await this.listFiles();
+      const n = this.models.length + this.sounds.length;
+      this.say(`Library: ${n} ${n === 1 ? 'file' : 'files'} in ${folder.path()}`);
+    } catch (err) {
+      this.say(messageOf(err), true);
+    }
+  }
 
   private playSample(node: string): void {
     const n = this.editor.graph.nodes[node];
@@ -406,35 +787,6 @@ export class Rig {
     this.samples.play(node, sampleOf(n)).catch((err: unknown) => {
       this.say(`Could not play the sample: ${messageOf(err)}`, true);
     });
-  }
-
-  /**
-   * Plays a sound file in the sample player `node`; or else in the selected one, the first, or a
-   * new one.
-   */
-  async addSound(file: File, node?: string): Promise<void> {
-    let sample: Sample;
-    try {
-      sample = await this.samples.addFile(file);
-    } catch (err) {
-      this.say(`Could not load ${file.name}: ${messageOf(err)}`, true);
-      return;
-    }
-    const { editor } = this;
-    const players = () => Object.values(editor.graph.nodes).filter((n) => n.type === PLAYER);
-    const before = players();
-    let player =
-      before.find((n) => n.id === node) ??
-      before.find((n) => editor.selection.nodes.has(n.id)) ??
-      before[0];
-    if (!player) {
-      editor.addNode(PLAYER, this.freeSpot());
-      player = players()[0];
-    }
-    if (!player) return;
-    editor.setConfig(player.id, 'sample', sample.key);
-    if (this.isRunning()) this.playSample(player.id);
-    this.say(`Sample loaded: ${sample.name}`);
   }
 
   // ── Presets ──────────────────────────────────────────────
@@ -457,12 +809,13 @@ export class Rig {
 
   private open(g: Graph): Opened {
     if (Object.keys(g.nodes).length === 0) return 'broken';
-    const lostIr = !this.hasIr && usesCustomIr(g);
-    const lostSample = usesLostSample(g, this.hasSample);
-    this.editor.replace(withoutLostSamples(lostIr ? withoutCustomIr(g) : g, this.hasSample));
+    this.editor.replace(withoutUnnamedIr(g));
     this.canvas.fit();
-    const lostModel = Object.values(g.nodes).some((n) => isNam(n.type) && isMissing(this.cat, n));
-    return lostModel ? 'no-model' : lostIr ? 'no-ir' : lostSample ? 'no-sample' : 'ok';
+    if (Object.values(g.nodes).some((n) => isNam(n.type) && isMissing(this.cat, n))) {
+      return 'no-model';
+    }
+    if (usesLostIr(g, this.hasIr)) return 'no-ir';
+    return usesLostSample(g, this.hasSample) ? 'no-sample' : 'ok';
   }
 
   // ── The menu of nodes to add ─────────────────────────────
@@ -558,7 +911,10 @@ export class Rig {
             editor.addNode(NAM_PREFIX + m.id, spot(), plug);
           },
           ...(this.modelLibrary.remove && {
-            forget: { what: `NAM model ${m.name}`, run: () => void this.removeModel(m) },
+            forget: {
+              what: `NAM model ${m.name}`,
+              run: () => void this.remove(modelAsset(m)),
+            },
           }),
         })),
     );
@@ -571,7 +927,7 @@ export class Rig {
       category,
       name: 'Load a file…',
       run: () => {
-        this.filePicker.click();
+        this.modelPicker.click();
       },
     };
     const { folder } = this.modelLibrary;
@@ -582,25 +938,13 @@ export class Rig {
       name: 'Open the folder',
       title: folder.path(),
       run: () => {
-        folder.open().catch((err: unknown) => {
-          this.say(messageOf(err), true);
-        });
+        this.openFolder();
       },
     };
     const choose: MenuEntry = {
       category,
       name: 'Choose another folder…',
-      run: () => {
-        void (async () => {
-          try {
-            if (!(await folder.choose())) return;
-            await this.listModels();
-            this.say(`NAM models: ${this.models.length} in ${folder.path()}`);
-          } catch (err) {
-            this.say(messageOf(err), true);
-          }
-        })();
-      },
+      run: () => void this.chooseFolder(),
     };
     return [load, open, choose];
   }

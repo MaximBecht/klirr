@@ -166,7 +166,7 @@ fn tuner_and_custom_ir_work_like_the_engine() {
     engine.set_tuner(true, false);
     rig.set_tuner(true, false);
     engine.load_custom_ir(&ir, 44_100.0).unwrap();
-    rig.load_custom_ir(&mut control, &ir, 44_100.0).unwrap();
+    rig.load_custom_ir(&mut control, "", &ir, 44_100.0).unwrap();
     let input = sine(196.0, 0.3, secs(0.5));
     let expected = render_engine(&mut engine, &input);
     let got = render_rig(&mut rig, &input, 128);
@@ -223,7 +223,8 @@ fn every_cabinet_has_the_custom_ir_whenever_it_is_built() {
     let expected = {
         let (mut rig, mut control) = Rig::with_control(SR);
         rig.install(control.compile(&cab_rig("a")).unwrap());
-        rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+        rig.load_custom_ir(&mut control, "", &ir(300.0), SR)
+            .unwrap();
         rig.reset();
         render_rig(&mut rig, &input, 128)
     };
@@ -231,21 +232,23 @@ fn every_cabinet_has_the_custom_ir_whenever_it_is_built() {
 
     // Loaded first, the cabinet patched in later.
     let (mut rig, mut control) = Rig::with_control(SR);
-    rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+    rig.load_custom_ir(&mut control, "", &ir(300.0), SR)
+        .unwrap();
     rig.install(control.compile(&cab_rig("b")).unwrap());
     rig.reset();
     assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
 
     // Loaded while the patch that adds the cabinet still waits for the dip.
     let (mut rig, mut control) = Rig::with_control(SR);
-    rig.load_custom_ir(&mut control, &ir(50.0), SR).unwrap();
+    rig.load_custom_ir(&mut control, "", &ir(50.0), SR).unwrap();
     rig.submit(control.compile(&cab_rig("c")).unwrap());
-    rig.load_custom_ir(&mut control, &ir(300.0), SR).unwrap();
+    rig.load_custom_ir(&mut control, "", &ir(300.0), SR)
+        .unwrap();
     rig.reset();
     assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
 
     // A bad IR leaves the good one in place.
-    assert!(rig.load_custom_ir(&mut control, &[], SR).is_err());
+    assert!(rig.load_custom_ir(&mut control, "", &[], SR).is_err());
     rig.install(control.compile(&cab_rig("d")).unwrap());
     rig.reset();
     assert!(max_diff(&render_rig(&mut rig, &input, 128), &expected) < 1e-6);
@@ -624,4 +627,39 @@ fn catalogue_matches_the_global_params() {
         assert_eq!(p["max"].as_f64().unwrap() as f32, info.max, "{name}");
         assert_eq!(p["stepped"], info.stepped);
     }
+}
+
+#[test]
+fn a_cabinet_plays_the_ir_that_its_setting_names() {
+    // Two taps apart by a length of their own: which one plays is seen in the output.
+    let ir = |gap: usize| -> Vec<f32> {
+        let mut ir = vec![0.0; 400];
+        (ir[0], ir[gap]) = (1.0, 0.5);
+        ir
+    };
+    let named = |key: &str| {
+        let mut rig = cab_rig("a");
+        let node = rig.node_mut("a").unwrap();
+        let key = klirr_graph::ConfigValue::Text(key.to_owned());
+        node.config.insert("ir".to_owned(), key);
+        rig
+    };
+    let mut click = vec![0.0; 1000];
+    click[0] = 1.0;
+    let heard = |key: &str| {
+        let (mut rig, mut control) = Rig::with_control(SR);
+        rig.load_custom_ir(&mut control, "near", &ir(50), SR)
+            .unwrap();
+        rig.install(control.compile(&named(key)).unwrap());
+        // After the cabinet was built, and only for the one that names it.
+        rig.load_custom_ir(&mut control, "far", &ir(200), SR)
+            .unwrap();
+        rig.reset();
+        let out = render_rig(&mut rig, &click, 128);
+        let start = out.iter().position(|x| x.abs() > 1e-3).unwrap();
+        [50, 200].map(|gap| out[start + gap].abs() > 1e-3)
+    };
+    assert_eq!(heard("near"), [true, false]);
+    assert_eq!(heard("far"), [false, true]);
+    assert_eq!(heard("neither"), [false, false]);
 }

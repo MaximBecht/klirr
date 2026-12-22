@@ -14,7 +14,6 @@ import {
   type ParamDef,
   type PortSpec,
 } from '../graph';
-import { CABINET_CUSTOM } from '../params';
 import { Knob, el } from '../ui/knob';
 import { Segmented } from '../ui/segmented';
 import type { AnalyzerView } from './analyzers/view';
@@ -29,6 +28,8 @@ export interface FaceHandlers {
   looper: (node: GraphNode) => LooperView | null;
   /** What a sample player shows; null for any other node. */
   player: (node: GraphNode) => PlayerView | null;
+  /** The menu of a cabinet; null for any other node. */
+  cabinet: (node: GraphNode) => HTMLSelectElement | null;
   onParam: (node: string, name: string, value: number) => void;
   onBypass: (node: string) => void;
 }
@@ -40,9 +41,10 @@ export interface FaceState {
   live: boolean;
   /** Whether it is in a lane that is bypassed. */
   off: boolean;
-  /** Whether an impulse response is loaded, for cabinets to choose. */
-  customIr: boolean;
 }
+
+/** Settings that change nothing of a face but what its own menu shows. */
+const FILES = new Set(['ir', 'sample', 'fileName']);
 
 /**
  * What a face is built from: while it stays the same the face is updated, else rebuilt. A
@@ -50,7 +52,8 @@ export interface FaceState {
  */
 export function faceKey(g: Graph, cat: Catalogue, node: GraphNode): string {
   const ports = nodePorts(g, cat, node).map((p) => `${p.dir}:${p.id}`);
-  return JSON.stringify([node.type, node.config, isMissing(cat, node), nameOf(cat, node), ports]);
+  const config = Object.entries(node.config).filter(([key]) => !FILES.has(key));
+  return JSON.stringify([node.type, config, isMissing(cat, node), nameOf(cat, node), ports]);
 }
 
 export class NodeFace {
@@ -61,7 +64,6 @@ export class NodeFace {
   /** Shows a parameter's value, by parameter name. */
   private readonly controls = new Map<string, (value: number) => void>();
   private freezeButton: HTMLButtonElement | null = null;
-  private customOption: HTMLOptionElement | null = null;
 
   constructor(
     g: Graph,
@@ -111,12 +113,13 @@ export class NodeFace {
     const machine = looper ?? player;
     if (machine) body.append(machine.display);
     const knobs = el('div', 'rig-knobs');
-    for (const p of activeParams(def, node.config)) {
+    const cabinet = this.handlers.cabinet(node);
+    if (cabinet) body.append(el('div', 'rig-speaker'), cabinet);
+    for (const p of cabinet ? [] : activeParams(def, node.config)) {
       const control = this.control(def, node.id, p);
       if (lookOf(def.key, p).kind === 'knob') knobs.append(control);
       else body.append(control);
     }
-    if (def.category === 'cab') body.prepend(el('div', 'rig-speaker'));
     if (knobs.childElementCount > 0) body.append(knobs);
     if (machine) {
       const row = el('div', 'rig-loop-row');
@@ -174,7 +177,6 @@ export class NodeFace {
     look.names.forEach((name, i) => {
       menu.append(new Option(name, String(i)));
     });
-    if (def.category === 'cab') this.customOption = menu.options[CABINET_CUSTOM] ?? null;
     menu.addEventListener('change', () => {
       change(Number(menu.value));
     });
@@ -237,6 +239,5 @@ export class NodeFace {
       const v = node.params[name];
       if (v !== undefined) show(v);
     }
-    if (this.customOption) this.customOption.disabled = !state.customIr;
   }
 }

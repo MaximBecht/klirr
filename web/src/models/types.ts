@@ -72,3 +72,19 @@ export function modelInfo(raw: unknown): ModelInfo | null {
     outputLevelDbu: number(r.outputLevelDbu),
   };
 }
+
+/** What a NAM model is, in a few words. */
+export function describe(m: ModelInfo): string {
+  // Some files have the whole name in both.
+  const gear = new Set([m.gearMake, m.gearModel].filter((t) => t !== null));
+  return [
+    ...(hasCab(m) ? ['with cabinet'] : []),
+    [...gear].join(' ') || 'NAM model',
+    ...(m.modeledBy === null ? [] : [`by ${m.modeledBy}`]),
+  ].join(' · ');
+}
+
+/** Whether a capture has its cabinet in it, so that it needs none after it. */
+export function hasCab(m: ModelInfo): boolean {
+  return m.gearType?.includes('cab') ?? false;
+}

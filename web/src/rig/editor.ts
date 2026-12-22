@@ -634,6 +634,25 @@ export class RigEditor {
     this.reconciled(setConfig(this.graph, this.cat, node, key, value));
   }
 
+  /** Changes settings and values of a node at once, as one step. */
+  assign(
+    node: string,
+    config: Readonly<Record<string, ConfigValue>>,
+    params: Readonly<Record<string, number>> = {},
+  ): void {
+    let graph = this.graph;
+    const detached: Reconciled['detached'] = [];
+    for (const [name, value] of Object.entries(params)) {
+      graph = setParam(graph, this.cat, node, name, value);
+    }
+    for (const [key, value] of Object.entries(config)) {
+      const r = setConfig(graph, this.cat, node, key, value);
+      graph = r.graph;
+      detached.push(...r.detached);
+    }
+    this.reconciled({ graph, detached });
+  }
+
   private reconciled({ graph, detached }: Reconciled): void {
     this.arrange(graph);
     const n = detached.length;

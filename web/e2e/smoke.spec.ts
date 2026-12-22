@@ -705,6 +705,10 @@ test('nodes can be added, copied, moved and kept', async ({ app: page }) => {
   await expect(page.locator('.rig-node')).toHaveCount(0);
 });
 
+/** The menu on the face of the (first) cabinet. */
+const cabinetMenu = (page: Page) =>
+  node(page, 'Cabinet').first().getByLabel('Cabinet', { exact: true });
+
 test('rig presets that cannot open in full say so', async ({ app: page }) => {
   await page.evaluate(() => {
     const cab = { id: 'cab', type: 'cab', x: 0, y: 0, params: { cabinet: 3 } };
@@ -728,10 +732,11 @@ test('rig presets that cannot open in full say so', async ({ app: page }) => {
   await expect(status).toHaveText('Could not load Broken: there is no usable rig in it.');
   await expect(select).toHaveValue('');
   await expect(page.locator('.rig-node')).toHaveCount(8);
-  // Without an impulse response loaded, the custom cabinet goes back to the default.
+  // From before impulse responses were kept: the cabinet goes back to the default.
   await select.selectOption('rig:My IR');
-  await expect(status).toContainText('It uses a custom IR');
+  await expect(status).toContainText('It uses a cabinet IR that is not here');
   await expect(page.locator('.rig-node')).toHaveCount(1);
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('1×12 combo');
   // Without the model, its node stays, and says so.
   await select.selectOption('rig:My model');
   await expect(status).toContainText('It uses a NAM model that is not here');
@@ -1503,11 +1508,99 @@ test('the sample player in the rig', async ({ app: page }) => {
   await player.getByRole('radio', { name: 'Once' }).click();
   await expect(player.getByRole('button', { name: 'Sample player: Play' })).toBeVisible();
 
-  // The file is gone after a visit, the rig is not.
+  // The file is still there on the next visit, and plays.
   await page.waitForTimeout(500); // until it is saved
   await openRig(page);
   await expect(player.getByLabel('Sample', { exact: true }).locator('option:checked')).toHaveText(
-    'Clean arpeggio',
+    'Short.wav',
   );
   await expect(player.getByRole('radio', { name: 'Once' })).toHaveAttribute('aria-checked', 'true');
+  await press('Play');
+  await expect(time).toHaveText(/ \/ 0:01$/, { timeout: 15_000 });
+});
+
+test('the library keeps files, and puts them into the rig', async ({ app: page }) => {
+  test.slow(); // it starts the audio twice
+  await openRig(page);
+  const says = page.locator('#footer-status');
+  const library = page.getByRole('region', { name: 'Library' });
+  const list = library.getByRole('listbox');
+  const row = (name: string) => list.getByRole('option').filter({ hasText: name });
+  const details = library.getByRole('group', { name: 'Chosen asset' });
+  const picker = page.getByLabel('Files for the library');
+  const cabFile = toneFile('Cab.wav', 0.1);
+  await expect(library).toHaveCount(0);
+  await page.getByRole('button', { name: 'LIBRARY' }).click();
+  // What comes with Klirr: two cabinets, three riffs.
+  await expect(list.getByRole('option')).toHaveCount(5);
+
+  // Added, files do not change the rig.
+  await picker.setInputFiles([
+    cabFile,
+    toneFile('Take.wav', 4),
+    namFile('Loud Amp.nam', 4, { gear_type: 'amp' }),
+  ]);
+  await expect(says).toHaveText('Added to the library: 3 files.');
+  await expect(list.getByRole('option')).toHaveCount(8);
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await expect(node(page, 'Amp')).toBeVisible();
+
+  // Searched for, and used where it fits.
+  await library.getByLabel('Search the library').fill('cab wav');
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(says).toHaveText('Cabinet IR loaded: Cab.wav');
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
+  await expect(details).toContainText('This rig');
+  // Keys pressed in the library do nothing to the rig, but undo does.
+  await node(page, 'Delay').locator('.rig-title').click();
+  await row('Cab.wav').click();
+  await page.keyboard.press('Delete');
+  await expect(node(page, 'Delay')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('1×12 combo');
+  await page.keyboard.press('Control+y');
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
+
+  // Dragged onto a node, or an empty place.
+  await library.getByLabel('Search the library').fill('');
+  await row('Loud Amp').dragTo(node(page, 'Amp').locator('.rig-title'));
+  await expect(node(page, 'Loud Amp')).toBeVisible();
+  await expect(page.locator('.rig-node')).toHaveCount(8);
+  await row('Take.wav').dragTo(page.locator('.rig-canvas'), { targetPosition: { x: 40, y: 40 } });
+  await expect(node(page, 'Sample Player')).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(node(page, 'Sample Player')).toHaveCount(1);
+  await engage(page);
+  expect(dbfs((await measure(page, LOOP_MS)).output.maxRms)).toBeGreaterThan(-60);
+
+  // It is all still there on the next visit, and plays.
+  await page.waitForTimeout(500);
+  await openRig(page);
+  await expect(list.getByRole('option')).toHaveCount(8);
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
+  await expect(cabinetMenu(page)).not.toHaveClass(/is-lost/);
+  await engage(page);
+  const kept = await measure(page, LOOP_MS);
+  expect(kept.output.nonFinite).toBe(0);
+  expect(dbfs(kept.output.maxRms)).toBeGreaterThan(-60);
+
+  // Deleted, it is missed: by the cabinet, and in the library.
+  await row('Cab.wav').click();
+  await details.getByRole('button', { name: 'DELETE' }).click();
+  await details.getByRole('button', { name: 'SURE?' }).click();
+  await expect(says).toHaveText('Cabinet IR deleted: Cab.wav');
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav (not here)');
+  await library.getByLabel('Where it is').selectOption('Not here');
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await row('Cab.wav').click();
+  await expect(details.getByRole('button', { name: 'ADD ITS FILE…' })).toBeVisible();
+
+  // Another name, but the same file: it is back in its place.
+  await picker.setInputFiles({ ...cabFile, name: 'Renamed.wav' });
+  await expect(says).toHaveText('Added to the library: Renamed.wav');
+  await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Renamed.wav');
+  await expect(cabinetMenu(page)).not.toHaveClass(/is-lost/);
 });

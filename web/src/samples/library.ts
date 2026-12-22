@@ -1,6 +1,8 @@
-// The recordings to choose from for the sample players: the riffs that come with Klirr, and the
-// files the user opens, which are kept until the page is closed.
+// The recordings to choose from for the sample players: the riffs that come with Klirr, and sound
+// files. For the amp's player those are the files the user opens, until the page is closed; for
+// the rig's players those in the library (see `assets/`).
 
+import { soundId, soundKey } from '../assets/sounds';
 import type { AmpEngine } from '../audio/types';
 import { ARPEGGIO, BLUES, HEAVY } from './riffs';
 import { readSound, type Sound } from './sound';
@@ -15,27 +17,22 @@ export interface Sample {
   name: string;
 }
 
-interface Entry extends Sample {
-  load: () => Sound;
+/** A sample, and what gets its sound. */
+export interface SampleSource extends Sample {
+  load: () => Sound | Promise<Sound>;
 }
 
-const riff = (key: string, name: string, notes: Riff): Entry => ({
+const riff = (key: string, name: string, notes: Riff): SampleSource => ({
   key,
   name,
   load: () => render(notes),
 });
 
-const RIFFS: readonly Entry[] = [
+const RIFFS: readonly SampleSource[] = [
   riff('riff-arpeggio', 'Clean arpeggio', ARPEGGIO),
   riff('riff-blues', 'Blues riff', BLUES),
   riff('riff-heavy', 'Heavy riff', HEAVY),
 ];
-
-/** Letters and digits that belong to these bytes only. */
-async function fingerprint(file: Blob): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  return Array.from(new Uint8Array(hash, 0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 export interface SamplesOptions {
   engine: Pick<AmpEngine, 'loadRecording' | 'nodeAction' | 'running'>;
@@ -50,9 +47,9 @@ export interface SamplesOptions {
 const FADE_MS = 20;
 
 export class Samples {
-  private readonly files: Entry[] = [];
-  /** What the engine has under each key. */
-  private readonly sent = new Map<string, string>();
+  private files: readonly SampleSource[] = [];
+  /** What the engine has under each key, or gets: `done` says when. */
+  private readonly sent = new Map<string, { key: string; done: Promise<void> }>();
   private readonly listeners: (() => void)[] = [];
 
   constructor(private readonly opts: SamplesOptions) {}
@@ -72,15 +69,25 @@ export class Samples {
     this.listeners.push(listener);
   }
 
+  /** The riffs, which every Klirr has. */
+  get riffs(): readonly Sample[] {
+    return RIFFS;
+  }
+
+  /** Has `files` to choose from, in place of the ones before. */
+  setFiles(files: readonly SampleSource[]): void {
+    this.files = files;
+    for (const l of this.listeners) l();
+  }
+
   /** Takes a sound file. Throws an error that says why it cannot be played. */
   async addFile(file: File): Promise<Sample> {
     const sound = await readSound(file);
-    const key = `file-${await fingerprint(file)}`;
+    const key = soundKey({ id: await soundId(await file.arrayBuffer()) });
     const known = this.entry(key);
     if (known) return known;
-    const entry: Entry = { key, name: file.name, load: () => sound };
-    this.files.push(entry);
-    for (const l of this.listeners) l();
+    const entry: SampleSource = { key, name: file.name, load: () => sound };
+    this.setFiles([...this.files, entry]);
     return entry;
   }
 
@@ -90,12 +97,18 @@ export class Samples {
    */
   async use(key: string, setting = key): Promise<void> {
     const entry = this.entry(key);
-    if (!entry || this.sent.get(setting) === entry.key) return;
-    this.sent.set(setting, entry.key);
+    if (!entry) throw new Error('its file is not here');
+    const known = this.sent.get(setting);
+    if (known?.key === entry.key) return known.done;
+    const done = Promise.resolve(entry.load()).then((sound) =>
+      this.opts.engine.loadRecording(setting, sound),
+    );
+    const sent = { key: entry.key, done };
+    this.sent.set(setting, sent);
     try {
-      await this.opts.engine.loadRecording(setting, entry.load());
+      await done;
     } catch (err) {
-      this.sent.delete(setting);
+      if (this.sent.get(setting) === sent) this.sent.delete(setting);
       throw err;
     }
   }
@@ -120,7 +133,7 @@ export class Samples {
     this.opts.engine.nodeAction(node, 'stop');
   }
 
-  private entry(key: string): Entry | undefined {
+  private entry(key: string): SampleSource | undefined {
     if (key === '') return RIFFS[0];
     return RIFFS.find((e) => e.key === key) ?? this.files.find((e) => e.key === key);
   }

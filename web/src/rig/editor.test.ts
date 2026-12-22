@@ -12,7 +12,7 @@ import {
 } from '../graph';
 import type { ModelInfo } from '../models/types';
 import { CABINET_CUSTOM, defaults, P } from '../params';
-import { nameOf, namType, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
+import { nameOf, namType, rigCatalogue } from './catalogue';
 import { RigEditor } from './editor';
 import { ampRig } from './fixtures.test-util';
 import { rigEnabled } from './flag';
@@ -289,9 +289,75 @@ describe('link to the engine', () => {
       loadModel: () => Promise.resolve(),
       onError: () => undefined,
       onModelError: () => undefined,
+      hasIr: () => false,
+      loadIr: () => Promise.resolve(),
+      onIrError: () => undefined,
       ...opts,
     });
   }
+
+  /** Lets promises go on. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+  describe('with impulse responses', () => {
+    const custom = (ir: string) => {
+      editor.assign('cab', { ir, fileName: `${ir}.wav` }, { cabinet: CABINET_CUSTOM });
+    };
+    const cabSent = (engine: ReturnType<typeof fake>) =>
+      engine.setRig.mock.lastCall?.[0].nodes.find((n) => n.id === 'cab');
+
+    it('waits until they are loaded, each once', async () => {
+      const engine = fake();
+      const loadIr = vi.fn(() => Promise.resolve());
+      const link = linkTo(engine, { hasIr: () => true, loadIr });
+      custom('a');
+      link.update(editor.graph);
+      expect(engine.setRig).not.toHaveBeenCalled();
+      await settle();
+      expect(cabSent(engine)).toMatchObject({
+        config: { ir: 'a' },
+        params: { cabinet: CABINET_CUSTOM },
+      });
+      // The engine knows no names of files.
+      expect(cabSent(engine)?.config).not.toHaveProperty('fileName');
+      custom('b');
+      link.update(editor.graph);
+      await settle();
+      custom('a');
+      link.update(editor.graph);
+      await settle();
+      expect(loadIr.mock.calls).toEqual([['a'], ['b']]);
+      expect(cabSent(engine)?.config).toEqual({ ir: 'a' });
+    });
+
+    it('plays the default cabinet in place of one that is not here, until it is', async () => {
+      const engine = fake();
+      let isHere = false;
+      const link = linkTo(engine, { hasIr: () => isHere });
+      custom('a');
+      link.update(editor.graph);
+      expect(cabSent(engine)?.params).toEqual({ cabinet: 1 });
+      expect(editor.graph.nodes.cab?.params.cabinet).toBe(CABINET_CUSTOM);
+      isHere = true;
+      link.update(editor.graph);
+      await settle();
+      expect(engine.setNodeParam.mock.calls).toEqual([['cab', 'cabinet', CABINET_CUSTOM]]);
+    });
+
+    it('says once that one cannot be loaded, and plays on', async () => {
+      const engine = fake();
+      const onIrError = vi.fn();
+      const loadIr = () => Promise.reject(new Error('it is silent'));
+      const link = linkTo(engine, { hasIr: () => true, loadIr, onIrError });
+      custom('a');
+      link.update(editor.graph);
+      await settle();
+      link.update(editor.graph);
+      await settle();
+      expect(onIrError.mock.calls).toEqual([['a', 'it is silent']]);
+      expect(cabSent(engine)?.params).toEqual({ cabinet: 1 });
+    });
+  });
 
   it('sends graphs only when the patch changes', () => {
     const engine = fake();
@@ -395,7 +461,6 @@ describe('link to the engine', () => {
       outputLevelDbu: null,
     };
     const type = `nam:${model.id}`;
-    const settle = () => new Promise((resolve) => setTimeout(resolve));
     const typesSent = (engine: ReturnType<typeof fake>) =>
       engine.setRig.mock.calls.map(([rig]) => rig.nodes.find((n) => n.id === 'amp')?.type);
 
@@ -489,11 +554,15 @@ describe('presets', () => {
     expect(editor.graph).toBe(before);
   });
 
-  it('notices a cabinet with the custom impulse response', () => {
-    expect(usesCustomIr(editor.graph)).toBe(false);
-    editor.setParam('cab', 'cabinet', CABINET_CUSTOM);
-    expect(usesCustomIr(editor.graph)).toBe(true);
-    expect(usesCustomIr(withoutCustomIr(editor.graph))).toBe(false);
+  it('changes settings and values of a node in one step', () => {
+    const before = editor.graph;
+    editor.assign('cab', { ir: 'file-1', fileName: 'V30.wav' }, { cabinet: CABINET_CUSTOM });
+    expect(editor.graph.nodes.cab).toMatchObject({
+      config: { ir: 'file-1', fileName: 'V30.wav' },
+      params: { cabinet: CABINET_CUSTOM },
+    });
+    editor.undo();
+    expect(editor.graph).toBe(before);
   });
 });
 

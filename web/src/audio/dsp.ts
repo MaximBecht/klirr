@@ -22,7 +22,7 @@ interface KlirrExports {
   klirr_latency_samples(): number;
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
-  klirr_ir_load(irSampleRate: number): number;
+  klirr_ir_load(keyLen: number, irSampleRate: number): number;
   klirr_recording_buffer(len: number): number;
   klirr_recording_load(keyLen: number, channels: number, sampleRate: number): number;
   klirr_text_buffer(len: number): number;
@@ -248,13 +248,17 @@ export class KlirrDsp {
     this.x.klirr_set_tuner(on ? 1 : 0, mute ? 1 : 0);
   }
 
-  /** Loads a custom cabinet IR. Allocates: call from a message handler, not `process`. */
-  loadIr(samples: Float32Array, sampleRate: number): number {
+  /**
+   * Loads a custom IR for the cabinets that have `key` as their `ir` setting. Allocates: call
+   * from a message handler, not `process`.
+   */
+  loadIr(key: Utf8, samples: Float32Array, sampleRate: number): number {
     if (samples.length === 0) return 1;
+    writeText(this.x, key);
     const ptr = this.x.klirr_ir_buffer(samples.length);
     // Reserving the buffer may have grown memory, so take a fresh view.
     new Float32Array(this.x.memory.buffer, ptr, samples.length).set(samples);
-    return this.x.klirr_ir_load(sampleRate);
+    return this.x.klirr_ir_load(key.length, sampleRate);
   }
 
   /**

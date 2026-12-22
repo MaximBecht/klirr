@@ -41,6 +41,7 @@ import {
 } from '../graph';
 import { el } from '../ui/knob';
 import type { Analyzers } from './analyzers';
+import type { Cabinets } from './cabinet';
 import type { RigEditor } from './editor';
 import { faceKey, NodeFace } from './face';
 import { LaneFace, laneKey, type LaneState } from './lane-face';
@@ -96,6 +97,13 @@ type Drag =
       adding: boolean;
     };
 
+/** A place in the rig, and what is there. */
+export interface Spot {
+  at: Point;
+  node: string | null;
+  cable: string | null;
+}
+
 interface CableView {
   group: SVGGElement;
   paths: SVGPathElement[];
@@ -144,7 +152,6 @@ export class RigCanvas {
   private viewTouched = false;
   private drawn = false;
   private swinging = false;
-  private customIr = false;
   /** Where the pointer was last, in the rig; null when it is not over the canvas. */
   private pointer: Point | null = null;
 
@@ -153,6 +160,7 @@ export class RigCanvas {
     private readonly analyzers: Analyzers,
     private readonly loopers: Loopers,
     private readonly players: Players,
+    private readonly cabinets: Cabinets,
   ) {
     this.element.setAttribute('role', 'region');
     this.element.setAttribute('aria-label', 'Rig canvas');
@@ -237,10 +245,19 @@ export class RigCanvas {
     return this.toWorld({ x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 });
   }
 
-  /** Tells cabinets whether there is an impulse response to choose. */
-  setCustomIr(loaded: boolean): void {
-    this.customIr = loaded;
-    this.render();
+  /** What is at a point of the window, for something dropped there; null if it is not here. */
+  spotAt(client: Point): Spot | null {
+    const r = this.element.getBoundingClientRect();
+    const p = { x: client.x - r.left, y: client.y - r.top };
+    if (p.x < 0 || p.y < 0 || p.x >= r.width || p.y >= r.height) return null;
+    const { graph: g, cat } = this.editor;
+    const at = this.toWorld(p);
+    const item = itemAt(g, cat, at);
+    return {
+      at,
+      node: item?.kind === 'node' ? item.id : null,
+      cable: this.isBackground(at) ? cableNear(g, cat, at, NEAR / this.zoom) : null,
+    };
   }
 
   // ── Drawing ──────────────────────────────────────────────
@@ -253,6 +270,7 @@ export class RigCanvas {
     this.analyzers.update(g);
     this.loopers.update(g);
     this.players.update(g);
+    this.cabinets.update(g);
     for (const [id, face] of this.faces) {
       const n = g.nodes[id];
       if (n && !isHidden(g, id) && faceKey(g, cat, n) === face.key) continue;
@@ -267,6 +285,7 @@ export class RigCanvas {
           picture: (node) => this.analyzers.view(node),
           looper: (node) => this.loopers.view(node),
           player: (node) => this.players.view(node),
+          cabinet: (node) => this.cabinets.view(node),
           onParam: (node, name, value) => {
             this.editor.setParam(node, name, value);
           },
@@ -281,7 +300,6 @@ export class RigCanvas {
         selected: selection.nodes.has(n.id),
         live: live.has(n.id),
         off: n.lane !== null && off.has(n.lane),
-        customIr: this.customIr,
       });
     }
     this.renderLanes(live, off);
@@ -913,10 +931,13 @@ export class RigCanvas {
         return;
       }
       if (elsewhere(e.target)) return;
+      // In the library, keys are its own, but what it did to the rig can be undone from there.
+      const isUndo = (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
+      if (inLibrary(e.target) && !isUndo) return;
       if (this.onKey(e)) e.preventDefault();
     });
     const copy = (e: ClipboardEvent) => {
-      if (elsewhere(e.target)) return false;
+      if (elsewhere(e.target) || inLibrary(e.target)) return false;
       const text = this.editor.copy();
       if (text === null || !e.clipboardData) return false;
       e.clipboardData.setData('text/plain', text);
@@ -928,7 +949,7 @@ export class RigCanvas {
       if (copy(e)) this.editor.removeSelected();
     });
     document.addEventListener('paste', (e) => {
-      if (elsewhere(e.target)) return;
+      if (elsewhere(e.target) || inLibrary(e.target)) return;
       const text = e.clipboardData?.getData('text/plain') ?? '';
       if (this.editor.paste(text, this.pointer ?? this.centre())) e.preventDefault();
     });
@@ -982,6 +1003,11 @@ const ARROWS: Readonly<Record<string, Point>> = {
 /** Whether keys and clipboard belong to something else: a text field, an open panel. */
 function elsewhere(target: EventTarget | null): boolean {
   return isField(target) || isPanelOpen();
+}
+
+/** Whether an element is in the library beside the rig. */
+function inLibrary(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.assets') !== null;
 }
 
 function isField(target: EventTarget | null): target is HTMLElement {

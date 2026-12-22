@@ -24,8 +24,9 @@
 //!    gate open (0/1), limiter gain reduction in dB, the tuner's pitch in Hz (0 for none)
 //!    and its clarity (0..1).
 //! 6. Custom cabinet IR: `klirr_ir_buffer(len)` returns the address to write `len` samples
-//!    to, then `klirr_ir_load(ir_sample_rate)` loads them (allocates; call it from the
-//!    worklet's message handler, never inside `process`).
+//!    to, then `klirr_ir_load(key_len, ir_sample_rate)` loads them for the cabinets whose `ir`
+//!    setting is the key in the text buffer (none, or an empty one, for the default rig's).
+//!    It allocates: call it from the worklet's message handler, never inside `process`.
 //! 7. `klirr_set_tuner(on, mute)` switches the tuner on or off (0/1 each); its reading
 //!    comes with the meters.
 //!
@@ -324,17 +325,26 @@ pub extern "C" fn klirr_ir_buffer(len: u32) -> *mut f32 {
     })
 }
 
-/// Loads the samples written to [`klirr_ir_buffer`] as the custom cabinet IR, then frees the
-/// buffer. Returns 0 on success; otherwise an [`ir_error_code`]. **Allocates.**
+/// Loads the samples written to [`klirr_ir_buffer`] as the custom IR of the cabinets whose `ir`
+/// setting is the key in the first `key_len` bytes of the text buffer, then frees the samples.
+/// Returns 0 on success; otherwise an [`ir_error_code`] or [`ERR_TEXT`]. **Allocates.**
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn klirr_ir_load(ir_sample_rate: f32) -> u32 {
-    with_state(ERR_NOT_INITIALISED, |s| {
-        let ir = std::mem::take(&mut s.ir);
-        match s.rig.load_custom_ir(&mut s.control, &ir, ir_sample_rate) {
-            Ok(()) => 0,
-            Err(e) => ir_error_code(e),
-        }
+pub extern "C" fn klirr_ir_load(key_len: u32, ir_sample_rate: f32) -> u32 {
+    read_text(key_len, 0, |text| {
+        let Some((key, _)) = text else {
+            return ERR_TEXT;
+        };
+        with_state(ERR_NOT_INITIALISED, |s| {
+            let ir = std::mem::take(&mut s.ir);
+            match s
+                .rig
+                .load_custom_ir(&mut s.control, key, &ir, ir_sample_rate)
+            {
+                Ok(()) => 0,
+                Err(e) => ir_error_code(e),
+            }
+        })
     })
 }
 
@@ -382,8 +392,8 @@ pub extern "C" fn klirr_recording_load(key_len: u32, channels: u32, sample_rate:
 /// Returned by [`klirr_ir_load`], [`klirr_set_topology`], [`klirr_model_load`] and
 /// [`klirr_recording_load`] before [`klirr_init`].
 pub const ERR_NOT_INITIALISED: u32 = 100;
-/// Returned by [`klirr_set_topology`], [`klirr_model_load`] and [`klirr_recording_load`] for text
-/// that is not UTF-8.
+/// Returned by [`klirr_ir_load`], [`klirr_set_topology`], [`klirr_model_load`] and
+/// [`klirr_recording_load`] for text that is not UTF-8.
 pub const ERR_TEXT: u32 = 101;
 /// Returned by [`klirr_set_topology`] for an invalid graph description.
 pub const ERR_GRAPH: u32 = 102;
@@ -660,7 +670,7 @@ mod tests {
         assert_eq!(klirr_take_taps(), 0);
         assert!(klirr_taps_ptr().is_null());
         assert!(klirr_get_param(0).is_nan());
-        assert_eq!(klirr_ir_load(48_000.0), ERR_NOT_INITIALISED);
+        assert_eq!(klirr_ir_load(0, 48_000.0), ERR_NOT_INITIALISED);
         klirr_process(128);
         klirr_set_param(0, 1.0);
         assert_eq!(klirr_param_count(), Param::COUNT as u32);
@@ -723,14 +733,14 @@ mod tests {
         ir[10] = -0.4;
         let ptr = klirr_ir_buffer(ir.len() as u32);
         write(ptr, &ir);
-        assert_eq!(klirr_ir_load(44_100.0), 0);
+        assert_eq!(klirr_ir_load(0, 44_100.0), 0);
 
         let ptr = klirr_ir_buffer(16);
         write(ptr, &[0.0; 16]);
-        assert_eq!(klirr_ir_load(48_000.0), ir_error_code(IrError::Silent));
+        assert_eq!(klirr_ir_load(0, 48_000.0), ir_error_code(IrError::Silent));
         assert!(klirr_ir_buffer(0).is_null());
         // Buffer was consumed: loading again sees an empty IR.
-        assert_eq!(klirr_ir_load(48_000.0), ir_error_code(IrError::Empty));
+        assert_eq!(klirr_ir_load(0, 48_000.0), ir_error_code(IrError::Empty));
     }
 
     #[test]

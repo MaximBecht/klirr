@@ -72,6 +72,13 @@ const tone = [
 export const STEREO = 'stereo';
 const isStereo = (c: Config) => channels(c) === 2;
 
+export const CAB = 'cab';
+
+/** The name of the file that a cabinet or a sample player plays, for when it is not here. */
+export function fileNameOf({ config }: GraphNode): string {
+  return typeof config.fileName === 'string' ? config.fileName : '';
+}
+
 /** Smallest and largest number of inputs of a mixer. */
 export const MIX_INPUTS = { min: 2, max: 4 } as const;
 
@@ -149,12 +156,14 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     size: { w: 336, h: 176 },
   },
   {
-    key: 'cab',
+    key: CAB,
     label: 'Cabinet',
     category: 'cab',
     ports: () => inOut({}),
     params: [own('cabinet', 'Cabinet', P.Cabinet)],
-    defaultConfig: {},
+    // The impulse response, for when `cabinet` is the custom one.
+    defaultConfig: { ir: '', fileName: '' },
+    editorOnly: ['fileName'],
     size: { w: 160, h: 176 },
   },
   {
@@ -259,7 +268,8 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     ],
     actions: ['play', 'stop'] satisfies PlayerAction[],
     holdsSound: true,
-    defaultConfig: { stereo: false, sample: '' },
+    defaultConfig: { stereo: false, sample: '', fileName: '' },
+    editorOnly: ['fileName'],
     size: { w: 208, h: 240 },
   },
   {
@@ -542,7 +552,7 @@ export const NODE_NOTES: Readonly<Record<string, string>> = {
   looper:
     'The footswitch records, then plays the loop, then adds to it and plays by turns. A loop is at most a minute long, and is not saved: it is gone when the audio stops or the node is deleted.',
   player:
-    'Plays a riff or a sound file along with whatever comes in: from the start of the rig, as if it were your guitar. Load a file, or drop one on the rig. Files are kept until Klirr is closed.',
+    'Plays a riff or a sound file along with whatever comes in: from the start of the rig, as if it were your guitar. Load a file, or drop one on the rig: it stays in your library.',
   level:
     'The last 10 seconds in dB: peaks (filled) and the average (line). Over 0 dB is fine here: only the final output is limited.',
   spectrum:
@@ -631,21 +641,28 @@ export function defaultRig(cat: Catalogue, params: readonly number[]): Graph {
   return g;
 }
 
-/** Whether a cabinet of `g` plays the custom impulse response. */
-export function usesCustomIr(g: Graph): boolean {
-  return Object.values(g.nodes).some(
-    (n) => n.type === 'cab' && n.params.cabinet === CABINET_CUSTOM,
-  );
+/** The key of the impulse response that a cabinet plays: '' if it says none, null if it plays none. */
+export function irOf(n: Pick<GraphNode, 'type' | 'params' | 'config'>): string | null {
+  if (n.type !== CAB || n.params.cabinet !== CABINET_CUSTOM) return null;
+  return typeof n.config.ir === 'string' ? n.config.ir : '';
+}
+
+/** Whether a cabinet of `g` plays an impulse response that is not there (see `has`). */
+export function usesLostIr(g: Graph, has: (key: string) => boolean): boolean {
+  return Object.values(g.nodes).some((n) => {
+    const ir = irOf(n);
+    return ir !== null && !has(ir);
+  });
 }
 
 /**
- * The impulse response is not kept between visits, nor in presets: a cabinet that played one
+ * Rigs from before there was a library do not say which impulse response a cabinet played: it
  * goes back to the default.
  */
-export function withoutCustomIr(g: Graph): Graph {
+export function withoutUnnamedIr(g: Graph): Graph {
   const nodes = { ...g.nodes };
   for (const n of Object.values(nodes)) {
-    if (n.type === 'cab' && n.params.cabinet === CABINET_CUSTOM) {
+    if (irOf(n) === '') {
       nodes[n.id] = { ...n, params: { ...n.params, cabinet: spec(P.Cabinet).default } };
     }
   }
@@ -655,16 +672,4 @@ export function withoutCustomIr(g: Graph): Graph {
 /** Whether a sample player of `g` plays something that is not there (see `has`). */
 export function usesLostSample(g: Graph, has: (key: string) => boolean): boolean {
   return Object.values(g.nodes).some((n) => n.type === PLAYER && !has(sampleOf(n)));
-}
-
-/** Sound files are not kept either: a sample player that played one goes back to the default. */
-export function withoutLostSamples(g: Graph, has: (key: string) => boolean): Graph {
-  if (!usesLostSample(g, has)) return g;
-  const nodes = { ...g.nodes };
-  for (const n of Object.values(nodes)) {
-    if (n.type === PLAYER && !has(sampleOf(n))) {
-      nodes[n.id] = { ...n, config: { ...n.config, sample: '' } };
-    }
-  }
-  return { ...g, nodes };
 }

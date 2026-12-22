@@ -15,7 +15,7 @@ import {
   type Lane,
 } from '../graph';
 import { el } from '../ui/knob';
-import { NAM_PREFIX, type ModelInfo } from '../models/types';
+import { describe, NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
 import {
   canBeStereo,
@@ -429,22 +429,6 @@ export class Inspector {
     );
     return actions;
   }
-}
-
-/** What a NAM model is, in a few words. */
-export function describe(m: ModelInfo): string {
-  // Some files have the whole name in both.
-  const gear = new Set([m.gearMake, m.gearModel].filter((t) => t !== null));
-  return [
-    ...(hasCab(m) ? ['with cabinet'] : []),
-    [...gear].join(' ') || 'NAM model',
-    ...(m.modeledBy === null ? [] : [`by ${m.modeledBy}`]),
-  ].join(' · ');
-}
-
-/** Whether a capture has its cabinet in it, so that it needs none after it. */
-export function hasCab(m: ModelInfo): boolean {
-  return m.gearType?.includes('cab') ?? false;
 }
 
 /** "1 lane", "3 lanes"; nothing for none. */

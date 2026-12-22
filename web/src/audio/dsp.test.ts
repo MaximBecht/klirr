@@ -119,9 +119,9 @@ describe('KlirrDsp', () => {
   it('loads a custom IR, also after memory has grown', async () => {
     const d = await dsp();
     const ir = Float32Array.from({ length: 48000 }, (_, i) => Math.exp(-i / 300) * Math.cos(i));
-    expect(d.loadIr(ir, 48000)).toBe(0);
-    expect(d.loadIr(new Float32Array(64), 48000)).toBe(4); // silent
-    expect(d.loadIr(new Float32Array(0), 48000)).toBe(1); // empty
+    expect(d.loadIr(new Uint8Array(), ir, 48000)).toBe(0);
+    expect(d.loadIr(new Uint8Array(), new Float32Array(64), 48000)).toBe(4); // silent
+    expect(d.loadIr(new Uint8Array(), new Float32Array(0), 48000)).toBe(1); // empty
     d.setParam(P.Cabinet, 3);
     // Views are rebuilt if the loads grew wasm memory.
     const out = d.process(sine(128, 440, 0.2), 128);

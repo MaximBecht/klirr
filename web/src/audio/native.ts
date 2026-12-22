@@ -414,12 +414,13 @@ export class NativeEngine implements AmpEngine {
     return invoke<Measurement>('measure');
   }
 
-  async loadIr(name: string, bytes: ArrayBuffer): Promise<void> {
-    const ir = await decodeIr(name, bytes, this.started?.sampleRate ?? 48000);
+  async loadIr(key: string, bytes: ArrayBuffer): Promise<void> {
+    const ir = await decodeIr(bytes, this.started?.sampleRate ?? 48000);
     // The samples go as raw bytes, not as a JSON array of numbers.
     const raw = new Uint8Array(ir.samples.buffer);
+    const headers = { 'x-key': key, 'x-sample-rate': String(ir.sampleRate) };
     try {
-      await invoke('load_ir', raw, { headers: { 'x-sample-rate': String(ir.sampleRate) } });
+      await invoke('load_ir', raw, { headers });
     } catch (err) {
       // Native errors arrive as plain strings; the UI shows an Error's message.
       throw new Error(String(err), { cause: err });

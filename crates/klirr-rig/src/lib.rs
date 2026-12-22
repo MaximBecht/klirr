@@ -55,7 +55,7 @@ mod taps;
 
 use std::sync::Arc;
 
-use catalogue::{SharedIr, sample_key};
+use catalogue::{SharedIrs, ir_key, sample_key};
 use player::Recordings;
 use taps::write_packet;
 
@@ -163,7 +163,7 @@ pub fn default_description() -> Description {
 pub struct RigControl {
     patcher: Patcher,
     description: Description,
-    custom_ir: SharedIr,
+    custom_irs: SharedIrs,
     models: ModelStore,
     recordings: Recordings,
 }
@@ -173,13 +173,13 @@ impl RigControl {
     /// rig; a [`Rig`]'s own comes from [`Rig::with_control`]).
     pub fn new(sample_rate: f32) -> Self {
         let factory = RigFactory::default();
-        let custom_ir = factory.custom_ir.clone();
+        let custom_irs = factory.custom_irs.clone();
         let models = factory.models.clone();
         let recordings = factory.recordings.clone();
         Self {
             patcher: Patcher::new(Box::new(factory), sample_rate),
             description: Description::default(),
-            custom_ir,
+            custom_irs,
             models,
             recordings,
         }
@@ -255,25 +255,26 @@ impl RigControl {
         self.patcher.action(id, name)
     }
 
-    /// Loads a custom cabinet IR (mono samples at `ir_sample_rate`) for every cabinet:
-    /// cabinets built from now on have it, and the result holds one for each cabinet there
-    /// is, for [`Rig::swap_custom_ir`]. Allocates.
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) for every cabinet whose `ir`
+    /// setting is `key` (the default rig's is empty): cabinets built from now on have it, and
+    /// the result holds one for each there is, for [`Rig::swap_custom_ir`]. Allocates.
     ///
     /// # Errors
     ///
     /// If the impulse response is unusable; nothing changes then.
     pub fn set_custom_ir(
         &mut self,
+        key: &str,
         samples: &[f32],
         ir_sample_rate: f32,
     ) -> Result<Vec<(Handle, CustomIr)>, IrError> {
         let sample_rate = self.patcher.sample_rate();
-        self.custom_ir
-            .set(prepare_custom_ir(samples, ir_sample_rate, sample_rate)?);
+        let ir = prepare_custom_ir(samples, ir_sample_rate, sample_rate)?;
+        self.custom_irs.insert(key, ir);
         self.description
             .nodes
             .iter()
-            .filter(|n| n.node_type == NodeKind::Cab.key())
+            .filter(|n| n.node_type == NodeKind::Cab.key() && ir_key(&n.config) == key)
             .filter_map(|n| self.patcher.handle(&n.id))
             .map(|handle| Ok((handle, CustomIr::new(samples, ir_sample_rate, sample_rate)?)))
             .collect()
@@ -493,9 +494,9 @@ impl Rig {
         }
     }
 
-    /// Loads a custom IR (mono samples at `ir_sample_rate`) into every cabinet, those that
-    /// `control` (this rig's own) compiles later included; a cabinet plays it with its
-    /// `cabinet` parameter at 3. **Allocates**: call outside the audio callback.
+    /// Loads a custom IR (mono samples at `ir_sample_rate`) into the cabinets whose `ir` setting
+    /// is `key`, those that `control` (this rig's own) compiles later included; a cabinet plays
+    /// it with its `cabinet` parameter at 3. **Allocates**: call outside the audio callback.
     ///
     /// # Errors
     ///
@@ -503,10 +504,11 @@ impl Rig {
     pub fn load_custom_ir(
         &mut self,
         control: &mut RigControl,
+        key: &str,
         samples: &[f32],
         ir_sample_rate: f32,
     ) -> Result<(), IrError> {
-        for (handle, mut ir) in control.set_custom_ir(samples, ir_sample_rate)? {
+        for (handle, mut ir) in control.set_custom_ir(key, samples, ir_sample_rate)? {
             self.swap_custom_ir(handle, &mut ir);
         }
         Ok(())

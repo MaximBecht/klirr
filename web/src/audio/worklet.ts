@@ -22,6 +22,7 @@ declare function registerProcessor(
 const EARLY: ReadonlySet<ToWorklet['type']> = new Set([
   'models',
   'recording',
+  'ir',
   'rig',
   'node-params',
   'node-bypass',
@@ -70,6 +71,8 @@ class KlirrProcessor extends AudioWorkletProcessor {
           for (const r of msg.recordings) {
             dsp.loadRecording(r.key, r.samples, r.channels, r.sampleRate);
           }
+          // One that is refused was checked when it was loaded.
+          for (const ir of msg.irs) dsp.loadIr(ir.key, ir.samples, ir.sampleRate);
           const refused = msg.rig && dsp.setTopology(msg.rig);
           if (refused) {
             this.post({ type: 'rig-refused', error: refused });
@@ -108,7 +111,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
         this.inputChannel = msg.channel;
         break;
       case 'ir': {
-        const code = this.dsp ? this.dsp.loadIr(msg.samples, msg.sampleRate) : 100;
+        const code = this.dsp ? this.dsp.loadIr(msg.key, msg.samples, msg.sampleRate) : 100;
         this.post({ type: 'ir-result', code });
         break;
       }

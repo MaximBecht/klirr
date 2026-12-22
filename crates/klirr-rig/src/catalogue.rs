@@ -1,6 +1,7 @@
 //! The factory node types: what each looks like (configuration, ports, parameters) and how
 //! it is built. The table is exported as JSON for the web UI to mirror.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use klirr_dsp::gate::OFF_DB;
@@ -156,10 +157,25 @@ const SAMPLE: ConfigDef = ConfigDef::Text {
     default: "",
 };
 
+/// The custom impulse response a cabinet has: the key it was loaded under.
+const IR: ConfigDef = ConfigDef::Text {
+    key: "ir",
+    default: "",
+};
+
 /// The key of the recording a sample player with `config` plays.
 pub(crate) fn sample_key(config: &Config) -> &str {
-    match config.get(SAMPLE.key()) {
-        Some(ConfigValue::Text(key)) => key,
+    text(config, SAMPLE.key())
+}
+
+/// The key of the custom impulse response a cabinet with `config` has.
+pub(crate) fn ir_key(config: &Config) -> &str {
+    text(config, IR.key())
+}
+
+fn text<'a>(config: &'a Config, key: &str) -> &'a str {
+    match config.get(key) {
+        Some(ConfigValue::Text(text)) => text,
         _ => "",
     }
 }
@@ -367,6 +383,7 @@ impl NodeKind {
             Self::Output => &[CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
             Self::Player => &[STEREO, SAMPLE],
+            Self::Cab => &[IR],
             Self::Gate
             | Self::Compressor
             | Self::Chorus
@@ -385,7 +402,6 @@ impl NodeKind {
             Self::Overdrive
             | Self::Fuzz
             | Self::Amp
-            | Self::Cab
             | Self::Nam
             | Self::LeftRightSplit
             | Self::LeftRightJoin => &[],
@@ -638,22 +654,21 @@ impl NodeKind {
     }
 }
 
-/// The custom cabinet IR, prepared for the rig's sample rate, shared between the control
-/// half (which loads it) and the factory (which gives it to every cabinet it builds). Both
-/// live off the audio thread.
+/// The custom cabinet IRs, prepared for the rig's sample rate, by the key a cabinet's `ir`
+/// setting has for them, shared between the control half (which loads them) and the factory
+/// (which gives them to the cabinets it builds). Both live off the audio thread.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SharedIr(Arc<Mutex<Option<Arc<[f32]>>>>);
+pub(crate) struct SharedIrs(Arc<Mutex<HashMap<String, Arc<[f32]>>>>);
 
-impl SharedIr {
-    pub(crate) fn set(&self, ir: Vec<f32>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(ir.into());
+impl SharedIrs {
+    pub(crate) fn insert(&self, key: &str, ir: Vec<f32>) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(key.to_owned(), ir.into());
     }
 
-    fn get(&self) -> Option<Arc<[f32]>> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    fn get(&self, key: &str) -> Option<Arc<[f32]>> {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.get(key).cloned()
     }
 }
 
@@ -661,7 +676,7 @@ impl SharedIr {
 /// models that are loaded.
 #[derive(Clone, Debug, Default)]
 pub struct RigFactory {
-    pub(crate) custom_ir: SharedIr,
+    pub(crate) custom_irs: SharedIrs,
     pub(crate) models: ModelStore,
     pub(crate) recordings: Recordings,
 }
@@ -722,7 +737,7 @@ impl Factory for RigFactory {
                 Box::new(PlayerNode::new(&shape, sample_rate, recording))
             }
             None => {
-                let custom_ir = self.custom_ir.get();
+                let custom_ir = self.custom_irs.get(ir_key(config));
                 nodes::build(kind, &shape, sample_rate, custom_ir.as_deref())
             }
         };

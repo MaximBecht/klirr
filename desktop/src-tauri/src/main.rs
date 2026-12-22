@@ -12,9 +12,10 @@ mod audio;
 mod config;
 mod log;
 mod models;
+mod sounds;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -22,13 +23,14 @@ use klirr_dsp::Param;
 use klirr_native::devices::{self, DeviceInfo};
 use klirr_rig::Recording;
 use serde::Serialize;
-use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::{Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 
 use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started, Taps};
 use config::{Config, Status, Store};
 use models::{Entry, Library};
+use sounds::{Kind, Sound, Sounds};
 
 /// An audio host, for the driver menu.
 #[derive(Serialize)]
@@ -250,22 +252,31 @@ fn node_action(audio: State<'_, Audio>, node: String, action: String) -> Result<
     audio.node_action(node, action)
 }
 
-/// A custom IR: the raw body holds little-endian f32 samples, the `x-sample-rate` header
-/// their rate. Decoding the file is left to the webview, as in the browser.
+/// A custom IR: the raw body holds little-endian f32 samples, the headers their rate
+/// (`x-sample-rate`) and the key that cabinets know it by (`x-key`). Decoding the file is left to
+/// the webview, as in the browser.
 #[tauri::command]
 fn load_ir(audio: State<'_, Audio>, request: Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the samples as raw bytes".to_owned());
     };
-    let rate: f32 = request
-        .headers()
-        .get("x-sample-rate")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .ok_or("missing x-sample-rate header")?;
+    // An empty key may arrive as no header at all.
+    let key = header(&request, "x-key").unwrap_or_default().to_owned();
+    let rate = header(&request, "x-sample-rate")?
+        .parse()
+        .map_err(|_| "bad rate")?;
     let (words, _) = bytes.as_chunks::<4>();
     let samples = words.iter().map(|&b| f32::from_le_bytes(b)).collect();
-    audio.load_ir(samples, rate)
+    audio.load_ir(key, samples, rate)
+}
+
+/// A header that the UI sends along with raw bytes.
+fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| format!("missing {name} header"))
 }
 
 /// A recording for the rig's sample players: the raw body holds little-endian f32 samples, all of
@@ -276,26 +287,26 @@ fn load_recording(audio: State<'_, Audio>, request: Request<'_>) -> Result<(), S
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the samples as raw bytes".to_owned());
     };
-    let header = |name: &str| {
-        request
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| format!("missing {name} header"))
-    };
     // An empty key may arrive as no header at all.
-    let key = header("x-key").unwrap_or_default().to_owned();
-    let channels = header("x-channels")?.parse().map_err(|_| "bad channels")?;
-    let rate = header("x-sample-rate")?.parse().map_err(|_| "bad rate")?;
+    let key = header(&request, "x-key").unwrap_or_default().to_owned();
+    let channels = header(&request, "x-channels")?
+        .parse()
+        .map_err(|_| "bad channels")?;
+    let rate = header(&request, "x-sample-rate")?
+        .parse()
+        .map_err(|_| "bad rate")?;
     let (words, _) = bytes.as_chunks::<4>();
     let samples = words.iter().map(|&b| f32::from_le_bytes(b)).collect();
     let recording = Recording::new(samples, channels, rate).map_err(|e| e.to_string())?;
     audio.load_recording(key, recording)
 }
 
-/// The NAM model library. None if no folder for it could be found.
+/// The library: the NAM models, and the sound files in the same folder. None if no folder for it
+/// could be found.
 struct Models {
     library: Mutex<Option<Library>>,
+    /// Behind a lock of their own: reading long recordings must not hold up a model.
+    sounds: Mutex<Sounds>,
     /// The folder unless the user chooses another.
     default_folder: Option<PathBuf>,
 }
@@ -305,6 +316,7 @@ impl Models {
         let default_folder = app.path().app_data_dir().ok().map(|dir| dir.join("models"));
         Self {
             library: Mutex::new(default_folder.clone().map(Library::new)),
+            sounds: Mutex::default(),
             default_folder,
         }
     }
@@ -317,6 +329,19 @@ impl Models {
         f(guard
             .as_mut()
             .ok_or("the folder for models could not be found")?)
+    }
+
+    /// Does something with the sound files, and the folder they are in.
+    fn with_sounds<T>(
+        &self,
+        f: impl FnOnce(&mut Sounds, &Path) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let folder = self.with(|library| Ok(library.folder().to_owned()))?;
+        let mut sounds = self
+            .sounds
+            .lock()
+            .map_err(|_| "the library is not available")?;
+        f(&mut sounds, &folder)
     }
 }
 
@@ -355,7 +380,7 @@ fn choose_model_folder(
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("The folder with your NAM models");
+        .set_title("The folder with your NAM models, impulse responses and samples");
     if current.is_dir() {
         dialog = dialog.set_directory(current);
     }
@@ -379,6 +404,69 @@ fn open_model_folder(models: State<'_, Models>) -> Result<(), String> {
 #[tauri::command(async)]
 fn import_model(models: State<'_, Models>, name: String, text: String) -> Result<Entry, String> {
     models.with(|library| library.add(&name, text.as_bytes()))
+}
+
+/// The sound files in the library's folder (as [`list_models`] was told last). Reads every new
+/// one, so it runs off the main thread.
+#[tauri::command(async)]
+fn list_sounds(models: State<'_, Models>) -> Result<Vec<Sound>, String> {
+    models.with_sounds(|sounds, folder| Ok(sounds.list(folder)))
+}
+
+/// Puts a sound file into the library: the raw body is the file, the headers have what it is for
+/// (`x-kind`: `ir` or `sample`) and its name, percent-encoded (`x-name`).
+#[tauri::command(async)]
+fn import_sound(models: State<'_, Models>, request: Request<'_>) -> Result<Sound, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the file as raw bytes".to_owned());
+    };
+    let kind = match header(&request, "x-kind")? {
+        "ir" => Kind::Ir,
+        "sample" => Kind::Sample,
+        other => return Err(format!("unknown kind of file: {other}")),
+    };
+    let name = percent_decode(header(&request, "x-name")?);
+    models.with_sounds(|sounds, folder| sounds.add(folder, kind, &name, bytes))
+}
+
+/// What JavaScript's `encodeURIComponent` made of a text.
+fn percent_decode(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let hex = after.get(..2).and_then(|h| std::str::from_utf8(h).ok());
+        let byte = hex.and_then(|h| u8::from_str_radix(h, 16).ok());
+        match byte {
+            Some(byte) if first == b'%' => {
+                out.push(byte);
+                rest = &after[2..];
+            }
+            _ => {
+                out.push(first);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The bytes of a sound file of the library.
+#[tauri::command(async)]
+fn read_sound(models: State<'_, Models>, kind: Kind, id: String) -> Result<Response, String> {
+    models.with_sounds(|sounds, _| sounds.read(kind, &id).map(Response::new))
+}
+
+/// Shows a file of the library in the system's file manager: a sound of `kind`, or without one a
+/// NAM model.
+#[tauri::command(async)]
+fn reveal_file(models: State<'_, Models>, kind: Option<Kind>, id: String) -> Result<(), String> {
+    let path = match kind {
+        Some(kind) => models.with_sounds(|s, _| Ok(s.path(kind, &id).map(Path::to_owned))),
+        None => models.with(|library| Ok(library.path(&id).map(Path::to_owned))),
+    }?
+    .ok_or("the file is not in the library")?;
+    tauri_plugin_opener::reveal_item_in_dir(&path)
+        .map_err(|e| format!("could not show {}: {e}", path.display()))
 }
 
 /// Loads model `id` of the library for rig graphs to use as node type `nam:` + id.
@@ -589,6 +677,10 @@ fn main() {
             open_model_folder,
             import_model,
             load_model,
+            list_sounds,
+            import_sound,
+            read_sound,
+            reveal_file,
             measure,
             test_tone,
             set_tuner,
@@ -611,7 +703,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_allowed, report_name_allowed};
+    use super::{link_allowed, percent_decode, report_name_allowed};
+
+    #[test]
+    fn file_names_arrive_as_they_were() {
+        assert_eq!(percent_decode("My%20caf%C3%A9%20IR.wav"), "My café IR.wav");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz%2"), "%zz%2");
+    }
 
     #[test]
     fn reports_are_saved_under_their_own_names_only() {

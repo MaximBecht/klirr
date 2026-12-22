@@ -36,6 +36,8 @@ class PlayerView {
   /** When the engine last told something of it. */
   heardAt = -Infinity;
   bypassed = false;
+  /** Whether what it should play is not here. */
+  private lost = false;
   private readonly menu = el('select', 'device-select rig-select');
   private readonly bar = el('div', 'rig-loop-bar');
   private readonly readout = el('span', 'rig-readout');
@@ -70,10 +72,16 @@ class PlayerView {
     return this.status?.playing === true;
   }
 
-  /** Offers what there is to play, with `key` chosen. */
-  offer(samples: Samples, key: string): void {
+  /** Offers what there is to play, with `key` chosen: a file called `name`, if it is not here. */
+  offer(samples: Samples, key: string, name: string): void {
     this.menu.replaceChildren(...samples.list().map((s) => new Option(s.name, s.key)));
-    this.menu.value = samples.find(key)?.key ?? '';
+    const sample = samples.find(key);
+    if (!sample) this.menu.prepend(lostOption(key, name));
+    this.menu.value = sample?.key ?? key;
+    this.menu.classList.toggle('is-lost', !sample);
+    this.menu.title = this.menu.selectedOptions[0]?.text ?? '';
+    this.lost = !sample;
+    this.render();
   }
 
   render(): void {
@@ -86,11 +94,18 @@ class PlayerView {
     this.next.textContent = next;
     this.footswitch.setAttribute('aria-label', `Sample player: ${next}`);
     this.footswitch.title = next;
-    this.footswitch.disabled = this.bypassed;
+    this.footswitch.disabled = this.bypassed || this.lost;
   }
 }
 
 export type { PlayerView };
+
+/** Stands for a file that is not here, in a menu that has it chosen. */
+export function lostOption(key: string, name: string): HTMLOptionElement {
+  const option = new Option(`${name || 'File'} (not here)`, key);
+  option.disabled = true;
+  return option;
+}
 
 /** A player that the engine says nothing of for this long is not running, in ms. */
 const SILENT_MS = 1000;
@@ -98,7 +113,8 @@ const SILENT_MS = 1000;
 export class Players {
   /** By node. They stay while the node does, also when its lane is closed. */
   private readonly views = new Map<string, PlayerView>();
-  private readonly keys = new Map<string, string>();
+  /** What each plays: the key, and the file's name. */
+  private readonly chosen = new Map<string, { key: string; name: string }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -106,7 +122,10 @@ export class Players {
     private readonly handlers: PlayerHandlers,
   ) {
     samples.onChange(() => {
-      for (const [id, view] of this.views) view.offer(samples, this.keys.get(id) ?? '');
+      for (const [id, view] of this.views) {
+        const { key, name } = this.chosen.get(id) ?? { key: '', name: '' };
+        view.offer(samples, key, name);
+      }
     });
   }
 
@@ -129,16 +148,18 @@ export class Players {
         this.show(view, node);
       } else {
         this.views.delete(id);
-        this.keys.delete(id);
+        this.chosen.delete(id);
       }
     }
   }
 
   private show(view: PlayerView, node: GraphNode): void {
     const key = sampleOf(node);
-    if (this.keys.get(node.id) !== key) {
-      this.keys.set(node.id, key);
-      view.offer(this.samples, key);
+    if (this.chosen.get(node.id)?.key !== key) {
+      const { fileName } = node.config;
+      const name = typeof fileName === 'string' ? fileName : '';
+      this.chosen.set(node.id, { key, name });
+      view.offer(this.samples, key, name);
     }
     if (view.bypassed !== node.bypass) {
       view.bypassed = node.bypass;
