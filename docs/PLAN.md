@@ -261,7 +261,9 @@ displays. The window is an empty page without scripts: the panel's element moves
 main window's code goes on working on it. So what is in a panel asks its own element for the document
 and the window, and tests elements with `web/src/ui/dom.ts`, as `instanceof` fails between windows. The
 windows close with the main one, are not opened again on the next visit (browsers block that), and
-their size and place are kept in `layout`.
+their size and place are kept in `layout`. In the desktop app `desktop/src-tauri/src/panels.rs`
+answers `window.open`: it makes windows for the panels and for nothing else. There a page cannot close
+its window or bring it to the front, so the UI asks for both with a title that the app knows.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must

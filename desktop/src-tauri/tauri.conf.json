@@ -12,6 +12,7 @@
     "windows": [
       {
         "title": "Klirr",
+        "create": false,
         "width": 1100,
         "height": 480,
         "visible": false,

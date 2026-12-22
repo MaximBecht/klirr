@@ -12,6 +12,7 @@ mod audio;
 mod config;
 mod log;
 mod models;
+mod panels;
 mod sounds;
 
 use std::fs;
@@ -24,7 +25,7 @@ use klirr_native::devices::{self, DeviceInfo};
 use klirr_rig::Recording;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
-use tauri::{Manager, RunEvent, State};
+use tauri::{Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 use audio::{Audio, Event, MeasureReply, NodeChange, StartRequest, Started, Taps};
@@ -376,6 +377,8 @@ fn choose_model_folder(
     models: State<'_, Models>,
 ) -> Result<Option<PathBuf>, String> {
     let current = models.with(|library| Ok(library.folder().to_owned()))?;
+    // The library may be in a window of its own: the dialog belongs to the one the user is in.
+    let window = panels::focused(window.app_handle()).unwrap_or(window);
     let mut dialog = window
         .dialog()
         .file()
@@ -623,6 +626,25 @@ fn open_link(url: String) -> Result<(), String> {
 /// sized it to the amp; if the UI fails before that, the window is shown anyway.
 const SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
+/// The label of the main window.
+const MAIN: &str = "main";
+
+/// Builds the main window as `tauri.conf.json` has it. That it is not built from there by itself
+/// (`create`) is for the panels, which the UI can open windows for.
+fn open_main_window(app: &tauri::App) -> tauri::Result<WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    let handle = app.handle().clone();
+    WebviewWindowBuilder::from_config(app, config)?
+        .on_new_window(move |url, features| panels::answer(&handle, &url, features))
+        .build()
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -647,14 +669,13 @@ fn main() {
             ));
             app.manage(open_settings(app));
             app.manage(Models::new(app));
-            if let Some(window) = app.get_webview_window("main") {
-                std::thread::spawn(move || {
-                    std::thread::sleep(SHOW_FALLBACK);
-                    if window.is_visible().is_ok_and(|visible| !visible) {
-                        let _ = window.show();
-                    }
-                });
-            }
+            let window = open_main_window(app)?;
+            std::thread::spawn(move || {
+                std::thread::sleep(SHOW_FALLBACK);
+                if window.is_visible().is_ok_and(|visible| !visible) {
+                    let _ = window.show();
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -692,12 +713,19 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("could not start the Klirr window");
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        // The app ends with its last window, and the panels' belong to the main one.
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == MAIN => panels::close_all(app),
+        RunEvent::Exit => {
             // Close the devices cleanly (ASIO drivers in particular want that) before exiting.
             let _ = app.state::<Audio>().stop();
             log::exit();
         }
+        _ => {}
     });
 }
 

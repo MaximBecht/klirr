@@ -31,11 +31,6 @@
   display: grid;
 }
 
-/* The app does not open windows for panels yet. */
-:root[data-platform='desktop'] .rig-panel-out {
-  display: none;
-}
-
 /* There is only one window on a phone or a tablet. */
 @media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .rig-panel-out {
