@@ -10,6 +10,8 @@ export interface ModelInfo {
   id: string;
   /** The file's name, without `.nam`. */
   name: string;
+  /** The folder it is in, inside the library's; absent if it is in none. */
+  folder?: string;
   /** `amp`, `pedal`, `pedal_amp`, `amp_cab`, `amp_pedal_cab`, `preamp` or `studio`. */
   gearType: string | null;
   gearMake: string | null;
@@ -64,6 +66,7 @@ export function modelInfo(raw: unknown): ModelInfo | null {
   return {
     id: r.id,
     name: modelName(text(r.name) ?? ''),
+    ...(typeof r.folder === 'string' && r.folder !== '' && { folder: r.folder }),
     gearType: text(r.gearType),
     gearMake: text(r.gearMake),
     gearModel: text(r.gearModel),

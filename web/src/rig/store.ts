@@ -1,6 +1,7 @@
 // The rig as it was left, and what its nodes' settings need, kept between visits: in the
 // window's storage, or in the desktop app's settings file.
 
+import { readTags, storedTags, type TagMap } from '../assets/tags';
 import { DEFAULT_LAYOUT, readLayout, setOpen, type DockLayout } from './dock-layout';
 import { graphFromDocument, graphToDocument, type Catalogue, type Graph } from '../graph';
 
@@ -13,6 +14,7 @@ const KEYS = {
   libraryOpen: 'klirr.library-open',
   tourSeen: 'klirr.tour-seen',
   hints: 'klirr.hints',
+  tags: 'klirr.tags',
 } as const;
 
 export type RigField = keyof typeof KEYS;
@@ -113,4 +115,15 @@ export function loadHints(store: RigStore): boolean {
 
 export function saveHints(store: RigStore, visible: boolean): void {
   store.write('hints', visible);
+}
+
+/** The user's tags in the library, by asset. */
+export function loadTags(store: RigStore): TagMap {
+  return readTags(store.read('tags'));
+}
+
+/** Keeps the tags; false if there is no room for them. */
+export function saveTags(store: RigStore, tags: TagMap): boolean {
+  store.write('tags', storedTags(tags));
+  return JSON.stringify(storedTags(loadTags(store))) === JSON.stringify(storedTags(tags));
 }

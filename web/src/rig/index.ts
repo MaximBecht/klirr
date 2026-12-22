@@ -3,6 +3,7 @@
 import './rig.css';
 
 import {
+  assetKey,
   builtInId,
   filesOf,
   listAssets,
@@ -11,7 +12,7 @@ import {
   type AssetKind,
   type StoredPreset,
 } from '../assets/library';
-import { assetKey, AssetPanel, ASSET_TYPE } from '../assets/panel';
+import { AssetPanel, ASSET_TYPE } from '../assets/panel';
 import {
   guessKind,
   soundKey,
@@ -19,6 +20,7 @@ import {
   type SoundKind,
   type SoundStore,
 } from '../assets/sounds';
+import { changeTags, type TagChange } from '../assets/tags';
 import { checkIr } from '../audio/ir';
 import type { AmpEngine } from '../audio/types';
 import {
@@ -82,11 +84,13 @@ import {
   loadInterfaceDbu,
   loadLayout,
   loadRig,
+  loadTags,
   loadTourSeen,
   saveHints,
   saveInterfaceDbu,
   saveLayout,
   saveRig,
+  saveTags,
   saveTourSeen,
   type RigStore,
 } from './store';
@@ -392,6 +396,9 @@ export class Rig {
           say(messageOf(err), true);
         });
       },
+      tag: (assets, change) => {
+        this.tag(assets.map(assetKey), change);
+      },
       folder: folder && {
         path: () => folder.path(),
         open: () => {
@@ -412,6 +419,9 @@ export class Rig {
           content: panel.element,
           onShow: () => {
             this.showLibrary();
+          },
+          onView: (view) => {
+            panel.setView(view);
           },
         },
         inspector: { title: 'Inspector', content: inspector.element },
@@ -824,8 +834,24 @@ export class Rig {
       lanes: this.library.list(),
       builtIn: this.builtIn,
       rig: this.filesInRig(),
+      tags: loadTags(this.store),
     });
     this.panel.show(this.assets);
+  }
+
+  /** Changes the tags of the assets with these keys. */
+  private tag(keys: readonly string[], change: TagChange): void {
+    // As they are stored now: another tab may have changed some.
+    const tags = changeTags(
+      loadTags(this.store),
+      keys,
+      change,
+      this.assets.flatMap((a) => a.tags),
+    );
+    if (!saveTags(this.store, tags)) {
+      this.say('Could not keep the tags: storage is full or turned off.', true);
+    }
+    this.showLibrary();
   }
 
   /**
@@ -1061,6 +1087,12 @@ export class Rig {
     }
   }
 
+  /** A lane goes by its name: another one with this name is not to have its tags. */
+  private forgetTags(key: string): void {
+    const tags = new Map(loadTags(this.store));
+    if (tags.delete(key)) saveTags(this.store, tags);
+  }
+
   private canRemove({ kind, place }: Asset): boolean {
     if (place !== 'here') return false;
     if (kind === 'nam') return this.modelLibrary.remove !== undefined;
@@ -1073,6 +1105,7 @@ export class Rig {
       return;
     }
     if (kind === 'lane') {
+      this.forgetTags(assetKey({ kind, id }));
       this.library.remove(id);
       this.refresh();
       return;
@@ -1380,8 +1413,7 @@ export class Rig {
         forget: {
           what: `saved lane ${name}`,
           run: () => {
-            library.remove(name);
-            this.refresh();
+            void this.remove({ kind: 'lane', id: name, name });
           },
         },
       });

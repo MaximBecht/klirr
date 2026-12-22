@@ -24,6 +24,8 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub struct Entry {
     /// The file's name, without `.nam`.
     pub name: String,
+    /// The folder it is in, inside the library's (see [`folder_in`]).
+    pub folder: String,
     #[serde(flatten)]
     pub info: ModelInfo,
 }
@@ -80,8 +82,9 @@ impl Library {
             };
             if !self.files.contains_key(&info.id) {
                 let name = file_name(&path);
+                let folder = folder_in(&self.folder, &path);
                 self.files.insert(info.id.clone(), path);
-                entries.push(Entry { name, info });
+                entries.push(Entry { name, folder, info });
             }
         }
         entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.info.id.clone()));
@@ -168,6 +171,17 @@ pub(crate) fn find_files(folder: &Path, extensions: &[&str], depth: usize, out: 
             out.push(path);
         }
     }
+}
+
+/// The folder inside `library` that a file of it is in, with `/` between names on every system;
+/// empty for a file that is right in the library's.
+pub(crate) fn folder_in(library: &Path, file: &Path) -> String {
+    let inside = file.parent().and_then(|p| p.strip_prefix(library).ok());
+    let names = inside.into_iter().flat_map(Path::iter);
+    names
+        .map(|name| name.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn file_name(path: &Path) -> String {
@@ -277,12 +291,14 @@ mod tests {
         let list = library.list();
         assert_eq!(names(&list), ["boost", "Plexi"]);
         assert_eq!(list[1].info.gear_type.as_deref(), Some("amp"));
+        assert_eq!([&*list[0].folder, &*list[1].folder], ["", "amps"]);
         assert!(library.load(&list[0].info.id).is_ok());
         assert!(library.load("nope").is_err());
         // For the UI: one flat object.
         let json = serde_json::to_value(&list[0]).unwrap();
         assert_eq!(json["name"], "boost");
         assert_eq!(json["gearType"], "pedal");
+        assert_eq!(json["folder"], "");
 
         // A file that changed is another model.
         let old = list[0].info.id.clone();

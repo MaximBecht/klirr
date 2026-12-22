@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::models::{find_files, safe_name, write_new};
+use crate::models::{find_files, folder_in, safe_name, write_new};
 
 /// What the webview can decode, as far as systems agree.
 const EXTENSIONS: &[&str] = &["wav", "mp3", "flac", "ogg", "opus", "m4a", "aac"];
@@ -58,6 +58,8 @@ pub struct Sound {
     pub kind: Kind,
     /// The file's name.
     pub name: String,
+    /// The folder it is in, inside the library's (see [`folder_in`]).
+    pub folder: String,
     pub size: u64,
     /// How long it plays, if it is a `.wav` file that says so.
     pub seconds: Option<f64>,
@@ -134,6 +136,7 @@ impl Sounds {
             id: known.id.clone(),
             kind: self.kind_of(path, known.seconds),
             name: path.file_name()?.to_string_lossy().into_owned(),
+            folder: folder_in(&self.folder, path),
             size,
             seconds: known.seconds,
         })
@@ -294,6 +297,8 @@ mod tests {
                 ("song.mp3", Kind::Sample),
             ]
         );
+        let folders: Vec<_> = list.iter().map(|s| s.folder.as_str()).collect();
+        assert_eq!(folders, ["Samples/drums", "", "Samples/IRs", "", ""]);
         assert_eq!(list[1].seconds, Some(4.0));
         assert_eq!(list[4].seconds, None);
         let short = &list[3];

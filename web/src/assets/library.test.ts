@@ -7,12 +7,15 @@ import {
   fileSize,
   filesOf,
   findAssets,
+  foldersOf,
   listAssets,
+  NO_FILTER,
   settingOf,
   type AssetFilter,
   type Inventory,
 } from './library';
 import type { SoundFile } from './sounds';
+import { NO_TAG } from './tags';
 
 const id = (c: string) => c.repeat(32);
 const amp = (c: string, name = '') => ({ type: `nam:${id(c)}`, config: { name } });
@@ -43,8 +46,9 @@ const EMPTY: Inventory = {
   lanes: [],
   builtIn: { rigs: [], lanes: [] },
   rig: [],
+  tags: new Map(),
 };
-const ALL: AssetFilter = { text: '', kind: null, place: null };
+const ALL: AssetFilter = NO_FILTER;
 
 describe('the files a node plays', () => {
   it('are models, impulse responses and samples', () => {
@@ -167,5 +171,71 @@ describe('the library', () => {
       '10:00',
     ]);
     expect([10, 123_000, 5_000_000].map(fileSize)).toEqual(['1 KB', '120 KB', '4.8 MB']);
+  });
+});
+
+describe('tags and folders', () => {
+  const file = (c: string, name: string, folder?: string): SoundFile => ({
+    ...sound('ir', c, name),
+    ...(folder !== undefined && { folder }),
+  });
+  const assets = listAssets({
+    ...EMPTY,
+    models: [{ ...plexi, folder: 'Amps/British' }],
+    sounds: [file('b', 'V30.wav', 'IRs'), file('c', 'Room.wav'), file('d', 'Old.wav', 'IRs 2')],
+    presets: [{ kind: 'rig', name: 'Mine', tags: ['Live', ' live', 'loud'] }],
+    lanes: [{ name: 'Lead', lane: {} }],
+    builtIn: {
+      rigs: [{ key: 'a', name: 'Clear', about: '', style: 'Clean' }],
+      lanes: [{ key: 'b', name: 'Wide', about: '' }],
+    },
+    rig: [{ kind: 'sample', id: id('e'), name: 'Lost.wav' }],
+    tags: new Map([
+      [`nam:${id('a')}`, ['Loud', 'Metal']],
+      [`ir:${id('b')}`, ['Metal']],
+      [`sample:${id('e')}`, ['Riff']],
+      ['lane:Lead', ['Loud']],
+      ['lane:klirr:b', ['Loud']],
+      ['preset:rig:Mine', ['Not from here']],
+    ]),
+  });
+  const names = (filter: Partial<AssetFilter>, held?: ReadonlySet<string>) =>
+    findAssets(assets, { ...ALL, ...filter }, held).map((a) => a.name);
+
+  it('are known of each asset, and a preset has its own', () => {
+    const tags = Object.fromEntries(assets.map((a) => [a.name, a.tags]));
+    expect(tags).toMatchObject({
+      Plexi: ['Loud', 'Metal'],
+      'V30.wav': ['Metal'],
+      'Room.wav': [],
+      'Lost.wav': ['Riff'],
+      Lead: ['Loud'],
+      Wide: ['Loud'],
+      Mine: ['Live', 'loud'],
+      Clear: ['Clean'],
+    });
+  });
+
+  it('filter, together with the rest', () => {
+    expect(names({ tags: ['loud'] })).toEqual(['Plexi', 'Mine', 'Lead', 'Wide']);
+    expect(names({ tags: ['Loud', 'Metal'] })).toEqual(['Plexi']);
+    expect(names({ tags: ['Loud'], kind: 'lane', text: 'wi' })).toEqual(['Wide']);
+    expect(names({ tags: [NO_TAG], kind: 'ir', place: 'here' })).toEqual(['Old.wav', 'Room.wav']);
+    // The search finds them, too.
+    expect(names({ text: 'metal' })).toEqual(['Plexi', 'V30.wav']);
+    expect(names({ text: 'british' })).toEqual(['Plexi']);
+  });
+
+  it('let what was just tagged stay', () => {
+    const held = new Set([`ir:${id('b')}`]);
+    expect(names({ tags: [NO_TAG], kind: 'ir', place: 'here' }, held)).toContain('V30.wav');
+    expect(names({ tags: [NO_TAG], kind: 'nam' }, held)).toEqual([]);
+  });
+
+  it('have the folders around them, and what is in those', () => {
+    expect(foldersOf(assets)).toEqual(['Amps', 'Amps/British', 'IRs', 'IRs 2']);
+    expect(names({ folder: 'Amps' })).toEqual(['Plexi']);
+    expect(names({ folder: 'IRs' })).toEqual(['V30.wav']);
+    expect(foldersOf([])).toEqual([]);
   });
 });

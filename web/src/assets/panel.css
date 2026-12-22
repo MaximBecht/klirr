@@ -16,13 +16,35 @@
 }
 .assets-head {
   display: flex;
-  flex-direction: column;
+  flex-flow: row wrap;
   gap: 8px;
   padding: 10px;
   border-bottom: 1px solid var(--border);
 }
-.assets-head > .device-select {
+.assets-head > * {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.assets-menus {
+  display: flex;
+  gap: 6px;
+}
+.assets-menus > .device-select {
+  flex: 1 1 0;
+  padding: 5px 22px 5px 8px;
+  background-position: right 8px center;
   font-size: var(--assets-text);
+}
+.assets-tag-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+/* Only where the menus are hidden. */
+.assets-head > .assets-filter {
+  display: none;
+  flex: none;
 }
 .assets-search {
   width: 100%;
@@ -72,6 +94,7 @@
 }
 
 .assets-list {
+  position: relative;
   flex: 1;
   min-height: 60px;
   overflow-y: auto;
@@ -81,12 +104,19 @@
   outline: 1px solid var(--amber);
   outline-offset: -1px;
 }
+.virtual-rows {
+  position: relative;
+}
 .assets-row {
+  position: absolute;
+  inset-inline: 0;
+  height: 2.65rem;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 9px;
   align-items: center;
+  align-content: center;
   column-gap: 10px;
-  padding: 4px 10px;
+  padding: 0 10px;
   cursor: pointer;
 }
 .assets-row[draggable='true'] {
@@ -97,6 +127,14 @@
 }
 .assets-row[aria-selected='true'] {
   background: #e8820a2b;
+}
+.virtual-ruler {
+  top: 0;
+  visibility: hidden;
+}
+/* Of several that are chosen, the one that the keys go on from. */
+.assets-list:focus .assets-row.is-active {
+  box-shadow: inset 2px 0 var(--amber);
 }
 .assets-row-name,
 .assets-row-about {
@@ -114,6 +152,17 @@
   font-family: var(--font-mono);
   font-size: var(--assets-label);
   color: var(--metal);
+}
+.assets-row-name > .icon {
+  width: 12px;
+  height: 12px;
+  margin-left: 6px;
+  fill: currentColor;
+  color: var(--amber-glow);
+  vertical-align: -1px;
+}
+.assets-row-tags {
+  color: var(--blue-glow);
 }
 .assets-row[aria-selected='true'] > .assets-row-about {
   color: var(--text);
@@ -149,7 +198,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  height: clamp(118px, 24%, 190px);
+  gap: 8px;
+  height: clamp(190px, 36%, 270px);
   padding: 10px;
   border-top: 1px solid var(--border);
   background: var(--bg3);
@@ -160,9 +210,14 @@
   text-align: center;
   color: var(--metal);
 }
-.assets-name {
-  display: block;
+.assets-title {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.assets-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -170,15 +225,50 @@
   font-weight: 600;
   color: var(--text-hi);
 }
+.assets-star,
+.assets-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--metal);
+  cursor: pointer;
+}
+.assets-star:hover,
+.assets-more:hover {
+  background: #ffffff14;
+  color: var(--text-hi);
+}
+.assets-star[aria-pressed='true'] {
+  color: var(--amber-glow);
+}
+.assets-star[aria-pressed='true'] > .icon {
+  fill: currentColor;
+}
+/* Only where the details are one line. */
+.assets-more {
+  display: none;
+}
+.assets-more > .icon {
+  transform: rotate(180deg);
+}
+.is-open .assets-more > .icon {
+  transform: none;
+}
+.assets-about {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
 .assets-facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 3px 10px;
-  flex: 1;
   align-content: start;
-  min-height: 0;
-  overflow-y: auto;
-  margin: 6px 0;
+  margin-top: 8px;
   font-size: var(--assets-text);
 }
 .assets-facts dt {
@@ -187,6 +277,79 @@
 .assets-facts dd {
   overflow-wrap: anywhere;
 }
+
+/* ── Tags ──────────────────────────────────────────────── */
+.assets-tags,
+.assets-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.assets-tag-chips:empty {
+  display: none;
+}
+.tag {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--blue-dim);
+  border-radius: 3px;
+  background: #2a7fff1f;
+  font-size: var(--assets-text);
+  line-height: 1.35;
+  color: var(--text-hi);
+}
+.tag-name,
+.tag-remove {
+  border: none;
+  background: none;
+}
+.tag-name {
+  overflow: hidden;
+  padding: 2px 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  margin-left: -5px;
+  color: var(--metal);
+}
+.tag-remove > .icon {
+  width: 11px;
+  height: 11px;
+}
+button.tag-name,
+.tag-remove {
+  cursor: pointer;
+}
+button.tag-name:hover,
+.tag-remove:hover {
+  background: #ffffff14;
+  color: #fff;
+}
+.assets-tag-input {
+  flex: 1 1 90px;
+  min-width: 90px;
+  max-width: 220px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: var(--assets-text);
+  line-height: 1.35;
+  color: var(--text-hi);
+}
+.assets-tag-input::placeholder {
+  color: var(--metal);
+}
+.assets-tag-input:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+
 .assets-buttons,
 .assets-foot {
   display: flex;
@@ -230,49 +393,66 @@
   color: var(--red-glow);
 }
 
-/* In a low panel, as with another one above it, the list gets the room. */
+/* Where there is less room, the list gets it: the menus open with a button. */
 .assets {
   container-type: size;
 }
+@container (max-height: 640px) {
+  .assets-head > .assets-search {
+    flex: 1 0 0;
+  }
+  .assets-head > .assets-filter {
+    display: inline-flex;
+  }
+  .is-filtered > .assets-filter {
+    border-color: var(--amber);
+    color: var(--amber-glow);
+  }
+  .assets-head:not(.is-filtering) > .assets-menus {
+    display: none;
+  }
+}
+/* In a low panel, as with another one above it, most of it is one line high. */
 @container (max-height: 340px) {
   .assets-head {
-    flex-flow: row wrap;
     gap: 6px;
     padding: 8px 10px;
   }
-  .assets-head > .assets-search {
-    flex: 3 0 0;
-    min-width: 0;
-  }
-  .assets-head > .device-select {
-    flex: 2 0 0;
-  }
-  .assets-head > .assets-tabs {
-    order: 1;
+  .assets-head > :is(.assets-tabs, .assets-tag-filter) {
     flex-wrap: nowrap;
-    width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
   }
-  /* One line: what it is, and what to do with it. */
-  .assets-details {
+  .assets-foot {
+    padding: 5px 10px;
+  }
+  /* What it is, and what to do with it. */
+  .assets:not(.is-open) > .assets-details {
     flex-direction: row;
     align-items: center;
-    gap: 8px;
     height: 38px;
     padding: 0 10px;
   }
-  .assets-details > .assets-name {
+  .assets:not(.is-open) > .assets-details > .assets-title {
     flex: 1;
+    min-width: 0;
   }
-  .assets-details > .assets-facts {
+  .assets:not(.is-open) > .assets-details > .assets-about {
     display: none;
   }
   .assets-details > .assets-buttons {
     flex-wrap: nowrap;
   }
-  .assets-foot {
-    padding: 5px 10px;
+  .assets-more {
+    display: grid;
+  }
+  /* All of it, in place of the list. */
+  .assets.is-open > :is(.assets-head, .assets-list, .assets-foot) {
+    display: none;
+  }
+  .assets.is-open > .assets-details {
+    flex: 1;
+    height: auto;
   }
 }

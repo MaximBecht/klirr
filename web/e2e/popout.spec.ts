@@ -180,7 +180,7 @@ test('the library works in a window of its own', async ({ app: page }) => {
   });
   await view.close();
   await expect(panel(page, 'Library')).toBeVisible();
-  await expect(panel(page, 'Library').getByRole('listbox').getByRole('option')).toHaveCount(23);
+  await expect(panel(page, 'Library').getByText('23 of 23')).toBeVisible();
   expect(
     await panel(page, 'Library')
       .getByRole('listbox')
