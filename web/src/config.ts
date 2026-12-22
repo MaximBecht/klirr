@@ -58,7 +58,9 @@ export interface DesktopConfig {
   rig?: unknown;
   /** The input level (dBu) the user's audio interface clips at; null if they have not said. */
   interfaceDbu?: unknown;
-  /** Whether the library is shown beside the rig. */
+  /** The panels beside the rig: where they are, how large, and which are open. */
+  layout?: unknown;
+  /** Whether the library is shown beside the rig, from before there was a `layout`. */
   libraryOpen?: unknown;
   /** Whether the tour of the rig canvas was taken, or skipped. */
   tourSeen?: unknown;

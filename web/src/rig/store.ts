@@ -1,12 +1,15 @@
 // The rig as it was left, and what its nodes' settings need, kept between visits: in the
 // window's storage, or in the desktop app's settings file.
 
+import { DEFAULT_LAYOUT, readLayout, setOpen, type DockLayout } from './dock-layout';
 import { graphFromDocument, graphToDocument, type Catalogue, type Graph } from '../graph';
 
 /** What is kept, by the name it has in the settings file, and its key in the storage. */
 const KEYS = {
   rig: 'klirr.rig.v1',
   interfaceDbu: 'klirr.interface-dbu',
+  layout: 'klirr.rig-layout',
+  /** From before the library was one of several panels; only read. */
   libraryOpen: 'klirr.library-open',
   tourSeen: 'klirr.tour-seen',
 } as const;
@@ -83,9 +86,14 @@ export function saveInterfaceDbu(store: RigStore, dbu: number | null): void {
   store.write('interfaceDbu', dbu);
 }
 
-/** Whether the library is shown beside the rig. */
-export function loadLibraryOpen(store: RigStore): boolean {
-  return store.read('libraryOpen') === true;
+/** The panels beside the canvas, as they were left. */
+export function loadLayout(store: RigStore): DockLayout {
+  const wasOpen = store.read('libraryOpen') === true;
+  return readLayout(store.read('layout'), setOpen(DEFAULT_LAYOUT, 'library', wasOpen));
+}
+
+export function saveLayout(store: RigStore, layout: DockLayout): void {
+  store.write('layout', layout);
 }
 
 /** Whether the tour was taken, or skipped. */
@@ -95,8 +103,4 @@ export function loadTourSeen(store: RigStore): boolean {
 
 export function saveTourSeen(store: RigStore): void {
   store.write('tourSeen', true);
-}
-
-export function saveLibraryOpen(store: RigStore, open: boolean): void {
-  store.write('libraryOpen', open);
 }

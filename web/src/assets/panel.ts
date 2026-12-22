@@ -1,4 +1,4 @@
-// The library beside the rig: everything there is to build rigs from, with a search, and what to
+// The library, a panel beside the rig: everything there is to build rigs from, with a search, and what to
 // do with it. Entries are dragged onto the canvas, or used where they fit best.
 
 import './panel.css';
@@ -73,7 +73,7 @@ const USE_NOTES: Readonly<Record<AssetKind, string>> = {
 };
 
 export class AssetPanel {
-  readonly element = el('section', 'assets');
+  readonly element = el('div', 'assets');
   private readonly search = el('input', 'assets-search');
   private readonly tabs = el('div', 'assets-tabs');
   private readonly placeMenu = el('select', 'device-select rig-select');
@@ -89,8 +89,6 @@ export class AssetPanel {
 
   constructor(private readonly on: AssetActions) {
     const { element, search, tabs, placeMenu, list, empty, details, count } = this;
-    element.setAttribute('aria-label', 'Library');
-
     search.type = 'search';
     search.placeholder = 'Search the library';
     search.setAttribute('aria-label', 'Search the library');

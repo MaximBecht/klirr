@@ -1,0 +1,189 @@
+/* The panels beside the canvas. */
+
+.rig-stage {
+  position: relative;
+  flex: 1 0 420px;
+  display: flex;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-platform='desktop'] .rig-stage {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.rig-view {
+  position: relative;
+  flex: 1 0 340px;
+  display: flex;
+  min-width: 0;
+}
+
+.rig-dock {
+  /* As high as the canvas, however much is in it. In a smaller window it gives way first. */
+  contain: size;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  background: var(--bg2);
+}
+.rig-dock[hidden],
+.rig-sash[hidden],
+.rig-drop[hidden] {
+  display: none;
+}
+
+/* ── A panel ───────────────────────────────────────────── */
+.rig-panel {
+  flex: 10 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 90px;
+}
+.rig-panel.is-dragged {
+  opacity: 0.5;
+}
+.rig-panel-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.is-dragged > .rig-panel-bar {
+  cursor: grabbing;
+}
+.rig-panel-title {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.rig-panel-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font-size: 0.78rem;
+  color: var(--metal);
+  cursor: pointer;
+}
+.rig-panel-button:hover {
+  background: #ffffff14;
+  color: var(--text-hi);
+}
+.rig-panel-content {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── The lines between them ────────────────────────────── */
+.rig-sash {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  background: var(--border-hi);
+  touch-action: none;
+}
+.rig-sash--upright {
+  width: 1px;
+  cursor: col-resize;
+}
+.rig-sash--level {
+  height: 1px;
+  cursor: row-resize;
+}
+/* Easier to grasp than it looks. */
+.rig-sash::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  background: var(--amber);
+  background-clip: content-box;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.rig-sash--upright::before {
+  inset-block: 0;
+  padding: 0 3px;
+}
+.rig-sash--level::before {
+  inset-inline: 0;
+  padding: 3px 0;
+}
+.rig-sash:is(:hover, :focus-visible, .is-dragged)::before {
+  opacity: 1;
+}
+.rig-sash:focus-visible {
+  outline: none;
+}
+
+/* Where a panel would go. */
+.rig-drop {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--amber);
+  background: #e8820a33;
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  letter-spacing: 0.14em;
+  color: var(--amber-glow);
+  pointer-events: none;
+}
+
+/* No room for both: a panel lies over the canvas. */
+@media (max-width: 900px) {
+  .rig-dock {
+    position: absolute;
+    inset-block: 0;
+    z-index: 2;
+    max-width: 100%;
+    box-shadow: 0 0 24px 8px #000a;
+  }
+  .rig-dock--left {
+    left: 0;
+  }
+  .rig-dock--right {
+    right: 0;
+  }
+  .rig-sash--upright {
+    display: none;
+  }
+}
+/* On a phone it comes from below, and the inspector leaves the nodes in view. */
+@media (max-width: 600px) {
+  .rig-dock {
+    inset: auto 0 0;
+    /* Over the width that it has beside the canvas. */
+    width: auto !important;
+    height: 100%;
+    border-top: 1px solid var(--amber);
+  }
+  .rig-dock[data-panels='inspector'] {
+    height: 55%;
+  }
+  .rig-panel-bar {
+    height: 38px;
+    cursor: default;
+  }
+  .rig-panel-button {
+    width: 38px;
+    height: 36px;
+    font-size: 0.9rem;
+  }
+  .rig-panel-move {
+    display: none;
+  }
+}

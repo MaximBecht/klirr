@@ -102,15 +102,23 @@
   .rig-toolbar .btn:not(.btn--icon, .rig-add) > .icon {
     display: none;
   }
+  /* Two rows: what opens something, with "Fit" at its end, and what is done with the rig. */
+  .rig-toolbar {
+    padding-inline: 12px;
+  }
+  .rig-toolbar > :nth-child(n + 4) {
+    order: 2;
+  }
+  .rig-toolbar > :last-child {
+    order: 1;
+    margin-left: auto;
+  }
+  .rig-toolbar > .rig-zoom {
+    display: none;
+  }
 }
 
 /* ── Canvas ────────────────────────────────────────────── */
-.rig-view {
-  position: relative;
-  flex: 1;
-  display: flex;
-  min-width: 0;
-}
 .rig-canvas {
   position: relative;
   flex: 1;
@@ -912,12 +920,10 @@
 /* ── Inspector ─────────────────────────────────────────── */
 .rig-inspector {
   display: flex;
-  align-items: center;
-  gap: 8px 14px;
-  min-height: 64px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  overflow-y: auto;
 }
 .rig-selected {
   display: flex;
@@ -975,8 +981,8 @@ input.rig-jack-name {
 }
 .rig-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-left: auto;
 }
 .rig-actions .btn.active {
   border-color: var(--blue);

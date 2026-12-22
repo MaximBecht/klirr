@@ -61,6 +61,7 @@ import {
   usesLostSample,
   withoutUnnamedIr,
 } from './catalogue';
+import { Dock } from './dock';
 import { RigEditor } from './editor';
 import { gestureBar } from './gestures';
 import { PresetGallery, type PresetCard } from './gallery';
@@ -73,11 +74,11 @@ import { PLAYER, Players, sampleOf } from './player';
 import { RigLink, type RigEngine } from './link';
 import {
   loadInterfaceDbu,
-  loadLibraryOpen,
+  loadLayout,
   loadRig,
   loadTourSeen,
   saveInterfaceDbu,
-  saveLibraryOpen,
+  saveLayout,
   saveRig,
   saveTourSeen,
   type RigStore,
@@ -194,6 +195,8 @@ export class Rig {
   /** The preset that was opened last, and the rig it was then. */
   private opened: { id: string; graph: Graph } | null = null;
   private readonly panel: AssetPanel;
+  /** The library and the inspector, beside the canvas. */
+  private readonly dock: Dock;
   /** What the panel shows, or would. */
   private assets: Asset[] = [];
   /** The last listing of the library: one waits for the other. */
@@ -374,20 +377,43 @@ export class Rig {
       },
     });
     this.panel = panel;
-    panel.element.hidden = !loadLibraryOpen(store);
-    const toggleLibrary = () => {
-      const open = panel.element.hidden !== false;
-      panel.element.hidden = !open;
-      libraryButton.setAttribute('aria-pressed', String(open));
-      saveLibraryOpen(store, open);
-      if (!open) return;
-      this.showLibrary();
-      panel.focus();
-    };
-    const libraryButton = toolButton('library', 'LIBRARY', toggleLibrary, {
-      title: 'NAM models, cabinets, samples, presets and lanes',
-    });
-    libraryButton.setAttribute('aria-pressed', String(!panel.element.hidden));
+    this.view.append(this.canvas.element);
+    const dock = new Dock(
+      this.view,
+      {
+        library: {
+          title: 'Library',
+          content: panel.element,
+          onShow: () => {
+            this.showLibrary();
+          },
+        },
+        inspector: { title: 'Inspector', content: inspector.element },
+      },
+      loadLayout(store),
+      (layout) => {
+        saveLayout(store, layout);
+      },
+    );
+    this.dock = dock;
+    const libraryButton = toolButton(
+      'library',
+      'LIBRARY',
+      () => {
+        if (dock.toggle('library')) panel.focus();
+      },
+      { title: 'NAM models, cabinets, samples, presets and lanes' },
+    );
+    dock.setToggle('library', libraryButton);
+    const inspectorButton = toolButton(
+      'inspector',
+      'INSPECTOR',
+      () => {
+        dock.toggle('inspector');
+      },
+      { title: 'The settings of what is selected, with exact values' },
+    );
+    dock.setToggle('inspector', inspectorButton);
 
     const iconOnly = true;
     const undo = toolButton(
@@ -459,6 +485,7 @@ export class Rig {
     toolbar.append(
       presets,
       libraryButton,
+      inspectorButton,
       add,
       tidy,
       undo,
@@ -520,13 +547,9 @@ export class Rig {
       });
       contextMenu.open(screen, label, groups, origin);
     };
-    const stage = el('div', 'rig-stage');
-    this.view.append(this.canvas.element);
-    stage.append(panel.element, this.view);
     this.element.append(
       toolbar,
-      stage,
-      inspector.element,
+      dock.element,
       gestureBar(),
       this.menu.element,
       jackMenu.element,
@@ -655,7 +678,7 @@ export class Rig {
 
   /** Brings the library up to date, if it is open. Call it when presets or lanes have changed. */
   showLibrary(): void {
-    if (this.panel.element.hidden) return;
+    if (!this.dock.isShown('library')) return;
     this.assets = listAssets({
       models: this.models,
       sounds: this.sounds,
@@ -688,7 +711,7 @@ export class Rig {
       const wasMissing = this.isMissingInRig(one);
       await this.listFiles();
       const { wanted } = opts;
-      if (!this.panel.element.hidden) this.panel.reveal(one);
+      if (this.dock.isShown('library')) this.panel.reveal(one);
       if (wanted && !added.some((a) => a.kind === wanted.kind && a.id === wanted.id)) {
         said.push(`Added to the library, but this is another file than ${wanted.name}.`);
       } else if (files.length > 1) {
@@ -731,7 +754,7 @@ export class Rig {
 
   /** Files that were dropped on the window. */
   dropFiles(files: readonly File[], e: MouseEvent): void {
-    if (e.target instanceof Element && e.target.closest('.assets')) {
+    if (e.target instanceof Element && e.target.closest('[data-panel="library"]')) {
       const { kind } = this.panel;
       const sound = kind === 'ir' || kind === 'sample' ? kind : undefined;
       void this.addFiles(files, { use: false, kind: sound });
