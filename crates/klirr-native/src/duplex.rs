@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use klirr_dsp::{CustomIr, Param};
-use klirr_rig::{Handle, Patch, Rig, TAP_BYTES};
+use klirr_rig::{Handle, Patch, Rig, TAP_BYTES, Tape};
 
 use crate::probe::{LoopbackProbe, ProbeResult};
 use crate::tone::TestTone;
@@ -51,6 +51,14 @@ pub enum Command {
         handle: Handle,
         /// The IR, prepared for the engine's sample rate.
         ir: Box<CustomIr>,
+    },
+    /// Swap in a sample player's recording (see [`klirr_rig::RigControl::set_recording`]). The box
+    /// comes back as [`Event::FreedTape`] holding the previous one.
+    Tape {
+        /// The sample player.
+        handle: Handle,
+        /// The recording, made ready for the engine's sample rate.
+        tape: Box<Option<Tape>>,
     },
     /// Fade the test tone in (true) or out (false); see [`crate::tone`].
     TestTone(bool),
@@ -95,6 +103,8 @@ pub enum Event {
     Probe(ProbeResult),
     /// An IR the engine no longer uses, for the main thread to free.
     Freed(Box<CustomIr>),
+    /// A recording a sample player no longer has, for the main thread to free.
+    FreedTape(Box<Option<Tape>>),
     /// Graphs a re-patch replaced, with the processors of removed nodes, to free.
     Retired(Box<Patch>),
 }
@@ -258,6 +268,10 @@ impl Processor {
                     // The ring is drained long before it could fill up; if it ever were full,
                     // the IR would be freed here, which is slow but harmless.
                     let _ = self.events.push(Event::Freed(ir));
+                }
+                Command::Tape { handle, mut tape } => {
+                    self.engine.swap_tape(handle, &mut tape);
+                    let _ = self.events.push(Event::FreedTape(tape));
                 }
                 Command::TestTone(on) => self.tone.set(on),
                 Command::Tuner { on, mute } => self.engine.set_tuner(on, mute),
@@ -645,6 +659,18 @@ mod tests {
         rig.render(128);
         // The previous (empty) IR comes back to be freed off the audio thread.
         assert!(matches!(rig.events.pop(), Ok(Event::Freed(_))));
+
+        let recording = klirr_rig::Recording::new(vec![0.1; 100], 1, SR as f32).unwrap();
+        let tape = Tape::new(std::sync::Arc::new(recording), SR as f32);
+        let (handle, _) = rig.processor.engine.executor_mut().find("player").unwrap();
+        let tape = Box::new(Some(tape));
+        rig.commands.push(Command::Tape { handle, tape }).unwrap();
+        rig.render(128);
+        // The player was empty.
+        let Ok(Event::FreedTape(before)) = rig.events.pop() else {
+            panic!("nothing came back");
+        };
+        assert!(before.is_none());
     }
 
     #[test]

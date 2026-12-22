@@ -32,7 +32,8 @@ fn gcd(a: usize, b: usize) -> usize {
 
 /// Reads a signal between its samples, at positions that advance by the fraction
 /// `step / denominator`.
-struct Reader {
+#[derive(Clone)]
+pub(crate) struct Reader {
     /// Samples on each side of the position that count.
     half: usize,
     /// `phases` filters of `2 · half` taps.
@@ -45,7 +46,25 @@ struct Reader {
     fraction: usize,
 }
 
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reader")
+            .field("step", &self.step)
+            .field("denominator", &self.denominator)
+            .field("index", &self.index)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Reader {
+    /// A reader of a signal at the rate `from` for output at the rate `to`, both in Hz, that starts
+    /// at the signal's first sample.
+    pub(crate) fn between(from: u32, to: u32) -> Self {
+        let (from, to) = (from as usize, to as usize);
+        let g = gcd(from, to);
+        Self::new(from / g, to / g)
+    }
+
     /// A reader of a signal at rate `from` for output at rate `to` (reduced by their common
     /// divisor).
     fn new(from: usize, to: usize) -> Self {
@@ -93,15 +112,49 @@ impl Reader {
     /// The value at the current position; moves on to the next.
     #[inline]
     fn read(&mut self, buffer: &[f32]) -> f32 {
+        let window = &buffer[self.index + 1 - self.half..][..2 * self.half];
+        let value = self.filter().iter().zip(window).map(|(f, x)| f * x).sum();
+        self.advance();
+        value
+    }
+
+    /// The filter for the current position.
+    #[inline]
+    fn filter(&self) -> &[f32] {
         let phase = self.fraction * self.phases / self.denominator;
         let taps = 2 * self.half;
-        let filter = &self.table[phase * taps..][..taps];
-        let window = &buffer[self.index + 1 - self.half..][..taps];
-        let value = filter.iter().zip(window).map(|(f, x)| f * x).sum();
+        &self.table[phase * taps..][..taps]
+    }
+
+    /// The value at the current position of a signal that `sample` has; it is also asked for
+    /// samples before the first and after the last.
+    #[inline]
+    pub(crate) fn interpolate(&self, sample: impl Fn(isize) -> f32) -> f32 {
+        let first = self.index as isize + 1 - self.half as isize;
+        self.filter()
+            .iter()
+            .zip(first..)
+            .map(|(f, i)| f * sample(i))
+            .sum()
+    }
+
+    /// Moves on to the next position, and returns the sample it is at or after.
+    #[inline]
+    pub(crate) fn advance(&mut self) -> usize {
         self.fraction += self.step;
         self.index += self.fraction / self.denominator;
         self.fraction %= self.denominator;
-        value
+        self.index
+    }
+
+    /// Goes back to the first sample.
+    pub(crate) fn rewind(&mut self) {
+        (self.index, self.fraction) = (0, 0);
+    }
+
+    /// Goes to another sample, as far after it as it was after the one before.
+    pub(crate) fn jump_to(&mut self, index: usize) {
+        self.index = index;
     }
 }
 

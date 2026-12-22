@@ -25,8 +25,9 @@ import {
   saveLane,
   storeLanes,
 } from '../presets';
-import { defaultRig, RIG_TYPES, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
+import { RIG_TYPES, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
+import { ampRig } from './fixtures.test-util';
 import { RigLink } from './link';
 
 const cat = rigCatalogue();
@@ -59,7 +60,7 @@ const group = (...ids: string[]): string => {
 const laneOf = (id: string) => editor.graph.nodes[id]?.lane;
 
 beforeEach(() => {
-  editor = new RigEditor(cat, defaultRig(cat, defaults()));
+  editor = new RigEditor(cat, ampRig(cat, defaults()));
   messages = [];
   editor.onMessage = (m) => messages.push(m);
 });
@@ -398,7 +399,7 @@ describe('the lane library', () => {
 
     const saved = findPreset(loadLanes(storage), 'front END');
     if (!saved) throw new Error();
-    const other = new RigEditor(cat, defaultRig(cat, defaults()));
+    const other = new RigEditor(cat, ampRig(cat, defaults()));
     const cable = Object.values(other.graph.cables).find((c) => c.from.id === 'cab');
     other.selectCable(cable?.id ?? '');
     expect(other.addStoredLane(saved.lane, { x: 0, y: 2000 })).toBe(true);

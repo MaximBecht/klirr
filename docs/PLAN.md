@@ -36,6 +36,7 @@ why. Update it when a decision changes.
 | Native audio backends | `cpal`: WASAPI shared + optional ASIO on Windows, Core Audio, ALSA/JACK. WASAPI exclusive through the `wasapi` crate (safe bindings, Windows only) |
 | Distribution (desktop) | GitHub Releases built by CI from a version tag; the site's download button links to the releases page |
 | Cabinet sound | Built-in cabinets generated in code (no third-party files) + load your own IR |
+| Samples to try the amp with | Riffs of our own, played by a string synthesiser in code (no third-party files) + load your own sound files |
 | Technical names | repo `klirr`, crate `klirr-dsp`, web package `klirr-web`, desktop app id `com.bechtstudio.klirr` |
 | Web address | `klirr.bechtstudio.com` (the app); product page on bechtstudio.com |
 | Bug reports | Email to support@bechtstudio.com from the Help panel; the report (system, audio setup, log) only with the user's consent, saved as a file to attach. No server |
@@ -143,8 +144,22 @@ Measured aliasing (1760 Hz sine at maximum gain, energy off the harmonics relati
 harmonics): clean −72 dB, crunch −68 dB, high gain −70 dB. Without oversampling, a comparable
 high-gain stage measures around −22 dB.
 
+The *sample player* sits after the input trim (it is not part of `klirr_dsp::Engine`): it adds a
+recording to the guitar, so that the amp can be heard before one is plugged in.
+
 ### 4.3 Web version
 
+- **A sample instead of a guitar.** Visitors press *Play sample* under the knobs and hear a riff
+  through the amp as it is set, or load a sound file of their own (any format the browser
+  decodes, up to 5 minutes; read locally, kept until the page is closed, brought to a peak of
+  −6 dBFS, about what a guitar gives). This starts the audio **without asking for the
+  microphone**: the worklet simply has no input. *Engage* opens the input while the sample plays
+  on. Bypass plays the sample dry. The riffs (`web/src/samples/`) are written for Klirr and
+  rendered when they are first played, in about 50 ms, by plucked strings after Karplus and
+  Strong; they last whole bars, and what still rings at the end goes on at the start, so they
+  loop without a seam. Real recordings can take their place in `library.ts`. A dropped `.wav` of
+  less than 3 seconds is an impulse response, anything else a sample. The desktop app's amp view
+  has no player.
 - The Rust core is compiled to `wasm32-unknown-unknown` (`crates/klirr-wasm`) and loaded into
   an `AudioWorklet`. Worklets cannot `fetch`, so the main thread fetches the module bytes and
   sends them to the worklet, which instantiates them. (Sending bytes rather than a compiled
@@ -296,6 +311,12 @@ input, it is still heard. Changing its channels would lose the loop, so that is 
 cleared. Loops are not saved: they are gone when the audio stops, the node is deleted or another
 rig is opened.
 
+The *Sample Player* plays a riff that comes with Klirr, or a sound file, along with whatever comes
+in. The default rig has one right after the Input, where a recording is heard like the guitar
+itself; further on it can play a backing track past the amp. It plays from the start to the end,
+once or round and round. Files are not saved: in a rig that is opened later without them, the
+player goes back to the first riff.
+
 Analyzers are nodes that show the signal at their place in the rig and pass it on unchanged.
 *Level* has the peak and the average in dB, and a graph of the last 10 seconds. *Spectrum* has
 how strong each frequency is, with the recent peaks held, the frequency and note under the
@@ -310,8 +331,8 @@ nothing.
 
 ### 4.7 Rig graph engine (`klirr-graph`, `klirr-rig`)
 
-The fixed chain of 4.2 is now the *default rig*: a graph `input → gate → amp → cab → delay →
-reverb → output` that hosts (wasm, desktop) run instead of `klirr_dsp::Engine`. The global
+The fixed chain of 4.2 is now the *default rig*: a graph `input → player → gate → amp → cab →
+delay → reverb → output` that hosts (wasm, desktop) run instead of `klirr_dsp::Engine`. The global
 parameters still drive it, by node id, so the current UI works unchanged. `Engine` stays as
 it was; a test checks that the default rig sounds the same (within float rounding: the amp
 node owns the master volume, which now comes before the cabinet instead of after it, so a
@@ -334,10 +355,10 @@ master glide starts one cabinet latency, 32 samples, earlier).
   stays put. Chunks end exactly at the bottom of the dip and all ramps tick
   per sample, so output stays independent of the host's block size.
 - **`klirr-rig`**: node types `input`, `gate`, `compressor`, `overdrive`, `fuzz`, `amp`, `cab`,
-  `chorus`, `phaser`, `tremolo`, `delay`, `reverb`, `eq`, `looper`, `split` (A/B-Y; `mode` 0 = A,
-  1 = B, 2 = both), `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and
+  `chorus`, `phaser`, `tremolo`, `delay`, `reverb`, `eq`, `looper`, `player` (Sample Player), `split`
+  (A/B-Y; `mode` 0 = A, 1 = B, 2 = both), `mix` (2–4 inputs), `lr_split` (stereo to left and right), `lr_join` (left and
   right to stereo), the analyzers `level`, `spectrum`, `stereo`, `compare` and `oscilloscope`,
-  `output`. Configuration (`stereo`, `channel`, `inputs`) changes a node's shape and rebuilds
+  `output`. Configuration (`stereo`, `channel`, `inputs`, `sample`) changes a node's shape and rebuilds
   it; parameters only change its sound. `catalogue_json()` exports the table for the web UI to
   mirror (`web/src/rig/catalogue.ts`; a Vitest test checks it against the real wasm). Amp and
   cabinet are mono.
@@ -365,6 +386,11 @@ master glide starts one cabinet latency, 32 samples, earlier).
   was played on after its end, so that the seam does not click. A node type can say that it holds
   sound (`holds_sound`): it is then run even when unplugged, and counts as an input when the nodes
   on a path are looked for. Its state goes to the window with the analyzers' packets.
+- **The sample player** (`klirr_dsp::player`) plays a recording of any sample rate through the
+  resampler of the NAM nodes. Its `sample` setting is a key; the host loads recordings under keys
+  (`klirr_recording_load`, `load_recording`), before or after the graph that names them. They are
+  shared, and swapped into running players like a custom IR, so the audio thread never allocates
+  or frees one. While the whole rig is bypassed, what the players play is added to the dry signal.
 - **NAM nodes** (`nam:<model id>`) are not in the catalogue: the types depend on the models the
   host has put into the rig's `ModelStore`. A model runs at its own sample rate, through a
   resampler (`klirr_dsp::resample`) if the device's differs. Amps are brought to a common
@@ -598,6 +624,7 @@ master glide starts one cabinet latency, 32 samples, earlier).
 - [x] First pedals of its own: overdrive, compressor, chorus, tremolo
 - [x] Phaser and fuzz pedals
 - [x] Looper: record, overdub, undo
+- [x] Sample player: riffs and sound files, in the default rig and in the web version's amp view
 - [ ] Keyboard shortcuts for nodes: a footswitch or an action, for hands that play
 - [ ] Loopers that play in time with each other: the first loop sets the length
 - [ ] Loops that are kept, and loaded from `.wav` files

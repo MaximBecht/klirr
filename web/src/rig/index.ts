@@ -20,6 +20,7 @@ import {
 } from '../graph';
 import { NAM_PREFIX, type ModelInfo, type ModelLibrary } from '../models/types';
 import { CABINET_CUSTOM } from '../params';
+import { SOUND_FILES, type Sample, type Samples } from '../samples/library';
 import { el } from '../ui/knob';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
@@ -30,19 +31,22 @@ import {
   namType,
   rigCatalogue,
   usesCustomIr,
+  usesLostSample,
   withoutCustomIr,
+  withoutLostSamples,
 } from './catalogue';
 import { RigEditor } from './editor';
 import { button, CATEGORY_NAMES, describe, hasCab, Inspector, type LaneLibrary } from './inspector';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
+import { PLAYER, Players, sampleOf } from './player';
 import { RigLink, type RigEngine } from './link';
 import { loadInterfaceDbu, loadRig, saveInterfaceDbu, saveRig, type RigStore } from './store';
 
 export { configRigStore, storageRigStore } from './store';
 
 export interface RigOptions {
-  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction'>;
+  engine: RigEngine & Pick<AmpEngine, 'onTaps' | 'sampleRate' | 'nodeAction' | 'running'>;
   /** Where the rig is kept between visits. */
   store: RigStore;
   /** The amp's settings, for the default rig. */
@@ -50,14 +54,15 @@ export interface RigOptions {
   say: (message: string, isError?: boolean) => void;
   lanes: LaneLibrary;
   models: ModelLibrary;
+  samples: Samples;
 }
 
 /**
  * How a preset opened: in full, without a NAM model it uses (which is not in the library),
- * without the custom impulse response it uses (none is loaded), or not at all, because there
- * is no usable rig in it.
+ * without the custom impulse response it uses (none is loaded), without a sound file that a
+ * sample player had, or not at all, because there is no usable rig in it.
  */
-export type Opened = 'ok' | 'no-model' | 'no-ir' | 'broken';
+export type Opened = 'ok' | 'no-model' | 'no-ir' | 'no-sample' | 'broken';
 
 const SAVE_MS = 300;
 
@@ -76,7 +81,12 @@ export class Rig {
   private readonly inspector: Inspector;
   private readonly link: RigLink;
   private readonly filePicker = el('input');
+  private readonly samples: Samples;
+  private readonly soundPicker = el('input');
+  /** The sample player that a sound file is chosen for. */
+  private soundFor = '';
   private readonly say: RigOptions['say'];
+  private readonly isRunning: () => boolean;
   /** Whether an impulse response is loaded. */
   private hasIr = false;
   /** Brings the view up to date with the editor and the saved lanes. */
@@ -86,22 +96,44 @@ export class Rig {
     const { engine, store, say } = opts;
     this.library = opts.lanes;
     this.modelLibrary = opts.models;
+    this.samples = opts.samples;
+    this.isRunning = () => engine.running;
     this.say = say;
     const stored = loadRig(store, this.cat);
     const editor = new RigEditor(
       this.cat,
-      withoutCustomIr(stored ?? defaultRig(this.cat, opts.params())),
+      withoutLostSamples(
+        withoutCustomIr(stored ?? defaultRig(this.cat, opts.params())),
+        this.hasSample,
+      ),
     );
     this.editor = editor;
     const analyzers = new Analyzers(() => engine.sampleRate());
     const loopers = new Loopers((node, action) => {
       engine.nodeAction(node, action);
     });
+    const players = new Players(this.samples, {
+      play: (node) => {
+        this.playSample(node);
+      },
+      stop: (node) => {
+        this.samples.stop(node);
+      },
+      choose: (node, key, playing) => {
+        editor.setConfig(node, 'sample', key);
+        if (playing) this.playSample(node);
+      },
+      open: (node) => {
+        this.soundFor = node;
+        this.soundPicker.click();
+      },
+    });
     engine.onTaps = (taps) => {
       analyzers.hear(taps);
       loopers.hear(taps);
+      players.hear(taps);
     };
-    this.canvas = new RigCanvas(editor, analyzers, loopers);
+    this.canvas = new RigCanvas(editor, analyzers, loopers, players);
     let interfaceDbu = loadInterfaceDbu(store);
     const inspector = new Inspector(
       editor,
@@ -194,6 +226,16 @@ export class Rig {
       picker.value = '';
       void this.addModels(files);
     });
+    const sounds = this.soundPicker;
+    sounds.type = 'file';
+    sounds.accept = SOUND_FILES;
+    sounds.hidden = true;
+    sounds.setAttribute('aria-label', 'Sound file');
+    sounds.addEventListener('change', () => {
+      const file = sounds.files?.[0];
+      sounds.value = '';
+      if (file) void this.addSound(file, this.soundFor);
+    });
     const jackMenu = new JackMenu();
     this.canvas.onJack = (lane, jack, screen, opener) => {
       const l = editor.graph.lanes[lane];
@@ -217,6 +259,7 @@ export class Rig {
       this.menu.element,
       jackMenu.element,
       picker,
+      sounds,
     );
 
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -240,6 +283,10 @@ export class Rig {
     };
     editor.onMessage = say;
     editor.adapt = (g) => {
+      if (usesLostSample(g, this.hasSample)) {
+        say('This plays a sound file that is not here: load it in the sample player.');
+        g = withoutLostSamples(g, this.hasSample);
+      }
       if (this.hasIr || !usesCustomIr(g)) return g;
       say('This uses a custom IR: load one in the Cabinet menu.');
       return withoutCustomIr(g);
@@ -349,6 +396,47 @@ export class Rig {
     this.editor.seal();
   }
 
+  // ── Samples ──────────────────────────────────────────────
+
+  private readonly hasSample = (key: string) => this.samples.find(key) !== undefined;
+
+  private playSample(node: string): void {
+    const n = this.editor.graph.nodes[node];
+    if (n?.type !== PLAYER) return;
+    this.samples.play(node, sampleOf(n)).catch((err: unknown) => {
+      this.say(`Could not play the sample: ${messageOf(err)}`, true);
+    });
+  }
+
+  /**
+   * Plays a sound file in the sample player `node`; or else in the selected one, the first, or a
+   * new one.
+   */
+  async addSound(file: File, node?: string): Promise<void> {
+    let sample: Sample;
+    try {
+      sample = await this.samples.addFile(file);
+    } catch (err) {
+      this.say(`Could not load ${file.name}: ${messageOf(err)}`, true);
+      return;
+    }
+    const { editor } = this;
+    const players = () => Object.values(editor.graph.nodes).filter((n) => n.type === PLAYER);
+    const before = players();
+    let player =
+      before.find((n) => n.id === node) ??
+      before.find((n) => editor.selection.nodes.has(n.id)) ??
+      before[0];
+    if (!player) {
+      editor.addNode(PLAYER, this.freeSpot());
+      player = players()[0];
+    }
+    if (!player) return;
+    editor.setConfig(player.id, 'sample', sample.key);
+    if (this.isRunning()) this.playSample(player.id);
+    this.say(`Sample loaded: ${sample.name}`);
+  }
+
   // ── Presets ──────────────────────────────────────────────
 
   /** The rig as a preset stores it; null if there is nothing in it. */
@@ -370,10 +458,11 @@ export class Rig {
   private open(g: Graph): Opened {
     if (Object.keys(g.nodes).length === 0) return 'broken';
     const lostIr = !this.hasIr && usesCustomIr(g);
-    this.editor.replace(lostIr ? withoutCustomIr(g) : g);
+    const lostSample = usesLostSample(g, this.hasSample);
+    this.editor.replace(withoutLostSamples(lostIr ? withoutCustomIr(g) : g, this.hasSample));
     this.canvas.fit();
     const lostModel = Object.values(g.nodes).some((n) => isNam(n.type) && isMissing(this.cat, n));
-    return lostModel ? 'no-model' : lostIr ? 'no-ir' : 'ok';
+    return lostModel ? 'no-model' : lostIr ? 'no-ir' : lostSample ? 'no-sample' : 'ok';
   }
 
   // ── The menu of nodes to add ─────────────────────────────

@@ -56,6 +56,7 @@ pub mod overdrive;
 pub mod oversample;
 mod params;
 pub mod phaser;
+pub mod player;
 pub mod resample;
 pub mod reverb;
 pub mod shaper;

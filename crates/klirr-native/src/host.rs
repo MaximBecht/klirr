@@ -11,7 +11,7 @@ use cpal::{
     BufferSize, Device, FromSample, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
 };
 use klirr_dsp::Param;
-use klirr_rig::{ModelStore, Rig, RigControl, TAP_BYTES};
+use klirr_rig::{ModelStore, Recording, Rig, RigControl, TAP_BYTES};
 
 use crate::duplex::{Command, Event, Processor, Stats, device_sample};
 use crate::probe::{self, Failure, Measurement, ProbeResult};
@@ -450,6 +450,27 @@ impl Duplex {
         Ok(())
     }
 
+    /// Loads a recording for the sample players whose `sample` setting is `key`, those of later
+    /// graphs included.
+    ///
+    /// # Errors
+    ///
+    /// If the audio thread is not taking commands.
+    pub fn load_recording(
+        &mut self,
+        key: &str,
+        recording: Arc<Recording>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.collect();
+        for (handle, tape) in self.control.set_recording(key, recording) {
+            let tape = Box::new(Some(tape));
+            self.commands
+                .push(Command::Tape { handle, tape })
+                .map_err(|_| "the audio is not running")?;
+        }
+        Ok(())
+    }
+
     /// Re-patches the running rig with a JSON graph description (see
     /// [`klirr_rig::RigControl::compile_json`]). The graph is compiled here; the audio thread
     /// dips the output for about 10 ms and swaps it in.
@@ -606,6 +627,7 @@ impl Duplex {
             match event {
                 Event::Probe(result) => self.probe_result = Some(result),
                 Event::Freed(ir) => drop(ir),
+                Event::FreedTape(tape) => drop(tape),
                 Event::Retired(patch) => drop(patch),
             }
         }

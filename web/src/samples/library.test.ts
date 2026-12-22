@@ -1,0 +1,148 @@
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { KlirrDsp, instantiate } from '../audio/dsp';
+import { parseTaps } from '../audio/taps';
+import { Samples } from './library';
+import { MAX_SECONDS, toSound, type Sound } from './sound';
+import { playerProgress, playerStatus, playerText } from './status';
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
+
+describe('samples', () => {
+  /** What the engine was told, in order. */
+  let told: string[];
+  let engine: {
+    running: boolean;
+    loadRecording: (key: string, sound: Sound) => Promise<void>;
+    nodeAction: (node: string, action: string) => void;
+  };
+  let samples: Samples;
+  const start = vi.fn<() => Promise<boolean>>();
+
+  beforeEach(() => {
+    told = [];
+    engine = {
+      running: false,
+      loadRecording: (key) => {
+        told.push(`load ${key}`);
+        return Promise.resolve();
+      },
+      nodeAction: (node, action) => {
+        told.push(`${node} ${action}`);
+      },
+    };
+    start.mockReset().mockImplementation(() => {
+      told.push('start');
+      engine.running = true;
+      return Promise.resolve(true);
+    });
+    samples = new Samples({ engine, start });
+  });
+
+  it('are found by their key, the first one also without', () => {
+    const [first, ...more] = samples.list();
+    expect(more.length).toBeGreaterThan(0);
+    expect(samples.find('')).toBe(first);
+    for (const s of samples.list()) expect(samples.find(s.key)).toBe(s);
+    expect(samples.find('nope')).toBeUndefined();
+  });
+
+  it('start the audio right in the click, then play', async () => {
+    const done = samples.play('p', '');
+    expect(told[0]).toBe('start');
+    await done;
+    expect(told).toEqual(['start', 'load ', 'p play']);
+  });
+
+  it('are loaded once, and fade out before another takes their place', async () => {
+    await samples.play('p', 'riff-blues', '');
+    await samples.play('p', 'riff-blues', '');
+    await samples.play('p', 'riff-heavy', '');
+    expect(told).toEqual([
+      ...['start', 'load ', 'p play'],
+      ...['p stop', 'p play'],
+      ...['p stop', 'load ', 'p play'],
+    ]);
+  });
+
+  it('do not play if the audio does not start, or the engine refuses them', async () => {
+    start.mockResolvedValue(false);
+    await samples.play('p', '');
+    expect(told).toEqual(['load ']);
+    engine.running = true;
+    engine.loadRecording = () => Promise.reject(new Error('no memory'));
+    await expect(samples.play('p', 'riff-blues')).rejects.toThrow('no memory');
+    // Another try is one.
+    await expect(samples.play('p', 'riff-blues')).rejects.toThrow('no memory');
+    expect(told).not.toContain('p play');
+  });
+});
+
+describe('sound files', () => {
+  const tone = (n: number, level: number) =>
+    Float32Array.from({ length: n }, (_, i) => level * Math.sin(i / 5));
+
+  it('are brought to the level of a guitar, but silence is not', () => {
+    const peak = (s: Sound) => s.samples.reduce((p, x) => Math.max(p, Math.abs(x)), 0);
+    expect(peak(toSound([tone(1000, 1)], 48000))).toBeCloseTo(0.5, 3);
+    expect(peak(toSound([tone(1000, 0.1)], 48000))).toBeCloseTo(0.5, 3);
+    expect(peak(toSound([tone(1000, 0.0001)], 48000))).toBeCloseTo(0.0016, 5);
+    expect(() => toSound([new Float32Array(10)], 48000)).toThrow(/silent/);
+  });
+
+  it('keep two channels only if they differ', () => {
+    const [a, b] = [tone(100, 0.5), tone(100, 0.25)];
+    expect(toSound([a, a.slice()], 44100)).toMatchObject({ channels: 1, sampleRate: 44100 });
+    const stereo = toSound([a, b, a], 44100);
+    expect(stereo.channels).toBe(2);
+    // All of the left, then all of the right, both raised by the same.
+    expect(stereo.samples).toHaveLength(200);
+    expect(stereo.samples[107]).toBeCloseTo((stereo.samples[7] ?? 0) / 2, 5);
+  });
+
+  it('must have sound in them, and not too much', () => {
+    expect(() => toSound([], 48000)).toThrow(/no sound/);
+    expect(() => toSound([new Float32Array(0)], 48000)).toThrow(/no sound/);
+    expect(() => toSound([new Float32Array(100 * MAX_SECONDS + 1)], 100)).toThrow(/5 minutes/);
+  });
+});
+
+describe('the player in the engine', () => {
+  it('plays with no input, and says where it is (run `npm run build:wasm` first)', async () => {
+    const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
+    const d = new KlirrDsp(await instantiate(wasm), 48000);
+    const run = (blocks: number) => {
+      let peak = 0;
+      for (let i = 0; i < blocks; i++) {
+        for (const x of d.process(undefined, 128)[0]) peak = Math.max(peak, Math.abs(x));
+      }
+      return peak;
+    };
+    const status = () => {
+      const taps = parseTaps(d.takeTaps() ?? new ArrayBuffer(0));
+      return playerStatus(taps.find((t) => t.node === 'player')?.channels[0]);
+    };
+    expect(status()).toBeNull();
+    const second = Float32Array.from({ length: 24000 }, (_, i) => 0.4 * Math.sin(i / 20));
+    const load = (channels: number) => d.loadRecording(utf8(''), second, channels, 24000);
+    expect(new TextDecoder().decode(load(3) ?? undefined)).toMatch(/mono nor stereo/);
+    expect(load(1)).toBeNull();
+    expect(run(100)).toBeLessThan(1e-3);
+    expect(status()).toEqual({ playing: false, position: 0, length: 1 });
+
+    expect(d.nodeAction(utf8('player'), utf8('play'))).toBe(true);
+    expect(run(375 / 3)).toBeGreaterThan(0.02);
+    expect(status()?.position).toBeCloseTo(1 / 3, 2);
+    expect(playerProgress(status())).toBeCloseTo(1 / 3, 2);
+    d.nodeAction(utf8('player'), utf8('stop'));
+    run(375);
+    expect(run(10)).toBeLessThan(1e-3);
+    expect(playerProgress(status())).toBe(0);
+  });
+
+  it('is shown in minutes and seconds', () => {
+    expect(playerText(null)).toBe('');
+    expect(playerText({ playing: true, position: 7.9, length: 65 })).toBe('0:07 / 1:05');
+    expect(playerText({ playing: false, position: 7.9, length: 65 })).toBe('0:00 / 1:05');
+  });
+});

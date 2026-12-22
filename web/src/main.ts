@@ -43,6 +43,7 @@ import {
 import { RecentMessages } from './report';
 import type { Opened, Rig } from './rig';
 import { rigEnabled } from './rig/flag';
+import { SOUND_FILES, Samples } from './samples/library';
 import { loadSettings, saveSettings } from './settings';
 import {
   PitchSmoother,
@@ -54,9 +55,11 @@ import {
   saveTunerPrefs,
   target,
 } from './tuner';
+import { wavSeconds } from './audio/wav';
 import * as fmt from './ui/format';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
+import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
 import { TunerView } from './ui/tuner-view';
 
@@ -436,6 +439,62 @@ bypassBtn.addEventListener('click', () => {
 });
 renderBypass();
 
+// ── Samples ────────────────────────────────────────────────
+/** Riffs and sound files, for the sample player of the amp or those of the rig. */
+const samples = new Samples({
+  engine,
+  start: async () => {
+    // Just to listen, nobody has to let the browser have the microphone.
+    await engage(false);
+    return engine.running;
+  },
+});
+/** The amp's own sample player. The rig canvas has it in the rig, the desktop app has none. */
+let sampleStrip: SampleStrip | null = null;
+if (!DESKTOP && !rigModule) {
+  const strip = new SampleStrip(
+    {
+      play: $('sample-play') as HTMLButtonElement,
+      menu: $('sample-select') as HTMLSelectElement,
+      bar: $('sample-bar'),
+      time: $('sample-time'),
+    },
+    samples,
+    say,
+  );
+  sampleStrip = strip;
+  engine.onTaps = (taps) => {
+    strip.hear(taps);
+  };
+  const file = $('sample-file') as HTMLInputElement;
+  file.accept = SOUND_FILES;
+  $('sample-load').addEventListener('click', () => {
+    file.click();
+  });
+  file.addEventListener('change', () => {
+    const chosen = file.files?.[0];
+    file.value = '';
+    if (chosen) void loadSample(chosen);
+  });
+} else {
+  document.getElementById('sample-section')?.remove();
+}
+
+/** Loads a sound file for the sample player, which plays it if audio runs. */
+async function loadSample(file: File): Promise<void> {
+  if (rig) {
+    await rig.addSound(file);
+    return;
+  }
+  try {
+    sampleStrip?.choose(await samples.addFile(file), engine.running);
+  } catch (err) {
+    say(`Could not load ${file.name}: ${err instanceof Error ? err.message : String(err)}`, true);
+    return;
+  }
+  say(`Sample loaded: ${file.name}`);
+}
+
 // ── Rig ────────────────────────────────────────────────────
 /** The NAM models: the browser's, or the folder of the desktop app. */
 async function openModels(): Promise<ModelLibrary> {
@@ -489,6 +548,7 @@ if (rigModule) {
   rig = new rigModule.Rig({
     engine,
     models: await openModels(),
+    samples,
     store: config
       ? rigModule.configRigStore(
           () => config ?? {},
@@ -517,7 +577,7 @@ if (rigModule) {
   });
   app.classList.add('has-rig');
   knobPanel.after(rig.element);
-  $('drop-what').textContent = 'DROP IMPULSE RESPONSE (.WAV) OR NAM MODEL (.NAM)';
+  $('drop-what').textContent = 'DROP NAM MODEL (.NAM), IMPULSE RESPONSE (.WAV) OR SOUND FILE';
   $('footer-hint').textContent =
     'Drag from jack to jack to patch · Right-click to add · Double-click a cable to unplug · Scroll to zoom · Shift-drag to select · Ctrl+G to group into a lane';
   $('preset-info').textContent =
@@ -588,7 +648,7 @@ function updateNotice(): void {
       `This input delivers ${channels === 1 ? 'one channel' : `${String(channels)} channels`} only, so input ${String(settings.inputChannel + 1)} is silent. Choose input 1.`,
     );
   }
-  if (engine.labelsNeedPermission && !engine.running && inputSelect.options.length <= 1) {
+  if (engine.labelsNeedPermission && !engine.hasInput && inputSelect.options.length <= 1) {
     notes.push('Device names appear once you engage and allow audio input.');
   }
   if (!engine.labelsNeedPermission && inputSelect.options.length <= 1) {
@@ -617,8 +677,8 @@ function clearAudioError(): void {
  * driver that is not there now would only fail to open. The browser opens the remembered
  * device, since it lists names only once audio input was allowed.
  */
-function startOptions(): StartOptions {
-  const options = { ...settings, params: [...settings.params] };
+function startOptions(input = true): StartOptions {
+  const options = { ...settings, input, params: [...settings.params] };
   options.inputChannel = Number(channelSelect.value);
   if (DESKTOP) {
     options.host = hostSelect.value;
@@ -655,7 +715,10 @@ inputSelect.addEventListener('change', () => {
   forgetMeasurement();
   engine
     .setInputDevice(inputSelect.value, settings.inputChannel)
-    .then(updateNotice)
+    .then(() => {
+      renderInput();
+      updateNotice();
+    })
     .catch((err: unknown) => {
       say(engine.describeError(err), true);
     });
@@ -978,7 +1041,6 @@ engine.onStateChange = (state) => {
   statusText.textContent =
     state === 'running' ? 'ACTIVE' : state === 'starting' ? 'WARMING UP' : 'OFFLINE';
   tube?.classList.toggle('is-on', state === 'running');
-  startBtn.disabled = state !== 'stopped';
   stopBtn.disabled = state === 'stopped';
   if (state === 'stopped') {
     inMeter.reset();
@@ -987,10 +1049,10 @@ engine.onStateChange = (state) => {
   }
   if (state !== 'running') measurement = null;
   dropouts = engine.dropouts();
-  latMeasureBtn.disabled = state !== 'running' || measuring;
   toneOn = false;
   renderTone();
-  renderTunerOff();
+  renderInput();
+  sampleStrip?.setState(state);
   updateLatency();
   if (native) {
     describeBuffer();
@@ -1019,19 +1081,30 @@ engine.onDeviceLost = (message) => {
   say(message, true);
 };
 
+/** Whether a guitar can be heard: audio may run without one, to play a sample. */
+const guitarOn = () => engine.running && engine.hasInput;
+
+/** What waits for the guitar: the buttons that connect it, and what listens to it. */
+function renderInput(): void {
+  startBtn.disabled = engineState === 'starting' || guitarOn();
+  latMeasureBtn.disabled = !guitarOn() || measuring;
+  renderTunerOff();
+}
+
 /**
  * Starts the audio. Call it from a click: the browser only lets audio start in one (the
  * context is created before the first await). Resolves once audio runs, or once it failed
- * (the error is shown in the audio settings).
+ * (the error is shown in the audio settings). Without `input`, only samples are heard until
+ * the guitar is connected.
  */
-function engage(): Promise<void> {
+function engage(input = true): Promise<void> {
   say('Starting…');
   return engine
-    .start(startOptions())
+    .start(startOptions(input))
     .then(async () => {
       if (!engine.running) return;
       clearAudioError();
-      say('Ready. Play!');
+      say(engine.hasInput ? 'Ready. Play!' : 'Playing a sample. ENGAGE connects your guitar.');
       reportBuffer();
       await refreshDevices();
     })
@@ -1041,8 +1114,26 @@ function engage(): Promise<void> {
       showAudioError(message);
     });
 }
+/** Opens the input while a sample plays on. */
+async function connectGuitar(): Promise<void> {
+  startBtn.disabled = true;
+  say('Connecting your guitar…');
+  try {
+    await engine.setInputDevice(settings.inputDeviceId, Number(channelSelect.value));
+    if (guitarOn()) {
+      clearAudioError();
+      say('Ready. Play!');
+    }
+  } catch (err) {
+    const message = engine.describeError(err);
+    say(message, true);
+    showAudioError(message);
+  }
+  renderInput();
+  await refreshDevices();
+}
 startBtn.addEventListener('click', () => {
-  void engage();
+  void (engine.running ? connectGuitar() : engage());
 });
 stopBtn.addEventListener('click', () => {
   void engine.stop().then(() => {
@@ -1125,8 +1216,10 @@ function renderTunerControls(): void {
   tunerMute.setAttribute('aria-pressed', String(tunerPrefs.mute));
 }
 function renderTunerOff(): void {
-  tunerOff.hidden = engineState === 'running';
-  tunerEngage.disabled = engineState !== 'stopped';
+  tunerOff.hidden = guitarOn();
+  $('tuner-off-why').textContent =
+    engineState === 'running' ? 'No guitar is connected' : 'Audio is off';
+  tunerEngage.disabled = engineState === 'starting';
   tunerEngage.textContent = engineState === 'starting' ? 'WARMING UP…' : '▶ ENGAGE';
   if (engineState !== 'running') tunerSmoother.reset();
 }
@@ -1258,7 +1351,7 @@ function updateLatency(): void {
     latMeasuredDetail.textContent = `Round trip ${ms(measurement.roundTripMs)} + engine, ${String(measurement.hits)} clicks agreed, ${plural(dropoutsAtMeasurement, 'dropout')} before it.${describeUnreported()}`;
   } else if (!measuring) {
     latMeasured.textContent = '—';
-    if (!engine.running) latMeasuredDetail.textContent = 'Engage, then measure.';
+    if (!guitarOn()) latMeasuredDetail.textContent = 'Engage, then measure.';
   }
 }
 
@@ -1295,6 +1388,7 @@ function updateDriverLine(): void {
     parts.push(...runningSetup());
     const count = dropouts?.count ?? 0;
     if (count > 0) parts.push(plural(count, 'dropout'));
+    if (!engine.hasInput) parts.push('no input');
     if (channelSilent) parts.push(`input ${String(settings.inputChannel + 1)} silent`);
     warning = count > 0 || channelSilent;
   } else if (engineState === 'starting') {
@@ -1356,7 +1450,7 @@ latMeasureBtn.addEventListener('click', () => {
     })
     .finally(() => {
       measuring = false;
-      latMeasureBtn.disabled = !engine.running;
+      latMeasureBtn.disabled = !guitarOn();
       updateLatency();
     });
 });
@@ -1395,6 +1489,16 @@ irFile.addEventListener('change', () => {
   if (file) void loadIr(file);
 });
 
+/** Impulse responses are short: a longer .wav is a recording to play, as is any other format. */
+const IR_SECONDS = 3;
+async function openDropped(file: File): Promise<void> {
+  if (!rig && !sampleStrip) return loadIr(file);
+  const isWav = /\.wav$/i.test(file.name);
+  // The header comes first, but other data may come before the sound.
+  const seconds = isWav ? wavSeconds(await file.arrayBuffer()) : null;
+  return isWav && (seconds ?? 0) < IR_SECONDS ? loadIr(file) : loadSample(file);
+}
+
 let dragDepth = 0;
 const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
 window.addEventListener('dragenter', (e) => {
@@ -1420,7 +1524,7 @@ window.addEventListener('drop', (e) => {
   const files = [...(e.dataTransfer?.files ?? [])];
   const models = rig ? files.filter((f) => /\.nam$/i.test(f.name)) : [];
   if (rig && models.length > 0) void rig.addModels(models);
-  else if (files[0]) void loadIr(files[0]);
+  else if (files[0]) void openDropped(files[0]);
 });
 
 // ── Presets ────────────────────────────────────────────────
@@ -1557,6 +1661,7 @@ presetSelect.addEventListener('change', () => {
     ok: '',
     'no-model': '. It uses a NAM model that is not here: load its file with ADD.',
     'no-ir': '. It uses a custom IR: load one in the Cabinet menu.',
+    'no-sample': '. It plays a sound file that is not here: load it in the sample player.',
   }[opened];
   say(`Preset loaded: ${name}${lacks}`);
 });
@@ -1611,6 +1716,7 @@ function audioReport(): [string, string][] {
   ];
   if (engine.running) {
     lines.push(['Running', runningSetup().join(', ') || 'not reported']);
+    if (!engine.hasInput) lines.push(['Input open', 'no, only samples play']);
     lines.push(['Input channels', String(engine.inputChannelCount())]);
   }
   const running = native?.runningBuffer();

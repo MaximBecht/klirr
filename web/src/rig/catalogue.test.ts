@@ -21,7 +21,9 @@ import {
   defaultRig,
   namType,
   rigCatalogue,
+  usesLostSample,
   withoutCustomIr,
+  withoutLostSamples,
 } from './catalogue';
 
 const wasm = readFileSync(new URL('../wasm/klirr.wasm', import.meta.url));
@@ -32,7 +34,7 @@ interface EngineType {
   type: string;
   label: string;
   category: string;
-  config: { key: string; default: boolean | number; min?: number; max?: number }[];
+  config: { key: string; default: boolean | number | string; min?: number; max?: number }[];
   ports: { id: string; direction: string; channels: number }[];
   params: {
     name: string;
@@ -163,8 +165,8 @@ describe('default rig', () => {
   it('is one chain from input to output, in two rows', () => {
     const g = defaultRig(cat, defaults());
     const flat = flatten(g, cat);
-    expect(flat.cables.map((c) => [c.from.node, c.to.node])).toHaveLength(6);
-    expect(liveNodes(g, cat).size).toBe(7);
+    expect(flat.cables.map((c) => [c.from.node, c.to.node])).toHaveLength(7);
+    expect(liveNodes(g, cat).size).toBe(8);
     const rows = new Set(Object.values(g.nodes).map((n) => n.y));
     expect(rows.size).toBeGreaterThanOrEqual(2);
     expect(g.nodes.delay?.y).toBeGreaterThan(g.nodes.amp?.y ?? Infinity);
@@ -210,6 +212,23 @@ describe('default rig', () => {
     params[P.Cabinet] = 3;
     const g = withoutCustomIr(defaultRig(cat, params));
     expect(g.nodes.cab?.params.cabinet).toBe(1);
+  });
+
+  it('takes a lost sound file out of its sample players', () => {
+    const g = defaultRig(cat, defaults());
+    const has = (key: string) => key === '' || key === 'riff';
+    const playing = (sample: string) => {
+      const player = g.nodes.player;
+      if (!player) throw new Error('no sample player');
+      const config = { ...player.config, sample };
+      return { ...g, nodes: { ...g.nodes, player: { ...player, config } } };
+    };
+    for (const there of [g, playing('riff')]) {
+      expect(usesLostSample(there, has)).toBe(false);
+      expect(withoutLostSamples(there, has)).toBe(there);
+    }
+    expect(usesLostSample(playing('file'), has)).toBe(true);
+    expect(withoutLostSamples(playing('file'), has).nodes.player?.config.sample).toBe('');
   });
 
   it('changes nodes of the running rig', async () => {

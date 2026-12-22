@@ -18,6 +18,15 @@ declare function registerProcessor(
   ctor: new (options: AudioWorkletNodeOptions) => AudioWorkletProcessor,
 ): void;
 
+/** What may arrive while the engine loads, to be done once it is ready. */
+const EARLY: ReadonlySet<ToWorklet['type']> = new Set([
+  'models',
+  'recording',
+  'rig',
+  'node-params',
+  'node-bypass',
+]);
+
 class KlirrProcessor extends AudioWorkletProcessor {
   private dsp: KlirrDsp | null = null;
   private inputChannel = 0;
@@ -44,7 +53,7 @@ class KlirrProcessor extends AudioWorkletProcessor {
   }
 
   private async onMessage(msg: ToWorklet): Promise<void> {
-    if (!this.dsp && ['models', 'rig', 'node-params', 'node-bypass'].includes(msg.type)) {
+    if (!this.dsp && EARLY.has(msg.type)) {
       this.early.push(msg);
       return;
     }
@@ -58,6 +67,9 @@ class KlirrProcessor extends AudioWorkletProcessor {
           });
           dsp.setTuner(this.tuner.on, this.tuner.mute);
           for (const m of msg.models) dsp.loadModel(m.id, m.prepared);
+          for (const r of msg.recordings) {
+            dsp.loadRecording(r.key, r.samples, r.channels, r.sampleRate);
+          }
           const refused = msg.rig && dsp.setTopology(msg.rig);
           if (refused) {
             this.post({ type: 'rig-refused', error: refused });
@@ -98,6 +110,12 @@ class KlirrProcessor extends AudioWorkletProcessor {
       case 'ir': {
         const code = this.dsp ? this.dsp.loadIr(msg.samples, msg.sampleRate) : 100;
         this.post({ type: 'ir-result', code });
+        break;
+      }
+      case 'recording': {
+        const error =
+          this.dsp?.loadRecording(msg.key, msg.samples, msg.channels, msg.sampleRate) ?? null;
+        this.post({ type: 'recording-result', error });
         break;
       }
       case 'tuner':

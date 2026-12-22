@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { wavSampleRate } from './wav';
+import { wavSampleRate, wavSeconds } from './wav';
 
 type Chunk = [id: string, length: number, fill?: (v: DataView, offset: number) => void];
 
@@ -43,5 +43,29 @@ describe('wavSampleRate', () => {
     const notWav = new TextEncoder().encode('ID3 this is not a wav file');
     expect(wavSampleRate(notWav.buffer)).toBeNull();
     expect(wavSampleRate(riff([['data', 4]]))).toBeNull();
+  });
+});
+
+describe('wavSeconds', () => {
+  const format: Chunk = [
+    'fmt ',
+    16,
+    (v, o) => {
+      v.setUint32(o + 4, 100, true);
+      v.setUint32(o + 8, 200, true); // bytes in a second
+    },
+  ];
+
+  it('goes by the data, also where its size was left open', () => {
+    expect(wavSeconds(riff([format, ['LIST', 3], ['data', 500]]))).toBe(2.5);
+    const open = riff([format, ['data', 500]]);
+    new DataView(open).setUint32(open.byteLength - 504, 0xffffffff, true);
+    expect(wavSeconds(open)).toBe(2.5);
+  });
+
+  it('returns null for what does not say', () => {
+    expect(wavSeconds(new ArrayBuffer(4))).toBeNull();
+    expect(wavSeconds(riff([format]))).toBeNull();
+    expect(wavSeconds(riff([['data', 4]]))).toBeNull();
   });
 });

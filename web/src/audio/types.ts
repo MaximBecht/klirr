@@ -3,6 +3,7 @@
 // the native audio host, over Tauri's IPC).
 
 import type { FlatGraph } from '../graph';
+import type { Sound } from '../samples/sound';
 import type { Meters } from './dsp';
 import type { Measurement } from './probe';
 import type { Tap } from './taps';
@@ -41,6 +42,11 @@ export interface StartOptions {
    * for the device's own.
    */
   rate: number | null;
+  /**
+   * Whether to open the input. Without one, only sample players are heard, and the browser need
+   * not ask for the microphone; `setInputDevice` opens it later. The desktop app always does.
+   */
+  input: boolean;
   params: number[];
 }
 
@@ -65,8 +71,8 @@ export interface Dropouts {
 export interface AmpEngine {
   onMeters: (m: Meters) => void;
   /**
-   * Called with what the rig's analyzer nodes heard, and the state of its loopers, about 30
-   * times a second.
+   * Called with what the rig's analyzer nodes heard, and the state of its loopers and sample
+   * players, about 30 times a second.
    */
   onTaps: (taps: Tap[]) => void;
   onStateChange: (s: EngineState) => void;
@@ -74,6 +80,8 @@ export interface AmpEngine {
   onDeviceLost: (message: string) => void;
 
   readonly running: boolean;
+  /** Whether the input is open: see `StartOptions.input`. */
+  readonly hasInput: boolean;
   /** Whether the output device can be chosen. */
   readonly canChooseOutput: boolean;
   /** Whether device names only appear once audio input has been allowed. */
@@ -146,6 +154,12 @@ export interface AmpEngine {
    * (it is loaded on the next start).
    */
   loadIr(name: string, bytes: ArrayBuffer): Promise<void>;
+
+  /**
+   * Loads a recording for the sample players whose `sample` setting is `key`, now and on every
+   * start. They stop, if they were playing the one it had before.
+   */
+  loadRecording(key: string, sound: Sound): Promise<void>;
 
   /** A message for the user explaining an error from this engine. */
   describeError(err: unknown): string;

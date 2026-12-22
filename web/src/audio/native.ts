@@ -5,6 +5,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type { DesktopConfig, LoadedConfig } from '../config';
 import type { FlatGraph } from '../graph';
 import type { NativeDiagnostics } from '../report';
+import type { Sound } from '../samples/sound';
 import { decodeIr } from './ir';
 import { NodeChanges } from './node-changes';
 import { parseTaps } from './taps';
@@ -138,6 +139,9 @@ export class NativeEngine implements AmpEngine {
   get running(): boolean {
     return this.state === 'running';
   }
+
+  /** The driver runs input and output together. */
+  readonly hasInput = true;
 
   /** The audio hosts (driver APIs) the native side can open, the default first. */
   static hosts(): Promise<HostInfo[]> {
@@ -418,6 +422,22 @@ export class NativeEngine implements AmpEngine {
       await invoke('load_ir', raw, { headers: { 'x-sample-rate': String(ir.sampleRate) } });
     } catch (err) {
       // Native errors arrive as plain strings; the UI shows an Error's message.
+      throw new Error(String(err), { cause: err });
+    }
+  }
+
+  async loadRecording(key: string, sound: Sound): Promise<void> {
+    // As raw bytes, as above.
+    const { samples } = sound;
+    const raw = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+    const headers = {
+      'x-key': key,
+      'x-channels': String(sound.channels),
+      'x-sample-rate': String(sound.sampleRate),
+    };
+    try {
+      await invoke('load_recording', raw, { headers });
+    } catch (err) {
       throw new Error(String(err), { cause: err });
     }
   }

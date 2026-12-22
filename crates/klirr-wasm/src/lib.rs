@@ -6,7 +6,7 @@
 //!
 //! Each WebAssembly instance holds exactly one rig (one instance per worklet), so the state
 //! lives in a module-level slot instead of behind a pointer handed to JavaScript. It starts
-//! as the default rig (`input → gate → amp → cab → delay → reverb → output`), which the
+//! as the default rig (`input → player → gate → amp → cab → delay → reverb → output`), which the
 //! global parameters below drive exactly like the fixed engine they replace.
 //!
 //! ## Protocol
@@ -76,15 +76,25 @@
 //! ### Analyzers
 //!
 //! 16. `klirr_take_taps()` collects what the analyzer nodes heard since the previous call, and the
-//!     state of loopers (call it about 30 times a second), leaves it at `klirr_taps_ptr()` and returns its length in bytes.
+//!     state of loopers and sample players (call it about 30 times a second), leaves it at `klirr_taps_ptr()` and returns its length in bytes.
 //!     The format is that of `klirr_rig::Rig::take_taps`. Real-time safe.
+//!
+//! ### Recordings
+//!
+//! 17. For the sample players: `klirr_recording_buffer(len)` returns the address to write `len`
+//!     samples to, all of the left channel and then, in stereo, all of the right; or null if there
+//!     is no memory for them. Then `klirr_recording_load(key_len, channels, sample_rate)` loads them
+//!     for the players whose `sample` setting is the key in the text buffer (the one in the default
+//!     rig has the empty key), now and later. Returns 0 on success, otherwise [`ERR_TEXT`],
+//!     [`ERR_RECORDING`] or [`ERR_NOT_INITIALISED`] with the reason as text. Allocates.
 //!
 //! Every function is a no-op (or returns 0 / null / NaN) before `klirr_init`.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use klirr_dsp::{IrError, Param};
-use klirr_rig::{Rig, RigControl, TAP_BYTES};
+use klirr_rig::{Recording, Rig, RigControl, TAP_BYTES};
 
 /// Largest block `klirr_process` accepts. Web Audio uses 128-sample render quanta today;
 /// the headroom covers configurable render sizes.
@@ -104,6 +114,7 @@ struct State {
     meters: [f32; METER_COUNT],
     taps: Vec<u8>,
     ir: Vec<f32>,
+    recording: Vec<f32>,
 }
 
 /// Text passed in and out (works before init).
@@ -143,6 +154,7 @@ pub extern "C" fn klirr_init(sample_rate: f32) -> u32 {
         meters: [0.0; METER_COUNT],
         taps: vec![0; TAP_BYTES],
         ir: Vec::new(),
+        recording: Vec::new(),
     };
     STATE.with(|s| *s.borrow_mut() = Some(state));
     1
@@ -326,15 +338,59 @@ pub extern "C" fn klirr_ir_load(ir_sample_rate: f32) -> u32 {
     })
 }
 
-/// Returned by [`klirr_ir_load`], [`klirr_set_topology`] and [`klirr_model_load`] before
-/// [`klirr_init`].
+/// Makes room for `len` samples of a recording and returns the address to write them to (null
+/// before init, for `len` = 0, or if there is not enough memory). **Allocates.**
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_recording_buffer(len: u32) -> *mut f32 {
+    if len == 0 {
+        return std::ptr::null_mut();
+    }
+    with_state(std::ptr::null_mut(), |s| {
+        s.recording = Vec::new();
+        if s.recording.try_reserve_exact(len as usize).is_err() {
+            return std::ptr::null_mut();
+        }
+        s.recording.resize(len as usize, 0.0);
+        s.recording.as_mut_ptr()
+    })
+}
+
+/// Loads the samples written to [`klirr_recording_buffer`] for the sample players that play the
+/// key in the first `key_len` bytes of the text buffer. Returns 0 on success, otherwise an error
+/// code with the reason left as text. **Allocates.**
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn klirr_recording_load(key_len: u32, channels: u32, sample_rate: f32) -> u32 {
+    let result = read_text(key_len, 0, |text| {
+        let (key, _) = text.ok_or_else(|| (ERR_TEXT, "the key is not UTF-8 text".to_owned()))?;
+        with_state(
+            Err((ERR_NOT_INITIALISED, "not initialised".to_owned())),
+            |s| {
+                let samples = std::mem::take(&mut s.recording);
+                let recording = Recording::new(samples, channels as usize, sample_rate)
+                    .map_err(|e| (ERR_RECORDING, e.to_string()))?;
+                s.rig
+                    .load_recording(&mut s.control, key, Arc::new(recording));
+                Ok(())
+            },
+        )
+    });
+    write_status(result)
+}
+
+/// Returned by [`klirr_ir_load`], [`klirr_set_topology`], [`klirr_model_load`] and
+/// [`klirr_recording_load`] before [`klirr_init`].
 pub const ERR_NOT_INITIALISED: u32 = 100;
-/// Returned by [`klirr_set_topology`] and [`klirr_model_load`] for text that is not UTF-8.
+/// Returned by [`klirr_set_topology`], [`klirr_model_load`] and [`klirr_recording_load`] for text
+/// that is not UTF-8.
 pub const ERR_TEXT: u32 = 101;
 /// Returned by [`klirr_set_topology`] for an invalid graph description.
 pub const ERR_GRAPH: u32 = 102;
 /// Returned by [`klirr_model_load`] for a model that cannot be played.
 pub const ERR_MODEL: u32 = 103;
+/// Returned by [`klirr_recording_load`] for samples that cannot be played.
+pub const ERR_RECORDING: u32 = 104;
 
 /// Makes room for `len` bytes of text and returns the address to write them to (null for
 /// `len` = 0). **Allocates.** Works before init.
@@ -816,6 +872,39 @@ mod tests {
         assert_eq!(klirr_node_action(4, 5), 0);
         put_text(&["nope", "press"]);
         assert_eq!(klirr_node_action(4, 5), 0);
+    }
+
+    #[test]
+    fn recordings_play_in_the_default_rig() {
+        put_text(&[""]);
+        assert!(klirr_recording_buffer(4).is_null());
+        assert_eq!(klirr_recording_load(0, 1, 48_000.0), ERR_NOT_INITIALISED);
+        assert_eq!(klirr_init(48_000.0), 1);
+        let tone: Vec<f32> = (0..9600).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();
+        let load = |key: &str, channels, rate| {
+            write(klirr_recording_buffer(tone.len() as u32), &tone);
+            put_text(&[key]);
+            klirr_recording_load(key.len() as u32, channels, rate)
+        };
+        let peak = || {
+            (0..100)
+                .flat_map(|_| run_block(0.0))
+                .fold(0.0_f32, |p, y| p.max(y.abs()))
+        };
+        assert_eq!(klirr_take_taps(), 0, "nothing in it");
+        assert_eq!(load("", 2, 44_100.0), 0);
+        assert!(peak() < 1e-3);
+        put_text(&["player", "play"]);
+        assert_eq!(klirr_node_action(6, 4), 1);
+        assert!(peak() > 0.05);
+        // The header, the id with its padding, three values.
+        assert_eq!(klirr_take_taps(), 12 + 8 + 3 * 4);
+
+        assert_eq!(load("another", 1, 48_000.0), 0);
+        assert!(peak() > 0.05, "that is not for this player");
+        assert_eq!(load("", 3, 48_000.0), ERR_RECORDING);
+        assert!(take_text().contains("stereo"));
+        assert!(peak() > 0.05, "it plays on");
     }
 
     #[test]

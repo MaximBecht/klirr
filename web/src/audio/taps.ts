@@ -1,5 +1,5 @@
 // What nodes have to show, on its way from the engine to the screen: what analyzers hear, and the
-// state of loopers.
+// state of loopers and sample players.
 
 /** What one node has to show: for an analyzer, what it heard since the last time. */
 export interface Tap {

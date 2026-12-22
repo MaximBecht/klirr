@@ -12,15 +12,9 @@ import {
 } from '../graph';
 import type { ModelInfo } from '../models/types';
 import { CABINET_CUSTOM, defaults, P } from '../params';
-import {
-  defaultRig,
-  nameOf,
-  namType,
-  rigCatalogue,
-  usesCustomIr,
-  withoutCustomIr,
-} from './catalogue';
+import { nameOf, namType, rigCatalogue, usesCustomIr, withoutCustomIr } from './catalogue';
 import { RigEditor } from './editor';
+import { ampRig } from './fixtures.test-util';
 import { rigEnabled } from './flag';
 import { RigLink, type RigEngine, type RigLinkOptions } from './link';
 import {
@@ -45,7 +39,7 @@ const cableBetween = (a: string, b: string) =>
   Object.values(editor.graph.cables).find((c) => c.from.id === a && c.to.id === b)?.id ?? '';
 
 beforeEach(() => {
-  editor = new RigEditor(cat, defaultRig(cat, defaults()));
+  editor = new RigEditor(cat, ampRig(cat, defaults()));
   messages = [];
   editor.onMessage = (m) => messages.push(m);
 });
@@ -255,7 +249,7 @@ describe('copy and paste', () => {
   it('pastes into another rig with fresh ids and the cables between', () => {
     editor.selectItems(['delay', 'reverb']);
     const text = editor.copy() ?? '';
-    const other = new RigEditor(cat, defaultRig(cat, defaults()));
+    const other = new RigEditor(cat, ampRig(cat, defaults()));
     expect(other.paste(text, { x: 0, y: 800 })).toBe(true);
     expect(Object.keys(other.graph.nodes)).toHaveLength(9);
     expect(Object.keys(other.graph.cables)).toHaveLength(7);
@@ -372,7 +366,7 @@ describe('link to the engine', () => {
     link.update(editor.graph);
     const loud = defaults();
     loud[P.Gain] = 0.9;
-    editor.replace(defaultRig(cat, loud));
+    editor.replace(ampRig(cat, loud));
     link.update(editor.graph);
     expect(engine.setRig).toHaveBeenCalledTimes(1);
     expect(engine.setNodeParam.mock.calls).toEqual([['amp', 'gain', expect.closeTo(0.9)]]);

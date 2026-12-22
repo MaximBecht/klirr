@@ -1,12 +1,12 @@
 //! # klirr-rig
 //!
 //! The rig of **Klirr**: the factory node catalogue (input, amp, cabinet, pedals, splitter,
-//! mixer, looper, analyzers, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
+//! mixer, looper, sample player, analyzers, output) built from the `klirr-dsp` stages, run by the generic `klirr-graph`
 //! executor.
 //!
 //! - [`Rig`] lives on the audio thread. It starts with the default rig,
-//!   `input → gate → amp → cab → delay → reverb → output`, which sounds like the fixed chain
-//!   of [`klirr_dsp::Engine`], and still takes the engine's global [`Param`]s, so a host can
+//!   `input → player → gate → amp → cab → delay → reverb → output`, which sounds like the fixed
+//!   chain of [`klirr_dsp::Engine`] while the sample player is silent, and still takes the engine's global [`Param`]s, so a host can
 //!   swap one for the other. It adds what belongs to the whole rig: the bypass switch, the
 //!   tuner's mute, the meters and the final clamp.
 //! - [`RigControl`] lives off the audio thread. It compiles graph descriptions (the JSON the
@@ -50,15 +50,20 @@ mod catalogue;
 mod looper;
 mod models;
 mod nodes;
+mod player;
 mod taps;
 
-use catalogue::SharedIr;
+use std::sync::Arc;
+
+use catalogue::{SharedIr, sample_key};
+use player::Recordings;
 use taps::write_packet;
 
 pub use catalogue::{
     Category, ConfigDef, LOOPER_ACTIONS, MAX_DEVICE_CHANNEL, MIX_INPUTS, MIX_LEVELS, MIX_PANS,
-    NodeKind, RigFactory, Shape, catalogue_json, node_type_json,
+    NodeKind, PLAYER_ACTIONS, RigFactory, Shape, catalogue_json, node_type_json,
 };
+pub use klirr_dsp::player::{Recording, RecordingError, Tape};
 pub use klirr_dsp::{Meters, Param};
 pub use klirr_graph::{Description, GraphError, Handle, Patch};
 pub use klirr_nam::Model;
@@ -70,6 +75,7 @@ pub use nodes::{
     AmpNode, CabNode, DelayNode, EqNode, GateNode, InputNode, MixNode, NamNode, OutputNode,
     ReverbNode, SafetyLimiter, SplitNode,
 };
+pub use player::PlayerNode;
 pub use taps::{AnalyzerNode, TAP_BYTES};
 
 use klirr_dsp::cabinet::{CustomIr, IrError, prepare_custom_ir};
@@ -83,8 +89,9 @@ use klirr_graph::{
 const BYPASS_FADE_MS: f32 = 10.0;
 
 /// The nodes of the default rig, in signal order: (id, type).
-pub const DEFAULT_CHAIN: [(&str, NodeKind); 7] = [
+pub const DEFAULT_CHAIN: [(&str, NodeKind); 8] = [
     ("input", NodeKind::Input),
+    ("player", NodeKind::Player),
     ("gate", NodeKind::Gate),
     ("amp", NodeKind::Amp),
     ("cab", NodeKind::Cab),
@@ -158,6 +165,7 @@ pub struct RigControl {
     description: Description,
     custom_ir: SharedIr,
     models: ModelStore,
+    recordings: Recordings,
 }
 
 impl RigControl {
@@ -167,11 +175,13 @@ impl RigControl {
         let factory = RigFactory::default();
         let custom_ir = factory.custom_ir.clone();
         let models = factory.models.clone();
+        let recordings = factory.recordings.clone();
         Self {
             patcher: Patcher::new(Box::new(factory), sample_rate),
             description: Description::default(),
             custom_ir,
             models,
+            recordings,
         }
     }
 
@@ -268,10 +278,25 @@ impl RigControl {
             .map(|handle| Ok((handle, CustomIr::new(samples, ir_sample_rate, sample_rate)?)))
             .collect()
     }
+
+    /// Loads a recording for every sample player whose `sample` setting is `key` (the default
+    /// rig's is empty): players built from now on have it, and the result holds one for each there
+    /// is, for [`Rig::swap_tape`]. Allocates.
+    pub fn set_recording(&mut self, key: &str, recording: Arc<Recording>) -> Vec<(Handle, Tape)> {
+        self.recordings.insert(key, recording.clone());
+        let sample_rate = self.patcher.sample_rate();
+        self.description
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == NodeKind::Player.key() && sample_key(&n.config) == key)
+            .filter_map(|n| self.patcher.handle(&n.id))
+            .map(|handle| (handle, Tape::new(recording.clone(), sample_rate)))
+            .collect()
+    }
 }
 
-/// The audio-thread half: runs the rig graph. Everything but the constructors and
-/// [`Rig::load_custom_ir`] is real-time safe.
+/// The audio-thread half: runs the rig graph. Everything but the constructors,
+/// [`Rig::load_custom_ir`] and [`Rig::load_recording`] is real-time safe.
 pub struct Rig {
     sample_rate: f32,
     executor: Executor,
@@ -284,6 +309,8 @@ pub struct Rig {
     output_peak: f32,
     generation: u64,
     scratch: Vec<f32>,
+    /// What the sample players play in this block, for when the rig is bypassed.
+    dry: Vec<[f32; 2]>,
 }
 
 impl std::fmt::Debug for Rig {
@@ -351,6 +378,7 @@ impl Rig {
             output_peak: 0.0,
             generation: 0,
             scratch: vec![0.0; klirr_graph::BLOCK],
+            dry: vec![[0.0; 2]; player::DRY_FRAMES],
         };
         rig.reset();
         (rig, control)
@@ -494,6 +522,29 @@ impl Rig {
             .is_some_and(|cab| cab.swap_custom_ir(ir))
     }
 
+    /// Loads a recording into the sample players that play `key`, those that `control` (this rig's
+    /// own) compiles later included. They stop. **Allocates**: call outside the audio callback.
+    pub fn load_recording(
+        &mut self,
+        control: &mut RigControl,
+        key: &str,
+        recording: Arc<Recording>,
+    ) {
+        for (handle, tape) in control.set_recording(key, recording) {
+            self.swap_tape(handle, &mut Some(tape));
+        }
+    }
+
+    /// Exchanges a sample player's recording with `tape` (from [`RigControl::set_recording`]), and
+    /// stops it; afterwards `tape` holds the previous one. Real-time safe. False, and nothing
+    /// changes, if `tape` was made for another sample rate or the node is no sample player.
+    pub fn swap_tape(&mut self, handle: Handle, tape: &mut Option<Tape>) -> bool {
+        self.executor
+            .node_mut(handle)
+            .and_then(|p| downcast_mut::<PlayerNode>(p))
+            .is_some_and(|player| player.swap_tape(tape))
+    }
+
     /// Clears all audio state, applies a waiting patch and finishes every fade.
     pub fn reset(&mut self) {
         self.executor.reset();
@@ -560,7 +611,8 @@ impl Rig {
     /// and zeros up to a multiple of 4 bytes, and the samples as `f32`s, channel by channel. An
     /// analyzer with two inputs has the channels of the first, then as many of the second.
     ///
-    /// A looper always has a packet: one channel, with the values of [`LooperNode::status`].
+    /// A looper always has a packet: one channel, with the values of [`LooperNode::status`]. So has
+    /// a sample player with a recording in it, with those of [`PlayerNode::status`].
     pub fn take_taps(&mut self, out: &mut [u8]) -> usize {
         let mut len = 0;
         for (id, _, p) in self.executor.nodes_mut() {
@@ -568,6 +620,9 @@ impl Rig {
                 len += analyzer.take(id, &mut out[len..]);
             } else if let Some(looper) = downcast_ref::<LooperNode>(p) {
                 let status = looper.status();
+                len += write_packet(id, 1, status.len(), status.into_iter(), &mut out[len..]);
+            } else if let Some(status) = downcast_ref::<PlayerNode>(p).and_then(PlayerNode::status)
+            {
                 len += write_packet(id, 1, status.len(), status.into_iter(), &mut out[len..]);
             }
         }
@@ -592,8 +647,8 @@ impl Rig {
 
     /// Processes one block of every device channel: `inputs` one slice per input channel,
     /// `outputs` one per output channel; the block is as long as the shortest slice. With the
-    /// rig bypassed, output channel `c` plays input channel `c` (or the first). Real-time
-    /// safe.
+    /// rig bypassed, output channel `c` plays input channel `c` (or the first), and with it what
+    /// the sample players play (in blocks of up to 2048 frames). Real-time safe.
     pub fn process_channels(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]]) {
         self.executor.process(inputs, outputs);
         self.sync_graph();
@@ -603,13 +658,26 @@ impl Rig {
             .chain(inputs.iter().map(|i| i.len()))
             .min()
             .unwrap_or(0);
+        self.dry.fill([0.0; 2]);
+        for (_, _, p) in self.executor.nodes_mut() {
+            if let Some(player) = downcast_mut::<PlayerNode>(p) {
+                player.take_dry(&mut self.dry);
+            }
+        }
+        let mono = outputs.len() == 1;
         for i in 0..frames {
             let b = self.bypass.tick();
+            let [left, right] = self.dry.get(i).copied().unwrap_or_default();
             let mute = self.tuner_mute.tick();
             let mut broken = false;
             for (c, out) in outputs.iter_mut().enumerate() {
                 let x = inputs.get(c).or(inputs.first()).map_or(0.0, |s| s[i]);
                 let x = if x.is_finite() { x } else { 0.0 };
+                let x = x + match c % 2 {
+                    _ if mono => 0.5 * (left + right),
+                    0 => left,
+                    _ => right,
+                };
                 let y = ((out[i] * (1.0 - b) + x * b) * mute).clamp(-1.0, 1.0);
                 if y.is_finite() {
                     out[i] = y;

@@ -5,11 +5,13 @@ import wasmUrl from '../wasm/klirr.wasm?url';
 import workletUrl from './worklet.ts?worker&url';
 import type { FlatGraph } from '../graph';
 import { NAM_PREFIX } from '../models/types';
+import type { Sound } from '../samples/sound';
 import { IR_ERRORS, type Utf8 } from './dsp';
 import {
   PROCESSOR_NAME,
   type FromWorklet,
   type PreparedModel,
+  type Recording,
   type ToWorklet,
   type TunerState,
 } from './messages';
@@ -96,6 +98,9 @@ export class AudioEngine implements AmpEngine {
   /** Those the worklet has. */
   private readonly sentModels = new Set<string>();
   private ir: Ir | null = null;
+  /** The recordings for sample players, by key. */
+  private readonly recordings = new Map<string, Sound>();
+  private recordingWaiters: ((error: Utf8 | null) => void)[] = [];
   private tuner: TunerState = { on: false, mute: false };
   private irWaiters: ((code: number) => void)[] = [];
   private abortStart: (() => void) | null = null;
@@ -105,6 +110,10 @@ export class AudioEngine implements AmpEngine {
 
   get running(): boolean {
     return this.state === 'running';
+  }
+
+  get hasInput(): boolean {
+    return this.stream !== null;
   }
 
   /** Lists audio devices. Labels are empty until the user has allowed microphone access. */
@@ -142,11 +151,9 @@ export class AudioEngine implements AmpEngine {
     try {
       const setup = Promise.all([loadWasm(), ctx.audioWorklet.addModule(workletUrl)]);
       setup.catch(() => undefined); // awaited below; avoid an unhandled rejection meanwhile
-      const stream = await openInput(opts.inputDeviceId);
+      const stream = opts.input ? await openInput(opts.inputDeviceId) : null;
       if (cancelled()) {
-        stream.getTracks().forEach((t) => {
-          t.stop();
-        });
+        if (stream) closeInput(stream);
         return;
       }
       this.stream = stream;
@@ -182,6 +189,7 @@ export class AudioEngine implements AmpEngine {
         };
       });
       const copy = wasm.slice(0);
+      const recordings = [...this.recordings].map(([key, sound]) => toRecording(key, sound));
       this.sentModels.clear();
       this.post(
         {
@@ -191,15 +199,16 @@ export class AudioEngine implements AmpEngine {
           inputChannel: opts.inputChannel,
           tuner: this.tuner,
           models: this.rig ? this.unsentModels(this.rig) : [],
+          recordings,
           rig: this.rig && utf8(JSON.stringify(this.rig)),
         },
-        [copy],
+        [copy, ...recordings.map((r) => r.samples.buffer)],
       );
       await ready;
       this.abortStart = null;
       if (cancelled()) return;
 
-      this.connectInput(stream);
+      if (stream) this.connectInput(stream);
       this.amp = new GainNode(ctx);
       node.connect(this.amp).connect(ctx.destination);
       if (opts.outputDeviceId) await this.setOutputDevice(opts.outputDeviceId);
@@ -228,15 +237,13 @@ export class AudioEngine implements AmpEngine {
     this.tone?.gain.disconnect();
     this.amp = this.tone = null;
     if (this.node) this.node.port.onmessage = null;
-    this.stream?.getTracks().forEach((t) => {
-      t.onended = null;
-      t.stop();
-    });
+    if (this.stream) closeInput(this.stream);
     const ctx = this.ctx;
     this.ctx = this.node = this.source = this.stream = null;
     for (const w of this.irWaiters.splice(0)) w(100);
     // Kept for the next start.
     for (const w of this.rigWaiters.splice(0)) w(null);
+    for (const w of this.recordingWaiters.splice(0)) w(null);
     this.measureWaiter?.({ ok: false, reason: 'stopped' });
     this.measureWaiter = null;
     this.abortStart?.();
@@ -355,15 +362,17 @@ export class AudioEngine implements AmpEngine {
     return Promise.resolve();
   }
 
-  /** Switches the input device while running. */
+  /** Switches the input device while running, or opens the first one. */
   async setInputDevice(deviceId: string, channel: number): Promise<void> {
-    if (!this.ctx || this.state !== 'running') return;
+    const ctx = this.ctx;
+    if (!ctx || this.state !== 'running') return;
     void this.setInputChannel(channel);
     const stream = await openInput(deviceId);
-    this.stream?.getTracks().forEach((t) => {
-      t.onended = null;
-      t.stop();
-    });
+    if (this.ctx !== ctx) {
+      closeInput(stream); // audio stopped while the browser asked
+      return;
+    }
+    if (this.stream) closeInput(this.stream);
     this.stream = stream;
     this.connectInput(stream);
   }
@@ -442,6 +451,17 @@ export class AudioEngine implements AmpEngine {
     this.ir = ir;
   }
 
+  async loadRecording(key: string, sound: Sound): Promise<void> {
+    if (this.node) {
+      const result = new Promise<Utf8 | null>((resolve) => this.recordingWaiters.push(resolve));
+      const recording = toRecording(key, sound);
+      this.post({ type: 'recording', ...recording }, [recording.samples.buffer]);
+      const error = await result;
+      if (error) throw new Error(new TextDecoder().decode(error));
+    }
+    this.recordings.set(key, sound);
+  }
+
   private sendIr(ir: Ir): Promise<number> {
     const samples = ir.samples.slice();
     const result = new Promise<number>((resolve) => this.irWaiters.push(resolve));
@@ -467,6 +487,7 @@ export class AudioEngine implements AmpEngine {
     if (msg.type === 'meters') this.onMeters(msg);
     else if (msg.type === 'taps') this.onTaps(parseTaps(msg.data));
     else if (msg.type === 'ir-result') this.irWaiters.shift()?.(msg.code);
+    else if (msg.type === 'recording-result') this.recordingWaiters.shift()?.(msg.error);
     else if (msg.type === 'rig-result') this.rigWaiters.shift()?.(msg.error);
     else if (msg.type === 'latency') this.latencySamples = msg.samples;
     else if (msg.type === 'latency-result' && this.ctx) {
@@ -501,6 +522,21 @@ export class AudioEngine implements AmpEngine {
 
 function utf8(text: string): Utf8 {
   return new TextEncoder().encode(text);
+}
+
+/** A copy of a sound for the worklet, which keeps it. */
+function toRecording(
+  key: string,
+  sound: Sound,
+): Recording & { samples: Float32Array<ArrayBuffer> } {
+  return { ...sound, key: utf8(key), samples: sound.samples.slice() };
+}
+
+function closeInput(stream: MediaStream): void {
+  for (const t of stream.getTracks()) {
+    t.onended = null;
+    t.stop();
+  }
 }
 
 /** Opens an input with all voice processing off: a guitar is not a phone call. */

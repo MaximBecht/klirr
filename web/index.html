@@ -174,9 +174,32 @@
 
       <section class="knob-panel" id="knobs" aria-label="Controls"></section>
 
+      <section class="sample-section" id="sample-section" aria-label="Sample player" data-web>
+        <div class="section-label">NO GUITAR AT HAND?</div>
+        <button type="button" class="btn" id="sample-play">▶ PLAY SAMPLE</button>
+        <select class="device-select" id="sample-select" aria-label="Sample"></select>
+        <div class="sample-track" aria-hidden="true">
+          <div class="sample-bar" id="sample-bar"></div>
+        </div>
+        <span class="sample-time" id="sample-time"></span>
+        <button
+          type="button"
+          class="btn btn--ghost"
+          id="sample-load"
+          title="Play a recording of your own through the amp. It is read on your computer, never uploaded."
+        >
+          LOAD FILE…
+        </button>
+        <input type="file" id="sample-file" aria-label="Sound file" hidden />
+      </section>
+
       <footer class="amp-footer">
         <span id="footer-hint"
-          >Drag knobs vertically · Shift for fine · Double-click to reset · Drop a .wav IR
+          >Drag knobs vertically · Shift for fine · Double-click to reset · Drop a .wav IR<span
+            data-web
+          >
+            or a sound file</span
+          >
           anywhere</span
         >
         <span class="footer-status" id="footer-status" role="status" aria-live="polite"></span>
@@ -395,8 +418,9 @@
           <span class="ir-name" id="ir-name">No impulse response loaded</span>
         </div>
         <p class="panel-detail">
-          You can also drop a .wav file anywhere on the window. It is read on your computer, never
-          uploaded.
+          You can also drop a .wav file anywhere on the window<span data-web
+            >; one longer than 3 seconds is taken for a sample to play</span
+          >. It is read on your computer, never uploaded.
         </p>
       </div>
 
@@ -438,7 +462,7 @@
             <span id="tuner-target">target —</span>
           </div>
           <div class="tuner-off" id="tuner-off">
-            <span>Audio is off</span>
+            <span id="tuner-off-why">Audio is off</span>
             <button type="button" class="btn btn--start btn--compact" id="tuner-engage">
               ▶ ENGAGE
             </button>
@@ -716,7 +740,7 @@
 
       <div class="drop-overlay" id="drop-overlay" hidden>
         <div>
-          <div id="drop-what">DROP IMPULSE RESPONSE (.WAV)</div>
+          <div id="drop-what">DROP IMPULSE RESPONSE (.WAV)<span data-web> OR SOUND FILE</span></div>
           <span>Read locally, never uploaded</span>
         </div>
       </div>

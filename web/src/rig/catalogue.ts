@@ -23,6 +23,7 @@ import { NAM_PREFIX, type ModelInfo } from '../models/types';
 import * as fmt from '../ui/format';
 import type { KnobOptions } from '../ui/knob';
 import type { LooperAction } from './looper';
+import { PLAYER, sampleOf, type PlayerAction } from './player';
 
 // ── Ports ──────────────────────────────────────────────────
 
@@ -246,6 +247,20 @@ export const RIG_TYPES: readonly NodeTypeDef[] = [
     holdsSound: true,
     defaultConfig: { stereo: false },
     size: { w: 208, h: 208 },
+  },
+  {
+    key: PLAYER,
+    label: 'Sample Player',
+    category: 'pedal',
+    ports: inOut,
+    params: [
+      plain('level_db', 'Level', -60, 12, 0, 'dB'),
+      { ...plain('loop', 'At the end', 0, 1, 1), stepped: true },
+    ],
+    actions: ['play', 'stop'] satisfies PlayerAction[],
+    holdsSound: true,
+    defaultConfig: { stereo: false, sample: '' },
+    size: { w: 208, h: 240 },
   },
   {
     key: 'split',
@@ -486,6 +501,8 @@ const LOOKS: Readonly<Record<string, Look>> = {
   'reverb.damping': { ...dial, color: 'green' },
   'reverb.mix': { ...dial, color: 'green' },
   'looper.level_db': { kind: 'knob', format: fmt.level, color: 'red' },
+  'player.level_db': { kind: 'knob', format: fmt.level, color: 'blue' },
+  'player.loop': { kind: 'buttons', names: ['Once', 'Loop'] },
   'eq.bass_db': bipolarDb,
   'eq.mid_db': bipolarDb,
   'eq.treble_db': bipolarDb,
@@ -524,6 +541,8 @@ export function canBeStereo(def: NodeTypeDef): boolean {
 export const NODE_NOTES: Readonly<Record<string, string>> = {
   looper:
     'The footswitch records, then plays the loop, then adds to it and plays by turns. A loop is at most a minute long, and is not saved: it is gone when the audio stops or the node is deleted.',
+  player:
+    'Plays a riff or a sound file along with whatever comes in: from the start of the rig, as if it were your guitar. Load a file, or drop one on the rig. Files are kept until Klirr is closed.',
   level:
     'The last 10 seconds in dB: peaks (filled) and the average (line). Over 0 dB is fine here: only the final output is limited.',
   spectrum:
@@ -541,6 +560,7 @@ export const NODE_NOTES: Readonly<Record<string, string>> = {
 /** The default rig's nodes, as in the engine: id (and type), and where its knobs come from. */
 const DEFAULT_CHAIN: readonly { id: string; params: Readonly<Record<string, P>> }[] = [
   { id: 'input', params: { trim_db: P.InputGainDb } },
+  { id: 'player', params: {} },
   { id: 'gate', params: { threshold_db: P.GateThresholdDb } },
   {
     id: 'amp',
@@ -563,7 +583,7 @@ const DEFAULT_CHAIN: readonly { id: string; params: Readonly<Record<string, P>> 
 ];
 
 /** Where the default rig goes on to its second row, to fit the canvas at full size. */
-const SECOND_ROW = 4;
+const SECOND_ROW = 5;
 
 /**
  * The amp as it was before there were rigs: the default chain, with every knob where
@@ -627,6 +647,23 @@ export function withoutCustomIr(g: Graph): Graph {
   for (const n of Object.values(nodes)) {
     if (n.type === 'cab' && n.params.cabinet === CABINET_CUSTOM) {
       nodes[n.id] = { ...n, params: { ...n.params, cabinet: spec(P.Cabinet).default } };
+    }
+  }
+  return { ...g, nodes };
+}
+
+/** Whether a sample player of `g` plays something that is not there (see `has`). */
+export function usesLostSample(g: Graph, has: (key: string) => boolean): boolean {
+  return Object.values(g.nodes).some((n) => n.type === PLAYER && !has(sampleOf(n)));
+}
+
+/** Sound files are not kept either: a sample player that played one goes back to the default. */
+export function withoutLostSamples(g: Graph, has: (key: string) => boolean): Graph {
+  if (!usesLostSample(g, has)) return g;
+  const nodes = { ...g.nodes };
+  for (const n of Object.values(nodes)) {
+    if (n.type === PLAYER && !has(sampleOf(n))) {
+      nodes[n.id] = { ...n, config: { ...n.config, sample: '' } };
     }
   }
   return { ...g, nodes };

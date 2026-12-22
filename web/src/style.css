@@ -833,6 +833,44 @@ input {
     filter 0.2s;
 }
 
+/* ── Sample player ─────────────────────────────────────── */
+.sample-section {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 14px 32px 2px;
+  border-top: 1px solid var(--border);
+}
+/* As wide with either text. */
+#sample-play {
+  min-width: 142px;
+}
+.sample-section > .device-select {
+  width: 190px;
+}
+.sample-track {
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: #08080a;
+  overflow: hidden;
+}
+.sample-bar {
+  width: 0;
+  height: 100%;
+  background: var(--green);
+}
+.sample-time {
+  min-width: 84px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  white-space: pre;
+}
+
 /* ── Footer ────────────────────────────────────────────── */
 .amp-footer {
   display: flex;
@@ -1404,7 +1442,7 @@ input {
   text-align: center;
   text-shadow: 0 0 20px #e8820a66;
 }
-.drop-overlay span {
+.drop-overlay > div > span {
   display: block;
   margin-top: 6px;
   font-family: var(--font-mono);
@@ -1419,6 +1457,7 @@ input {
 @media (max-width: 720px) {
   .amp-header,
   .mode-section,
+  .sample-section,
   .amp-footer {
     padding-left: 20px;
     padding-right: 20px;

@@ -36,6 +36,8 @@ what an amp's gain stage produces.*
 - **Noise gate** with hysteresis, and a **safety limiter** on the output.
 - **Tuner** — chromatic or string by string for common tunings, reference pitch from 430 to
   450 Hz, and it mutes the amp while you tune.
+- **Samples to try it with** — no guitar at hand? In the browser, a few riffs or your own sound
+  files play through the amp instead.
 - **Fast** — about 1 % of one CPU core for the full chain (measured natively; see `bench`).
 
 ## Signal chain
@@ -134,13 +136,17 @@ npm run dev          # builds the engine to WebAssembly, then serves http://loca
 Open the page in Chrome or Edge (they can also choose the output device), pick your input,
 press **Engage** and allow audio input. Your settings are remembered in the browser.
 
+- **No guitar at hand?** Press *Play sample* to hear a riff through the amp, with no audio input
+  at all, or load a recording of your own (an unprocessed guitar track sounds best). It is read
+  locally and never uploaded.
 - **Use a Hi-Z / instrument input.** A guitar on a plain line-in works, but sounds weaker and
   duller; an audio interface or a pedal in front fixes that.
 - **Latency** in the browser is roughly 20–40 ms from string to ear on Windows in Chrome and Edge
   (browsers cannot use ASIO), more in Firefox. Fine for practice; the desktop app does better.
   Click the latency figure in the footer for the browser's breakdown, or measure the real figure
   with a cable from your interface's output to its input.
-- **Cabinet IRs:** drop a `.wav` impulse response anywhere on the page (or use *Load IR…*).
+- **Cabinet IRs:** drop a `.wav` impulse response anywhere on the page (or use *Load IR…*); one
+  longer than 3 seconds is taken for a sample to play.
   It is read locally and never uploaded.
 - Many interfaces show up as one stereo device: *Input 1* is the left channel, *Input 2* the
   right one.

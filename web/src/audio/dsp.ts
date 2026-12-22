@@ -23,6 +23,8 @@ interface KlirrExports {
   klirr_reset(): void;
   klirr_ir_buffer(len: number): number;
   klirr_ir_load(irSampleRate: number): number;
+  klirr_recording_buffer(len: number): number;
+  klirr_recording_load(keyLen: number, channels: number, sampleRate: number): number;
   klirr_text_buffer(len: number): number;
   klirr_text_ptr(): number;
   klirr_text_len(): number;
@@ -232,7 +234,8 @@ export class KlirrDsp {
     };
   }
 
-  /** What analyzer nodes heard since the last call, and the state of loopers, for `parseTaps`; null if there is nothing. */
+  /** What analyzer nodes heard since the last call, and the state of loopers and
+   * sample players, for `parseTaps`; null if there is nothing. */
   takeTaps(): ArrayBuffer | null {
     const length = this.x.klirr_take_taps();
     if (length === 0) return null;
@@ -252,6 +255,25 @@ export class KlirrDsp {
     // Reserving the buffer may have grown memory, so take a fresh view.
     new Float32Array(this.x.memory.buffer, ptr, samples.length).set(samples);
     return this.x.klirr_ir_load(sampleRate);
+  }
+
+  /**
+   * Loads a recording for the sample players that have `key` as their `sample` setting: all of
+   * the left channel, then in stereo all of the right. Returns null, or why it was refused.
+   * Allocates: call from a message handler, not `process`.
+   */
+  loadRecording(
+    key: Utf8,
+    samples: Float32Array,
+    channels: number,
+    sampleRate: number,
+  ): Utf8 | null {
+    writeText(this.x, key);
+    const ptr = this.x.klirr_recording_buffer(samples.length);
+    // No memory is no recording: the engine says so itself.
+    if (ptr !== 0) new Float32Array(this.x.memory.buffer, ptr, samples.length).set(samples);
+    const code = this.x.klirr_recording_load(key.length, channels, sampleRate);
+    return code === 0 ? null : readText(this.x);
   }
 
   reset(): void {

@@ -584,15 +584,17 @@ fn never_produces_nan_or_inf() {
 fn unknown_types_and_bad_configs_are_refused() {
     let (_, mut control) = Rig::with_control(SR);
     let mut d = default_description();
-    d.nodes[2].node_type = "nope".into();
+    d.node_mut("amp").unwrap().node_type = "nope".into();
     assert!(control.compile(&d).is_err());
     let mut d = default_description();
-    d.nodes[2]
+    d.node_mut("amp")
+        .unwrap()
         .config
         .insert("stereo".into(), klirr_graph::ConfigValue::Bool(true));
     assert!(control.compile(&d).is_err());
     let mut d = default_description();
-    d.nodes[2].params.insert("volume".into(), 1.0);
+    let amp = d.node_mut("amp").unwrap();
+    amp.params.insert("volume".into(), 1.0);
     assert!(control.compile(&d).is_err());
     // The control side still describes the default rig.
     assert_eq!(control.description(), &default_description());

@@ -20,12 +20,15 @@ import { Segmented } from '../ui/segmented';
 import type { AnalyzerView } from './analyzers/view';
 import { canBypass, isNam, lookOf, missingNote, nameOf } from './catalogue';
 import type { LooperView } from './looper';
+import type { PlayerView } from './player';
 
 export interface FaceHandlers {
   /** The picture of an analyzer; null for any other node. */
   picture: (node: GraphNode) => AnalyzerView | null;
   /** What a looper shows; null for any other node. */
   looper: (node: GraphNode) => LooperView | null;
+  /** What a sample player shows; null for any other node. */
+  player: (node: GraphNode) => PlayerView | null;
   onParam: (node: string, name: string, value: number) => void;
   onBypass: (node: string) => void;
 }
@@ -104,7 +107,9 @@ export class NodeFace {
     const view = this.handlers.picture(node);
     if (view) body.append(view.picture, this.figures(view, node.id));
     const looper = this.handlers.looper(node);
-    if (looper) body.append(looper.display);
+    const player = this.handlers.player(node);
+    const machine = looper ?? player;
+    if (machine) body.append(machine.display);
     const knobs = el('div', 'rig-knobs');
     for (const p of activeParams(def, node.config)) {
       const control = this.control(def, node.id, p);
@@ -113,10 +118,17 @@ export class NodeFace {
     }
     if (def.category === 'cab') body.prepend(el('div', 'rig-speaker'));
     if (knobs.childElementCount > 0) body.append(knobs);
-    if (looper) {
+    if (machine) {
       const row = el('div', 'rig-loop-row');
-      row.append(knobs, looper.pedal);
-      body.append(row, looper.buttons);
+      row.append(knobs, machine.pedal);
+      body.append(row);
+      if (looper) body.append(looper.buttons);
+      if (player) {
+        // The way it ends, and the button for files.
+        const buttons = el('div', 'mode-buttons');
+        buttons.append(...body.querySelectorAll('.mode-buttons'), player.file);
+        body.append(buttons);
+      }
     } else if (def.category === 'pedal') {
       body.append(this.bypassButton('rig-footswitch', node.id, `${def.label}: footswitch`));
     }

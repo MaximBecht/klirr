@@ -116,6 +116,7 @@ pub(crate) fn build(
         NodeKind::Compare => Box::new(AnalyzerNode::new(2, ch)),
         NodeKind::Output => Box::new(OutputNode::new(kind.params(shape), sr)),
         NodeKind::Looper => unreachable!("built on its own: there may be no memory for it"),
+        NodeKind::Player => unreachable!("built with its recording"),
         NodeKind::Nam => unreachable!("built from its model"),
     }
 }

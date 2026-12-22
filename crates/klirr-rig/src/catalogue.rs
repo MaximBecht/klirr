@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::looper::LooperNode;
 use crate::models::{ModelStore, NAM_PREFIX};
 use crate::nodes::{self, NamNode};
+use crate::player::{PlayerNode, Recordings};
 
 /// Highest device channel a node can be bound to.
 pub const MAX_DEVICE_CHANNEL: i64 = 63;
@@ -55,6 +56,8 @@ pub enum NodeKind {
     LeftRightJoin,
     /// Looper pedal: records a phrase and plays it over and over.
     Looper,
+    /// Sample player: plays a recording into the signal.
+    Player,
     /// Analyzer: how loud the signal is.
     Level,
     /// Analyzer: the frequencies in the signal.
@@ -114,12 +117,19 @@ pub enum ConfigDef {
         /// Value when the key is missing.
         default: i64,
     },
+    /// A text.
+    Text {
+        /// Key.
+        key: &'static str,
+        /// Value when the key is missing.
+        default: &'static str,
+    },
 }
 
 impl ConfigDef {
     fn key(&self) -> &'static str {
         match self {
-            Self::Bool { key, .. } | Self::Integer { key, .. } => key,
+            Self::Bool { key, .. } | Self::Integer { key, .. } | Self::Text { key, .. } => key,
         }
     }
 }
@@ -140,6 +150,19 @@ const INPUTS: ConfigDef = ConfigDef::Integer {
     max: 4,
     default: 2,
 };
+/// The recording a sample player plays: the key it was loaded under.
+const SAMPLE: ConfigDef = ConfigDef::Text {
+    key: "sample",
+    default: "",
+};
+
+/// The key of the recording a sample player with `config` plays.
+pub(crate) fn sample_key(config: &Config) -> &str {
+    match config.get(SAMPLE.key()) {
+        Some(ConfigValue::Text(key)) => key,
+        _ => "",
+    }
+}
 
 /// A node's configuration, checked and with defaults filled in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +223,9 @@ fn switch(name: &'static str) -> ParamInfo {
 /// other buttons (see [`klirr_dsp::looper::Looper`]).
 pub const LOOPER_ACTIONS: [&str; 4] = ["press", "stop", "undo", "clear"];
 
+/// The sample player's actions: play from the start, and stop.
+pub const PLAYER_ACTIONS: [&str; 2] = ["play", "stop"];
+
 /// Mixer input level names, by input.
 pub const MIX_LEVELS: [&str; 4] = ["in_db", "in2_db", "in3_db", "in4_db"];
 /// Mixer pan names, by input (in stereo).
@@ -209,7 +235,7 @@ pub const MIX_INPUTS: [&str; 4] = ["in", "in2", "in3", "in4"];
 
 impl NodeKind {
     /// Every factory node type, in menu order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Input,
         Self::Gate,
         Self::Compressor,
@@ -224,6 +250,7 @@ impl NodeKind {
         Self::Reverb,
         Self::Eq,
         Self::Looper,
+        Self::Player,
         Self::Split,
         Self::Mix,
         Self::LeftRightSplit,
@@ -253,6 +280,7 @@ impl NodeKind {
             Self::Reverb => "reverb",
             Self::Eq => "eq",
             Self::Looper => "looper",
+            Self::Player => "player",
             Self::Split => "split",
             Self::Mix => "mix",
             Self::LeftRightSplit => "lr_split",
@@ -289,6 +317,7 @@ impl NodeKind {
             Self::Reverb => "Reverb",
             Self::Eq => "EQ",
             Self::Looper => "Looper",
+            Self::Player => "Sample Player",
             Self::Split => "A/B-Y",
             Self::Mix => "Mixer",
             Self::LeftRightSplit => "Left/Right Split",
@@ -320,7 +349,8 @@ impl NodeKind {
             | Self::Delay
             | Self::Reverb
             | Self::Eq
-            | Self::Looper => Category::Pedal,
+            | Self::Looper
+            | Self::Player => Category::Pedal,
             Self::Split | Self::Mix | Self::LeftRightSplit | Self::LeftRightJoin => {
                 Category::Utility
             }
@@ -336,6 +366,7 @@ impl NodeKind {
             Self::Input => &[STEREO, CHANNEL],
             Self::Output => &[CHANNEL],
             Self::Mix => &[STEREO, INPUTS],
+            Self::Player => &[STEREO, SAMPLE],
             Self::Gate
             | Self::Compressor
             | Self::Chorus
@@ -414,6 +445,11 @@ impl NodeKind {
                         _ => shape.inputs = v as usize,
                     }
                 }
+                ConfigDef::Text { key, .. } => {
+                    if !matches!(value, None | Some(ConfigValue::Text(_))) {
+                        return Err(format!("setting \"{key}\" must be a text"));
+                    }
+                }
             }
         }
         Ok(shape)
@@ -443,6 +479,7 @@ impl NodeKind {
             | Self::Reverb
             | Self::Eq
             | Self::Looper
+            | Self::Player
             | Self::Level
             | Self::Spectrum
             | Self::Stereo
@@ -571,6 +608,13 @@ impl NodeKind {
             | Self::Compare
             | Self::Oscilloscope => Vec::new(),
             Self::Looper | Self::Output => vec![level("level_db", 0.0)],
+            Self::Player => vec![
+                level("level_db", 0.0),
+                ParamInfo {
+                    default: 1.0,
+                    ..switch("loop")
+                },
+            ],
             Self::Nam => vec![
                 plain("input_db", -24.0, 24.0, 0.0, "dB"),
                 plain("output_db", -24.0, 24.0, 0.0, "dB"),
@@ -582,6 +626,7 @@ impl NodeKind {
     pub fn actions(self) -> &'static [&'static str] {
         match self {
             Self::Looper => &LOOPER_ACTIONS,
+            Self::Player => &PLAYER_ACTIONS,
             _ => &[],
         }
     }
@@ -618,6 +663,7 @@ impl SharedIr {
 pub struct RigFactory {
     pub(crate) custom_ir: SharedIr,
     pub(crate) models: ModelStore,
+    pub(crate) recordings: Recordings,
 }
 
 impl RigFactory {
@@ -653,7 +699,7 @@ impl Factory for RigFactory {
                 .map(|p| p.name.to_owned())
                 .collect(),
             actions: kind.actions().iter().map(|&a| a.to_owned()).collect(),
-            holds_sound: kind == NodeKind::Looper,
+            holds_sound: matches!(kind, NodeKind::Looper | NodeKind::Player),
         })
     }
 
@@ -670,6 +716,10 @@ impl Factory for RigFactory {
             None if kind == NodeKind::Looper => {
                 let node = LooperNode::new(&shape, sample_rate);
                 Box::new(node.map_err(|_| "there is not enough memory for another looper")?)
+            }
+            None if kind == NodeKind::Player => {
+                let recording = self.recordings.get(sample_key(config));
+                Box::new(PlayerNode::new(&shape, sample_rate, recording))
             }
             None => {
                 let custom_ir = self.custom_ir.get();
@@ -819,6 +869,8 @@ mod tests {
         assert!(NodeKind::Mix.shape(&cfg(r#"{"inputs": 2.5}"#)).is_err());
         assert!(NodeKind::Amp.shape(&cfg(r#"{"stereo": true}"#)).is_err());
         assert!(NodeKind::Input.shape(&cfg(r#"{"stereo": 1}"#)).is_err());
+        assert!(NodeKind::Player.shape(&cfg(r#"{"sample": "a"}"#)).is_ok());
+        assert!(NodeKind::Player.shape(&cfg(r#"{"sample": 1}"#)).is_err());
         let s = NodeKind::Input
             .shape(&cfg(r#"{"stereo": true, "channel": 2}"#))
             .unwrap();

@@ -8,6 +8,8 @@
 //! after its buffer size was changed in its control panel), it opens the devices again with
 //! the same request and tells the webview what runs now.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use klirr_native::duplex::Stats;
 use klirr_native::host::{Duplex, MeasureError, Options};
 use klirr_native::probe::Failure;
 use klirr_native::{devices, setup};
-use klirr_rig::{Description, ModelStore, Rig, RigControl};
+use klirr_rig::{Description, ModelStore, Recording, Rig, RigControl};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -148,6 +150,8 @@ enum Request {
     Stop(Reply<()>),
     Params(Vec<(Param, f32)>),
     Ir(Vec<f32>, f32, Reply<Result<(), String>>),
+    /// The key sample players have for it, and the recording.
+    Recording(String, Recording, Reply<Result<(), String>>),
     Measure(Reply<MeasureReply>),
     TestTone(bool),
     Tuner {
@@ -231,6 +235,12 @@ impl Audio {
     /// Loads a custom IR (mono samples at `rate`), now if audio runs and on every start.
     pub fn load_ir(&self, samples: Vec<f32>, rate: f32) -> Result<(), String> {
         self.call(|reply| Request::Ir(samples, rate, reply))?
+    }
+
+    /// Loads a recording for the sample players whose setting is `key`, now if audio runs and on
+    /// every start.
+    pub fn load_recording(&self, key: String, recording: Recording) -> Result<(), String> {
+        self.call(|reply| Request::Recording(key, recording, reply))?
     }
 
     /// Runs a loopback measurement. Takes one to three seconds.
@@ -319,6 +329,8 @@ struct Controller {
     unsent: Vec<(Param, f32)>,
     /// The custom IR and its sample rate, for the next start.
     ir: Option<(Vec<f32>, f32)>,
+    /// The recordings for sample players by key, for the next start.
+    recordings: HashMap<String, Arc<Recording>>,
     /// Whether the tuner is on, and whether it mutes the amp.
     tuner: (bool, bool),
     /// The tuner command did not fit in the queue yet.
@@ -382,6 +394,19 @@ impl Controller {
                 if result.is_ok() {
                     self.ir = Some((samples, rate));
                 }
+                let _ = reply.send(result);
+            }
+            Request::Recording(key, recording, reply) => {
+                log::info(format!("recording {key:?} loaded: {recording:?}"));
+                let recording = Arc::new(recording);
+                self.recordings.insert(key.clone(), recording.clone());
+                let result = match &mut self.running {
+                    Some(r) => r
+                        .duplex
+                        .load_recording(&key, recording)
+                        .map_err(|e| e.to_string()),
+                    None => Ok(()),
+                };
                 let _ = reply.send(result);
             }
             Request::TestTone(on) => {
@@ -483,6 +508,7 @@ impl Controller {
         self.tuner_unsent = false;
         let params = &self.params;
         let ir = &self.ir;
+        let recordings = &self.recordings;
         let (tuner_on, tuner_mute) = self.tuner;
         let topology = &self.topology;
         let models = &self.models;
@@ -493,6 +519,9 @@ impl Controller {
                 engine.set_param(param, value);
             }
             control.models().add_all(models);
+            for (key, recording) in recordings {
+                engine.load_recording(control, key, recording.clone());
+            }
             if let Some(description) = topology {
                 // Checked when it was set.
                 if let Ok(patch) = control.compile(description) {

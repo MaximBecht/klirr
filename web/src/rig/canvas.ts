@@ -45,6 +45,7 @@ import type { RigEditor } from './editor';
 import { faceKey, NodeFace } from './face';
 import { LaneFace, laneKey, type LaneState } from './lane-face';
 import type { Loopers } from './looper';
+import type { Players } from './player';
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2;
@@ -151,6 +152,7 @@ export class RigCanvas {
     private readonly editor: RigEditor,
     private readonly analyzers: Analyzers,
     private readonly loopers: Loopers,
+    private readonly players: Players,
   ) {
     this.element.setAttribute('role', 'region');
     this.element.setAttribute('aria-label', 'Rig canvas');
@@ -250,6 +252,7 @@ export class RigCanvas {
     const off = bypassedLanes(g, cat);
     this.analyzers.update(g);
     this.loopers.update(g);
+    this.players.update(g);
     for (const [id, face] of this.faces) {
       const n = g.nodes[id];
       if (n && !isHidden(g, id) && faceKey(g, cat, n) === face.key) continue;
@@ -263,6 +266,7 @@ export class RigCanvas {
         face = new NodeFace(g, cat, n, {
           picture: (node) => this.analyzers.view(node),
           looper: (node) => this.loopers.view(node),
+          player: (node) => this.players.view(node),
           onParam: (node, name, value) => {
             this.editor.setParam(node, name, value);
           },

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use klirr_dsp::Param;
 use klirr_native::devices::{self, DeviceInfo};
+use klirr_rig::Recording;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, RunEvent, State};
@@ -265,6 +266,31 @@ fn load_ir(audio: State<'_, Audio>, request: Request<'_>) -> Result<(), String> 
     let (words, _) = bytes.as_chunks::<4>();
     let samples = words.iter().map(|&b| f32::from_le_bytes(b)).collect();
     audio.load_ir(samples, rate)
+}
+
+/// A recording for the rig's sample players: the raw body holds little-endian f32 samples, all of
+/// the left channel and then, in stereo, all of the right. The headers have the key that players
+/// know it by (`x-key`), its channels (`x-channels`) and its rate (`x-sample-rate`).
+#[tauri::command]
+fn load_recording(audio: State<'_, Audio>, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the samples as raw bytes".to_owned());
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| format!("missing {name} header"))
+    };
+    // An empty key may arrive as no header at all.
+    let key = header("x-key").unwrap_or_default().to_owned();
+    let channels = header("x-channels")?.parse().map_err(|_| "bad channels")?;
+    let rate = header("x-sample-rate")?.parse().map_err(|_| "bad rate")?;
+    let (words, _) = bytes.as_chunks::<4>();
+    let samples = words.iter().map(|&b| f32::from_le_bytes(b)).collect();
+    let recording = Recording::new(samples, channels, rate).map_err(|e| e.to_string())?;
+    audio.load_recording(key, recording)
 }
 
 /// The NAM model library. None if no folder for it could be found.
@@ -557,6 +583,7 @@ fn main() {
             set_node_bypass,
             node_action,
             load_ir,
+            load_recording,
             list_models,
             choose_model_folder,
             open_model_folder,

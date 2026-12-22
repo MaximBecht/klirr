@@ -5,7 +5,7 @@
 use std::alloc::System;
 
 use klirr_dsp::Param;
-use klirr_rig::{Rig, default_description, load_model};
+use klirr_rig::{Recording, Rig, default_description, load_model};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
 #[global_allocator]
@@ -131,6 +131,16 @@ fn the_audio_thread_never_allocates() {
     let press = control.action("looper", "press").unwrap();
     let undo = control.action("looper", "undo").unwrap();
     let clear = control.action("looper", "clear").unwrap();
+    // The default rig has a sample player; it gets a recording at another rate, and later another.
+    let recording = |channels| {
+        let samples = (0..4000).map(|i| (i as f32 * 0.05).sin() * 0.2).collect();
+        std::sync::Arc::new(Recording::new(samples, channels, 48_000.0).unwrap())
+    };
+    rig.load_recording(&mut control, "", recording(1));
+    let (player, play) = control.action("player", "play").unwrap();
+    let (_, stop) = control.action("player", "stop").unwrap();
+    let [(_, tape)] = control.set_recording("", recording(2)).try_into().unwrap();
+    let mut tape = Some(tape);
     let mut actions = 0;
     let (amp_gain, gain_index) = control.set_param("amp", "gain", 0.9).unwrap();
     let delay = control.handle("delay").unwrap();
@@ -170,6 +180,16 @@ fn the_audio_thread_never_allocates() {
         if k == 90 {
             actions += u32::from(rig.node_action(clear.0, clear.1));
         }
+        // The new graph's player has the second recording already: it is swapped for its like.
+        if matches!(k, 5 | 20 | 125) {
+            actions += u32::from(rig.node_action(player, play));
+        }
+        if k == 100 {
+            actions += u32::from(rig.node_action(player, stop));
+        }
+        if k == 120 {
+            assert!(rig.swap_tape(player, &mut tape));
+        }
         let _ = rig.take_meters();
         tapped += rig.take_taps(&mut taps);
     }
@@ -182,7 +202,7 @@ fn the_audio_thread_never_allocates() {
         retired.is_some(),
         "the old graph came back to be freed here"
     );
-    assert_eq!(actions, 9);
+    assert_eq!(actions, 13);
     assert!(tapped > 0, "the analyzer heard something");
     assert!(left.iter().chain(&right).all(|v| v.is_finite()));
 }

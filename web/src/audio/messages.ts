@@ -11,6 +11,14 @@ export interface PreparedModel {
   prepared: Uint8Array;
 }
 
+/** A recording for sample players (see `Sound`), under the key they know it by. */
+export interface Recording {
+  key: Utf8;
+  samples: Float32Array;
+  channels: number;
+  sampleRate: number;
+}
+
 /** Main thread → worklet. */
 export type ToWorklet =
   | {
@@ -21,6 +29,7 @@ export type ToWorklet =
       tuner: TunerState;
       /** The models the rig graph uses. */
       models: PreparedModel[];
+      recordings: Recording[];
       /** The rig graph to run (see `FlatGraph`) as JSON; null for the default rig. */
       rig: Utf8 | null;
     }
@@ -33,6 +42,7 @@ export type ToWorklet =
   | { type: 'params'; changes: [index: number, value: number][] }
   | { type: 'input-channel'; channel: number }
   | { type: 'ir'; samples: Float32Array; sampleRate: number }
+  | ({ type: 'recording' } & Recording)
   | { type: 'measure-latency' }
   | ({ type: 'tuner' } & TunerState);
 
@@ -47,9 +57,12 @@ export type FromWorklet =
   | { type: 'ready'; latencySamples: number }
   | { type: 'error'; message: string }
   | ({ type: 'meters' } & Meters)
-  /** What analyzer nodes heard, and the state of loopers, for `parseTaps`. */
+  /** What analyzer nodes heard, and the state of loopers and sample players, for
+   *  `parseTaps`. */
   | { type: 'taps'; data: ArrayBuffer }
   | { type: 'ir-result'; code: number }
+  /** Whether the recording was taken: null, or why not. */
+  | { type: 'recording-result'; error: Utf8 | null }
   /** Whether the rig graph was taken: null, or why not. */
   | { type: 'rig-result'; error: Utf8 | null }
   /** Instead of `ready`: the engine refused the rig graph it was to start with. */
