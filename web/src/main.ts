@@ -57,6 +57,7 @@ import {
   target,
 } from './tuner';
 import * as fmt from './ui/format';
+import { drawIcons, setLabel } from './ui/icons';
 import { Knob, el, type KnobOptions } from './ui/knob';
 import { Meter } from './ui/meter';
 import { SampleStrip } from './ui/sample-strip';
@@ -135,6 +136,8 @@ const presetDelete = $('preset-delete') as HTMLButtonElement;
 document.documentElement.dataset.platform = DESKTOP ? 'desktop' : 'web';
 for (const e of document.querySelectorAll(DESKTOP ? '[data-web]' : '[data-desktop]')) e.remove();
 for (const e of document.querySelectorAll<HTMLElement>('[data-desktop]')) e.hidden = false;
+
+drawIcons(document);
 
 // ── Panels ─────────────────────────────────────────────────
 // What opens a panel (a menu item, the status cluster) looks pressed while it is open.
@@ -609,7 +612,7 @@ if (rigModule) {
   $('drop-what').textContent = 'DROP NAM MODEL (.NAM), IMPULSE RESPONSE (.WAV) OR SOUND FILE';
   // The bar under the canvas says what can be done there.
   $('footer-hint').textContent = 'Drag knobs up and down · Shift for fine · Double-click to reset';
-  bypassBtn.textContent = '⊘ BYPASS ALL';
+  setLabel(bypassBtn, 'bypass', 'BYPASS ALL');
   $('guide-section').hidden = false;
   rigModule.describeGestures($('guide-list'));
   $('guide-tour').addEventListener('click', () => {
@@ -1123,6 +1126,12 @@ engine.onDeviceLost = (message) => {
 /** Whether a guitar can be heard: audio may run without one, to play a sample. */
 const guitarOn = () => engine.running && engine.hasInput;
 
+/** For the buttons in the panels that do the same as the one in the header. */
+function labelEngage(button: HTMLElement): void {
+  if (engineState === 'starting') button.textContent = 'WARMING UP…';
+  else setLabel(button, 'play', 'ENGAGE');
+}
+
 /** What waits for the guitar: the buttons that connect it, and what listens to it. */
 function renderInput(): void {
   startBtn.disabled = engineState === 'starting' || guitarOn();
@@ -1261,7 +1270,7 @@ function renderTunerOff(): void {
   $('tuner-off-why').textContent =
     engineState === 'running' ? 'No guitar is connected' : 'Audio is off';
   tunerEngage.disabled = engineState === 'starting';
-  tunerEngage.textContent = engineState === 'starting' ? 'WARMING UP…' : '▶ ENGAGE';
+  labelEngage(tunerEngage);
   if (engineState !== 'running') tunerSmoother.reset();
 }
 function changeTunerPrefs(change: () => void): void {
@@ -1348,7 +1357,7 @@ function showAudioLatency(e: LatencyEstimate | null): void {
   // While audio is off, the reason the rows are empty comes with the way to fill them.
   audioLatEngageRow.hidden = engineState === 'running';
   audioLatEngage.disabled = engineState !== 'stopped';
-  audioLatEngage.textContent = engineState === 'starting' ? 'WARMING UP…' : '▶ ENGAGE';
+  labelEngage(audioLatEngage);
 }
 // The same as the Engage button in the header (errors show in this panel too).
 audioLatEngage.addEventListener('click', () => {

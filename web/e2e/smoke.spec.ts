@@ -732,14 +732,14 @@ test('the first visit gets a tour, once, and Help has it again', async ({ app: p
   // What it is about can be tried right there.
   await expect(title).toHaveText('The red light is a switch');
   await page.getByRole('button', { name: 'Amp: on or bypassed' }).first().click();
-  await expect(tour.locator('.tour-done')).toHaveText('✓ That’s it');
+  await expect(tour.locator('.tour-done')).toHaveText('That’s it');
   await next.click();
   await next.click();
   await expect(title).toHaveText('Start from a great sound');
   await page.locator('.rig-presets').click();
   await expect(tour).toBeHidden(); // the gallery comes first
   await page.keyboard.press('Escape');
-  await expect(tour.locator('.tour-done')).toHaveText('✓ That’s it');
+  await expect(tour.locator('.tour-done')).toHaveText('That’s it');
   await tour.getByRole('button', { name: 'SKIP TOUR' }).click();
   await expect(tour).toHaveCount(0);
 
@@ -1260,7 +1260,7 @@ test('a sample plays through the amp without a microphone, until the guitar is c
   const driver = page.locator('#driver-line');
   await play.click();
   await expect(page.locator('#status-text')).toHaveText('ACTIVE', { timeout: 15_000 });
-  await expect(play).toHaveText('■ STOP SAMPLE');
+  await expect(play).toHaveText('STOP SAMPLE');
   await expect(page.locator('#sample-time')).toHaveText(/^0:\d\d \/ 0:10$/);
   await expect(driver).toHaveText(/ kHz · no input$/);
   expect(await heard(page)).toBeGreaterThan(-40);
@@ -1273,7 +1273,7 @@ test('a sample plays through the amp without a microphone, until the guitar is c
   // Another one goes on in its place; the tuner waits for a guitar.
   await page.locator('#sample-select').selectOption('Heavy riff');
   await expect(page.locator('#sample-time')).toHaveText(/^0:\d\d \/ 0:07$/);
-  await expect(play).toHaveText('■ STOP SAMPLE');
+  await expect(play).toHaveText('STOP SAMPLE');
   await page.locator('#menu-tuner').click();
   await expect(page.locator('#tuner-off')).toContainText('No guitar is connected');
   await page.keyboard.press('Escape');
@@ -1285,11 +1285,11 @@ test('a sample plays through the amp without a microphone, until the guitar is c
   await expect(driver).toHaveText(/ kHz$/);
   await expect(page.locator('#start')).toBeDisabled();
   expect(await asked()).toBe(1);
-  await expect(play).toHaveText('■ STOP SAMPLE');
+  await expect(play).toHaveText('STOP SAMPLE');
 
   // Without the sample, what is heard is the guitar.
   await play.click();
-  await expect(play).toHaveText('▶ PLAY SAMPLE');
+  await expect(play).toHaveText('PLAY SAMPLE');
   await page.waitForTimeout(300);
   const { input, output } = await measure(page, LOOP_MS);
   expect(dbfs(input.maxPeak)).toBeGreaterThan(dbfs(NOTE_PEAK) - 3);
@@ -1318,7 +1318,7 @@ test('sound files play through the amp, and short ones are cabinets', async ({ a
   // Dropped while audio runs, a longer one plays at once.
   await dropFile(page, toneFile('Long.wav', 4));
   await expect(time).toHaveText(/0:04$/);
-  await expect(page.locator('#sample-play')).toHaveText('■ STOP SAMPLE');
+  await expect(page.locator('#sample-play')).toHaveText('STOP SAMPLE');
   await dropFile(page, toneFile('Cab.wav', 0.1));
   await expect(says).toHaveText('Cabinet IR loaded: Cab.wav');
   await expect(menu.locator('option')).toHaveCount(9);

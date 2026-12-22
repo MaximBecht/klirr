@@ -4,6 +4,7 @@ import type { Tap } from '../audio/types';
 import type { Graph, GraphNode } from '../graph';
 import type { Samples } from '../samples/library';
 import { playerProgress, playerStatus, playerText, type PlayerStatus } from '../samples/status';
+import { setLabel } from '../ui/icons';
 import { el } from '../ui/knob';
 
 export const PLAYER = 'player';
@@ -60,7 +61,7 @@ class PlayerView {
     });
     this.pedal.append(this.footswitch, this.next);
     this.file.type = 'button';
-    this.file.textContent = 'File…';
+    setLabel(this.file, 'folder', 'File…');
     this.file.title = 'Load a sound file to play';
     this.file.addEventListener('click', () => {
       on.open(id);
@@ -91,7 +92,7 @@ class PlayerView {
     this.readout.textContent = playerText(this.status);
     this.bar.style.width = `${playerProgress(this.status) * 100}%`;
     const next = this.playing ? 'Stop' : 'Play';
-    this.next.textContent = next;
+    setLabel(this.next, this.playing ? 'stop' : 'play', next);
     this.footswitch.setAttribute('aria-label', `Sample player: ${next}`);
     this.footswitch.title = next;
     this.footswitch.disabled = this.bypassed || this.lost;

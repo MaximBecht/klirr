@@ -60,7 +60,7 @@ import {
 } from './catalogue';
 import { RigEditor } from './editor';
 import { PresetGallery, type PresetCard } from './gallery';
-import { button, CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
+import { CATEGORY_NAMES, Inspector, type LaneLibrary } from './inspector';
 import { JackMenu } from './jack-menu';
 import { Loopers } from './looper';
 import { miniature } from './miniature';
@@ -77,6 +77,7 @@ import {
   saveTourSeen,
   type RigStore,
 } from './store';
+import { toolButton } from './tool-button';
 import { Tour } from './tour';
 import { tourStops } from './tour-stops';
 
@@ -367,7 +368,7 @@ export class Rig {
     });
     this.panel = panel;
     panel.element.hidden = !loadLibraryOpen(store);
-    const libraryButton = button('LIBRARY', () => {
+    const toggleLibrary = () => {
       const open = panel.element.hidden !== false;
       panel.element.hidden = !open;
       libraryButton.setAttribute('aria-pressed', String(open));
@@ -375,39 +376,76 @@ export class Rig {
       if (!open) return;
       this.showLibrary();
       panel.focus();
+    };
+    const libraryButton = toolButton('library', 'LIBRARY', toggleLibrary, {
+      title: 'NAM models, cabinets, samples, presets and lanes',
     });
-    libraryButton.title = 'NAM models, cabinets, samples, presets and lanes';
     libraryButton.setAttribute('aria-pressed', String(!panel.element.hidden));
 
-    const undo = button('UNDO', () => {
-      editor.undo();
-    });
-    const redo = button('REDO', () => {
-      editor.redo();
-    });
+    const iconOnly = true;
+    const undo = toolButton(
+      'undo',
+      'UNDO',
+      () => {
+        editor.undo();
+      },
+      { iconOnly, title: 'Undo (Ctrl+Z)' },
+    );
+    const redo = toolButton(
+      'redo',
+      'REDO',
+      () => {
+        editor.redo();
+      },
+      { iconOnly, title: 'Redo (Ctrl+Y)' },
+    );
     const zoom = el('span', 'rig-zoom');
     this.canvas.onZoom = (z) => {
       zoom.textContent = `${Math.round(z * 100)} %`;
     };
-    const zoomOut = button('−', () => {
-      this.canvas.zoomBy(1 / 1.2);
-    });
-    zoomOut.setAttribute('aria-label', 'Zoom out');
-    const zoomIn = button('+', () => {
-      this.canvas.zoomBy(1.2);
-    });
-    zoomIn.setAttribute('aria-label', 'Zoom in');
-    const add = button('+ ADD', () => {
+    const zoomButton = (name: 'add' | 'remove', text: string, by: number) =>
+      toolButton(
+        name,
+        text,
+        () => {
+          this.canvas.zoomBy(by);
+        },
+        { iconOnly, title: `${text} (scroll)` },
+      );
+    const fit = toolButton(
+      'fit',
+      'FIT',
+      () => {
+        this.canvas.fit();
+      },
+      { iconOnly, title: 'Show the whole rig' },
+    );
+    const tidy = toolButton(
+      'tidy',
+      'TIDY UP',
+      () => {
+        editor.tidy();
+        this.canvas.fit();
+      },
+      { title: 'Lines everything up along the cables' },
+    );
+    const openAdd = () => {
       const r = add.getBoundingClientRect();
       this.openMenu({ x: r.left, y: r.bottom + 4 }, null, null, add);
+    };
+    const add = toolButton('add', 'ADD', openAdd, {
+      title: 'Pedals, amps, cabinets and lanes. A right click on the canvas does the same.',
     });
+    // The icon is the plus of its name.
+    add.setAttribute('aria-label', '+ ADD');
     add.classList.add('rig-add');
-    add.title = 'Pedals, amps, cabinets and lanes. A right click on the canvas does the same.';
-    const presets = button('PRESETS', () => {
+    const showGallery = () => {
       opts.presets.showGallery(true);
+    };
+    const presets = toolButton('presets', 'PRESETS', showGallery, {
+      title: 'Whole rigs to listen to and open, and the ones you saved',
     });
     presets.classList.add('rig-presets');
-    presets.title = 'Whole rigs to listen to and open, and the ones you saved';
     const toolbar = el('div', 'rig-toolbar');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Rig tools');
@@ -415,19 +453,14 @@ export class Rig {
       presets,
       libraryButton,
       add,
-      button('TIDY UP', () => {
-        editor.tidy();
-        this.canvas.fit();
-      }),
+      tidy,
       undo,
       redo,
       el('span', 'rig-space'),
-      zoomOut,
+      zoomButton('remove', 'Zoom out', 1 / 1.2),
       zoom,
-      zoomIn,
-      button('FIT', () => {
-        this.canvas.fit();
-      }),
+      zoomButton('add', 'Zoom in', 1.2),
+      fit,
     );
     this.menu.onClose = () => {
       this.canvas.letGo();

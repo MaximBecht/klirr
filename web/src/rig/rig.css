@@ -67,6 +67,16 @@
   color: var(--text-dim);
 }
 
+/* On a phone there is room for one of the two: the names. */
+@media (max-width: 480px) {
+  .rig-toolbar {
+    gap: 6px;
+  }
+  .rig-toolbar .btn:not(.btn--icon, .rig-add) > .icon {
+    display: none;
+  }
+}
+
 /* ── Canvas ────────────────────────────────────────────── */
 .rig-canvas {
   position: relative;
@@ -279,6 +289,14 @@
   letter-spacing: 0.06em;
   white-space: nowrap;
 }
+.rig-node .mode-btn:has(> .icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rig-node .mode-btn > .icon {
+  margin-block: -2px;
+}
 .rig-select {
   padding: 4px 24px 4px 8px;
   font-size: 0.72rem;
@@ -395,11 +413,19 @@
     0 0 0 5px var(--loop),
     0 2px 4px 5px #0008;
 }
+.rig-footswitch:enabled + .rig-loop-next > .icon--record {
+  color: var(--red-glow);
+}
 .rig-loop-pedal .rig-footswitch:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* What the footswitch does next. */
 .rig-loop-next {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.62rem;
   letter-spacing: 0.08em;
@@ -482,24 +508,18 @@
 }
 .rig-lane-toggle {
   flex: none;
+  display: grid;
+  place-items: center;
   width: 22px;
   height: 22px;
   border: none;
   border-radius: 4px;
   background: none;
+  color: #b9cdee;
   cursor: pointer;
 }
-.rig-lane-toggle::before {
-  content: '';
-  display: block;
-  width: 0;
-  margin: auto;
-  border: 5px solid transparent;
-  border-top-color: #b9cdee;
-  transform: translateY(3px);
-}
-.rig-lane-toggle[aria-expanded='false']::before {
-  transform: translateX(3px) rotate(-90deg);
+.rig-lane-toggle[aria-expanded='false'] > .icon {
+  transform: rotate(-90deg);
 }
 .rig-lane-toggle:hover {
   background: #ffffff1a;

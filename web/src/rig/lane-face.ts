@@ -11,6 +11,7 @@ import {
   type Lane,
   type LaneJack,
 } from '../graph';
+import { icon } from '../ui/icons';
 import { el } from '../ui/knob';
 import { bypassNote } from './face';
 
@@ -64,6 +65,7 @@ export class LaneFace {
     this.head.tabIndex = 0;
     this.head.setAttribute('role', 'group');
     this.toggle.type = 'button';
+    this.toggle.append(icon('chevron'));
     this.toggle.addEventListener('click', () => {
       onToggle(lane.id);
     });

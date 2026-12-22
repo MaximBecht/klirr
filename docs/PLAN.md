@@ -272,6 +272,10 @@ there, as category and name, and says at the bottom what the highlighted entry d
 in `web/src/rig/catalogue.ts`; a test wants a line for every node type). A search finds all three,
 names first. A double click on a cable, or a plug dragged out of its jack, unplugs.
 
+**Icons** are in `web/src/ui/icons.ts`: drawn for Klirr, in one line style on a grid of 16 pixels.
+An icon stands alone only where everyone knows it (undo, redo, zoom, fit, stop, delete, close), and
+then has a name and a `title` with its shortcut; anything else keeps its text beside the icon.
+
 Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
 Add menu has an empty one, with a cable right through it. What is dragged goes into the lane
 under the pointer, and stays connected: a connection takes the shortest way to where things are

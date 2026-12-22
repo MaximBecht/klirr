@@ -3,6 +3,7 @@
 
 import './tour.css';
 
+import { setLabel } from '../ui/icons';
 import { el } from '../ui/knob';
 
 export interface TourStop {
@@ -125,7 +126,7 @@ export class Tour {
     if (!stop) return;
     if (!this.hasTried && stop.tried?.()) {
       this.hasTried = true;
-      this.done.textContent = '✓ That’s it';
+      setLabel(this.done, 'check', 'That’s it');
     }
     // An open panel or menu comes first.
     const isCovered = document.querySelector(':popover-open') !== null;

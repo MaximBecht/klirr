@@ -3,6 +3,7 @@
 
 import './gallery.css';
 
+import { setIcon, setLabel } from '../ui/icons';
 import { el } from '../ui/knob';
 
 export interface PresetCard {
@@ -80,7 +81,8 @@ export class PresetGallery {
       card.classList.toggle('is-playing', plays);
       if (isCurrent) card.setAttribute('aria-current', 'true');
       else card.removeAttribute('aria-current');
-      listen.textContent = plays ? '■ STOP' : '▶ LISTEN';
+      if (plays) setLabel(listen, 'stop', 'STOP');
+      else setLabel(listen, 'play', 'LISTEN');
     }
   }
 
@@ -106,7 +108,7 @@ export class PresetGallery {
     const about = el('p', 'gallery-about');
     about.textContent = p.about;
 
-    const listen = button('▶ LISTEN', () => {
+    const listen = button('LISTEN', () => {
       if (this.playing && this.current === p.id) this.on.stop();
       else this.on.listen(p.id);
     });
@@ -127,19 +129,22 @@ export class PresetGallery {
 
   /** Deletes at the second click. */
   private deleteButton(id: string): HTMLButtonElement {
-    const b = button('DELETE', () => {
+    const b = button('', () => {
       if (b.classList.contains('is-armed')) {
         this.on.remove(id);
         return;
       }
       b.classList.add('is-armed');
+      b.removeAttribute('aria-label');
       b.textContent = 'SURE?';
       setTimeout(() => {
         b.classList.remove('is-armed');
-        b.textContent = 'DELETE';
+        setIcon(b, 'trash', 'DELETE');
       }, ARM_MS);
     });
-    b.classList.add('gallery-delete');
+    setIcon(b, 'trash', 'DELETE');
+    b.title = 'Delete this preset';
+    b.classList.add('btn--icon', 'gallery-delete');
     return b;
   }
 }

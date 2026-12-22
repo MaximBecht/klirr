@@ -1,60 +1,108 @@
-// The icons: line drawings on a grid of 24, in the colour of the text beside them. They are for
-// the eye only; what a button does is in its text or its `aria-label`.
+// The icons: line drawings on a grid of 16, shown at that size, in the colour of the text beside
+// them. Lines run through the middle of a pixel (.5) where they can, to be sharp. They are for the
+// eye only; what a button does is in its text or its `aria-label`.
+//
+// An icon alone is for what everyone knows: undo, redo, zoom, delete, close. Anything else has its
+// name beside it.
 
 const SVG = 'http://www.w3.org/2000/svg';
+
+/** A dot at a point: a knob, or one of the three of "more". */
+const dot = (x: number, y: number, r = 0.3) =>
+  `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 
 /** What each is drawn with, as the `d` of one path. */
 const PATHS = {
   // Actions
-  add: 'M12 5v14M5 12h14',
-  remove: 'M5 12h14',
-  close: 'M6 6l12 12M18 6L6 18',
-  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
-  redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
-  fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
-  tidy: 'M4 4v16M8 6h12v4H8zM8 14h7v4H8z',
-  search: 'M16 16l5 5M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0',
-  bypass: 'M12 3v9M6.5 7a8 8 0 1 0 11 0',
-  duplicate: 'M9 9h11v11H9zM5 15H4V4h11v1',
-  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
-  save: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
-  group: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 8h5v5H8zM11 13v3h5v-5h-3',
-  ungroup: 'M4 4h8v8H4zM16 12h4v8h-8v-4',
-  fold: 'M4 12h16M12 3v5M9 6l3 3 3-3M12 21v-5M9 18l3-3 3 3',
-  unfold: 'M4 12h16M12 9V3M9 5l3-3 3 3M12 15v6M9 19l3 3 3-3',
-  unplug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
-  folder: 'M3 6h6l2 3h10v10H3z',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  add: 'M7.5 2.5v10M2.5 7.5h10',
+  remove: 'M2.5 7.5h10',
+  close: 'M4 4l8 8M12 4l-8 8',
+  check: 'M3 8.5l3.5 3.5L13 4.5',
+  chevron: 'M4.5 6.5L8 10l3.5-3.5',
+  undo: 'M5.5 3l-3.5 3.5l3.5 3.5M2 6.5h8a3.5 3.5 0 0 1 0 7H6.5',
+  redo: 'M10.5 3l3.5 3.5l-3.5 3.5M14 6.5H6a3.5 3.5 0 0 0 0 7h3.5',
+  fit: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3',
+  tidy: 'M1.5 6.5h4v3h-4zM10.5 2.5h4v3h-4zM10.5 10.5h4v3h-4zM5.5 8H8M10.5 4H8v8h2.5',
+  search: 'M2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M10.3 10.3l3.7 3.7',
+  bypass: 'M1.5 10.5h2v-7h9v7h2M6.5 8.5h3v4h-3z',
+  duplicate: 'M5.5 5.5h8v8h-8zM5.5 10.5h-3v-8h8v3',
+  trash: 'M2.5 4.5h11M6 4.5v-2h4v2M3.8 4.5l.7 9h7l.7-9M6.6 7.5v3M9.4 7.5v3',
+  save: 'M2.5 2.5h8.5l2.5 2.5v8.5h-11zM5.5 2.5v3h4v-3M5 13.5v-4.5h6v4.5',
+  group: 'M1.5 3.5h13v9h-13zM4.5 6.5h2.5v3h-2.5zM9 6.5h2.5v3H9z',
+  ungroup:
+    'M1.5 5.5v-2h2M12.5 3.5h2v2M14.5 10.5v2h-2M3.5 12.5h-2v-2M4.5 6.5h2.5v3h-2.5zM9 6.5h2.5v3H9z',
+  fold: 'M2.5 8h11M8 1.5v4M6 3.5l2 2l2-2M8 14.5v-4M6 12.5l2-2l2 2',
+  unfold: 'M2.5 8h11M8 5.5v-4M6 3.5l2-2l2 2M8 10.5v4M6 12.5l2 2l2-2',
+  unplug: 'M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9V7a4.5 4.5 0 0 1-9 0zM8 11.5v3',
+  folder: 'M1.5 12.5v-9h4.5l1.5 2h7v7z',
+  more: dot(3.5, 8, 0.6) + dot(8, 8, 0.6) + dot(12.5, 8, 0.6),
+  // For sound
+  play: 'M4.5 3l8 5l-8 5z',
+  stop: 'M4 4h8v8H4z',
+  record: 'M4 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
   // Panels
-  presets: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-  library: 'M5 4v16M9 4v16M13 4.5l5.5 15',
-  inspector: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
-  dockLeft: 'M3 5h18v14H3zM9 5v14',
-  dockRight: 'M3 5h18v14H3zM15 5v14',
-  popOut: 'M13 4h7v7M20 4l-9 9M18 14v6H4V6h6',
+  presets: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
+  library: 'M1.5 2.5h3v11h-3zM4.5 5.5h3v8h-3zM9.4 4.2l2.4-.7l2.7 9.3l-2.4 .7z',
+  inspector:
+    'M1.5 5H8M12 5h2.5M8 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M1.5 11H4M8 11h6.5M4 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  dockLeft: 'M1.5 2.5h13v11h-13zM5.5 2.5v11',
+  dockRight: 'M1.5 2.5h13v11h-13zM10.5 2.5v11',
+  popOut: 'M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5v4h-9v-9h4',
   // What a rig is made of
-  pedal: 'M6 3h12v18H6zM9 7h.01M15 7h.01M10 15a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
-  amp: 'M3 6h18v13H3zM3 11h18M7 8.5h.01M11 8.5h.01M15 8.5h.01',
-  cab: 'M4 3h16v18H4zM8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 12h.01',
-  utility: 'M4 12h6M10 12l4-6h6M10 12l4 6h6',
-  analyzer: 'M3 12h4l3-8 4 16 3-8h4',
-  input: 'M3 12h11M10 8l4 4-4 4M14 4h6v16h-6',
-  output: 'M10 12h11M17 8l4 4-4 4M10 4H4v16h6',
-  lane: 'M3 6h18v12H3zM3 10h18',
-  sample: 'M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4',
-  nam: 'M12 4v4M12 16v4M4 12h4M16 12h4M8 8h8v8H8z',
+  pedal: 'M3.5 1.5h9v13h-9zM6.5 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0' + dot(6, 5) + dot(10, 5),
+  amp: 'M1.5 3.5h13v9h-13zM1.5 7.5h13' + dot(4.5, 5.5) + dot(8, 5.5) + dot(11.5, 5.5),
+  cab: 'M2.5 1.5h11v13h-11zM4.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0' + dot(8, 8),
+  utility: 'M1.5 7.5H6M14.5 3.5h-4L6 7.5l4.5 4h4',
+  analyzer: 'M1.5 7.5H4l2-5l3.5 10l2-5h3',
+  input: 'M1.5 7.5h8M6.5 4.5l3 3l-3 3M9.5 2.5h4v10h-4',
+  output: 'M6.5 7.5h8M11.5 4.5l3 3l-3 3M6.5 2.5h-4v10h4',
+  lane: 'M1.5 2.5h13v11h-13zM1.5 5.5h13M4.5 9.5h7' + dot(4.5, 9.5) + dot(11.5, 9.5),
+  sample: 'M1.5 6.5v3M4.5 4v8M7.5 6v4M10.5 2.5v11M13.5 6.5v3',
+  nam: 'M4.5 4.5h7v7h-7zM6.5 4.5v-3M9.5 4.5v-3M6.5 14.5v-3M9.5 14.5v-3M1.5 6.5h3M1.5 9.5h3M11.5 6.5h3M11.5 9.5h3',
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
-/** An icon, as large as the text it stands in. */
+/** Filled, as on the buttons of any player. */
+const SOLID: ReadonlySet<IconName> = new Set(['play', 'stop', 'record']);
+
 export function icon(name: IconName): SVGSVGElement {
   const e = document.createElementNS(SVG, 'svg');
-  e.setAttribute('class', 'icon');
-  e.setAttribute('viewBox', '0 0 24 24');
+  e.setAttribute('class', `icon icon--${name}${SOLID.has(name) ? ' is-solid' : ''}`);
+  e.setAttribute('viewBox', '0 0 16 16');
   e.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(SVG, 'path');
   path.setAttribute('d', PATHS[name]);
   e.append(path);
   return e;
+}
+
+/** Gives a button an icon and a text. It may be called often: nothing happens if it has them. */
+export function setLabel(button: HTMLElement, name: IconName, text: string): void {
+  const has = button.querySelector('.icon')?.classList.contains(`icon--${name}`);
+  if (has && button.textContent === text) return;
+  button.replaceChildren(icon(name), text);
+}
+
+/** Gives a button an icon alone, and a name for those who do not see it. */
+export function setIcon(button: HTMLElement, name: IconName, label: string): void {
+  if (!button.querySelector(`.icon--${name}`)) button.replaceChildren(icon(name));
+  button.setAttribute('aria-label', label);
+}
+
+/**
+ * Draws the icons of the page as it is written in HTML: before the text of every element with a
+ * `data-icon`. The stylesheet keeps their place free until then.
+ */
+export function drawIcons(root: ParentNode): void {
+  for (const e of root.querySelectorAll<HTMLElement>('[data-icon]')) {
+    const name = e.dataset.icon;
+    if (name === undefined || !isIcon(name)) continue;
+    delete e.dataset.icon;
+    e.prepend(icon(name));
+  }
+}
+
+function isIcon(name: string): name is IconName {
+  return name in PATHS;
 }

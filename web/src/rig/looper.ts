@@ -2,6 +2,7 @@
 
 import type { Tap } from '../audio/types';
 import type { Graph, GraphNode } from '../graph';
+import { setIcon, setLabel, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
 
 export const LOOPER = 'looper';
@@ -34,12 +35,12 @@ export function looperStatus(values: Float32Array | undefined): LooperStatus | n
 const UNDO = ['nothing', 'undo', 'redo'] as const;
 
 /** What the footswitch would do next. */
-const NEXT: Readonly<Record<LooperState, string>> = {
-  empty: 'Record',
-  recording: 'Play',
-  playing: 'Overdub',
-  overdubbing: 'Play',
-  stopped: 'Play',
+const NEXT: Readonly<Record<LooperState, readonly [IconName, string]>> = {
+  empty: ['record', 'Record'],
+  recording: ['play', 'Play'],
+  playing: ['record', 'Overdub'],
+  overdubbing: ['play', 'Play'],
+  stopped: ['play', 'Play'],
 };
 
 const s = (seconds: number) => seconds.toFixed(1);
@@ -88,10 +89,9 @@ class LooperView {
   private readonly clear: HTMLButtonElement;
 
   constructor(act: (action: LooperAction) => void) {
-    const button = (className: string, action: LooperAction, text: string, title: string) => {
+    const button = (className: string, action: LooperAction, title: string) => {
       const b = el('button', className);
       b.type = 'button';
-      b.textContent = text;
       b.title = title;
       if (action === 'press' || action === 'stop') {
         // In time with the music: when it goes down, not when it comes up again.
@@ -111,11 +111,13 @@ class LooperView {
     const track = el('div', 'rig-loop-track');
     track.append(this.bar);
     this.display.append(track, this.readout);
-    this.footswitch = button('rig-footswitch', 'press', '', '');
+    this.footswitch = button('rig-footswitch', 'press', '');
     this.pedal.append(this.footswitch, this.next);
-    this.stop = button('mode-btn', 'stop', 'Stop', 'Stop, and keep the loop');
-    this.undo = button('mode-btn', 'undo', 'Undo', '');
-    this.clear = button('mode-btn', 'clear', 'Clear', 'Forget the loop');
+    this.stop = button('mode-btn', 'stop', 'Stop, and keep the loop');
+    setIcon(this.stop, 'stop', 'Stop');
+    this.undo = button('mode-btn', 'undo', '');
+    this.clear = button('mode-btn', 'clear', 'Forget the loop');
+    setIcon(this.clear, 'trash', 'Clear');
     this.buttons.append(this.stop, this.undo, this.clear);
     this.render();
   }
@@ -127,16 +129,17 @@ class LooperView {
     this.pedal.dataset.state = state;
     this.readout.textContent = looperText(status);
     this.bar.style.width = `${looperProgress(status) * 100}%`;
-    this.next.textContent = NEXT[state];
-    this.footswitch.setAttribute('aria-label', `Looper: ${NEXT[state]}`);
-    this.footswitch.title = NEXT[state];
+    const [next, text] = NEXT[state];
+    setLabel(this.next, next, text);
+    this.footswitch.setAttribute('aria-label', `Looper: ${text}`);
+    this.footswitch.title = text;
     const usable = status !== null && !this.bypassed;
     this.footswitch.disabled = !usable;
     this.stop.disabled = !usable || state === 'empty' || state === 'stopped';
     this.clear.disabled = !usable || state === 'empty';
     this.undo.disabled = !usable || status.undo === 'nothing';
     const redo = status?.undo === 'redo';
-    this.undo.textContent = redo ? 'Redo' : 'Undo';
+    setIcon(this.undo, redo ? 'redo' : 'undo', redo ? 'Redo' : 'Undo');
     this.undo.title = redo ? 'Bring the last overdub back' : 'Take the last overdub back';
   }
 }

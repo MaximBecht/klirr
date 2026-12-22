@@ -2,6 +2,7 @@
 
 import type { Tap } from '../audio/types';
 import type { Sample, Samples } from '../samples/library';
+import { setLabel } from './icons';
 import { playerProgress, playerStatus, playerText, type PlayerStatus } from '../samples/status';
 
 /** The sample player in the engine's default rig, and what it has for its `sample` setting. */
@@ -90,7 +91,8 @@ export class SampleStrip {
   private render(): void {
     const { play, bar, time } = this.e;
     play.disabled = this.busy;
-    play.textContent = this.playing ? '■ STOP SAMPLE' : '▶ PLAY SAMPLE';
+    if (this.playing) setLabel(play, 'stop', 'STOP SAMPLE');
+    else setLabel(play, 'play', 'PLAY SAMPLE');
     play.classList.toggle('btn--start', !this.playing);
     play.classList.toggle('btn--stop', this.playing);
     bar.style.width = `${playerProgress(this.status) * 100}%`;

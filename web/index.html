@@ -133,10 +133,18 @@
           </div>
         </div>
         <div class="transport">
-          <button type="button" class="btn btn--start" id="start">▶ ENGAGE</button>
-          <button type="button" class="btn btn--stop" id="stop" disabled>■ STOP</button>
-          <button type="button" class="btn btn--bypass" id="bypass" aria-pressed="false">
-            ⊘ BYPASS
+          <button type="button" class="btn btn--start" id="start" data-icon="play">ENGAGE</button>
+          <button type="button" class="btn btn--stop" id="stop" data-icon="stop" disabled>
+            STOP
+          </button>
+          <button
+            type="button"
+            class="btn btn--bypass"
+            id="bypass"
+            data-icon="bypass"
+            aria-pressed="false"
+          >
+            BYPASS
           </button>
         </div>
         <!-- Everything here is about the audio setup, so all of it opens the audio settings. -->
@@ -176,7 +184,7 @@
 
       <section class="sample-section" id="sample-section" aria-label="Sample player" data-web>
         <div class="section-label">NO GUITAR AT HAND?</div>
-        <button type="button" class="btn" id="sample-play">▶ PLAY SAMPLE</button>
+        <button type="button" class="btn" id="sample-play" data-icon="play">PLAY SAMPLE</button>
         <select class="device-select" id="sample-select" aria-label="Sample"></select>
         <div class="sample-track" aria-hidden="true">
           <div class="sample-bar" id="sample-bar"></div>
@@ -220,9 +228,8 @@
             popovertarget="presets-panel"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
         <div class="preset-row" id="preset-menu-row">
           <select class="device-select" id="preset-select" aria-label="Preset" autofocus></select>
@@ -265,9 +272,8 @@
             popovertarget="audio-panel"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
 
         <section class="settings-section" aria-labelledby="audio-device-title">
@@ -328,8 +334,13 @@
           <div class="settings-rows settings-engage" id="audio-lat-engage-row">
             <span class="settings-label">Audio is off</span>
             <span class="settings-control">
-              <button type="button" class="btn btn--start btn--compact" id="audio-lat-engage">
-                ▶ ENGAGE
+              <button
+                type="button"
+                class="btn btn--start btn--compact"
+                id="audio-lat-engage"
+                data-icon="play"
+              >
+                ENGAGE
               </button>
             </span>
           </div>
@@ -401,9 +412,8 @@
             popovertarget="cabinet-panel"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
         <div class="panel-text">
           <p>
@@ -433,9 +443,8 @@
             popovertarget="tuner-panel"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
 
         <div class="tuner-display" id="tuner-display">
@@ -463,8 +472,13 @@
           </div>
           <div class="tuner-off" id="tuner-off">
             <span id="tuner-off-why">Audio is off</span>
-            <button type="button" class="btn btn--start btn--compact" id="tuner-engage">
-              ▶ ENGAGE
+            <button
+              type="button"
+              class="btn btn--start btn--compact"
+              id="tuner-engage"
+              data-icon="play"
+            >
+              ENGAGE
             </button>
           </div>
         </div>
@@ -484,18 +498,16 @@
                 class="btn btn--ghost"
                 id="tuner-ref-down"
                 aria-label="Lower the reference"
-              >
-                −
-              </button>
+                data-icon="remove"
+              ></button>
               <output id="tuner-ref" aria-live="polite">A4 = 440 Hz</output>
               <button
                 type="button"
                 class="btn btn--ghost"
                 id="tuner-ref-up"
                 aria-label="Raise the reference"
-              >
-                +
-              </button>
+                data-icon="add"
+              ></button>
             </span>
           </div>
           <div class="tuner-control">
@@ -526,9 +538,8 @@
             popovertarget="latency-info"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
 
         <div class="latency-figures">
@@ -660,9 +671,8 @@
             popovertarget="help-panel"
             popovertargetaction="hide"
             aria-label="Close"
-          >
-            ×
-          </button>
+            data-icon="close"
+          ></button>
         </div>
 
         <!-- For the rig canvas only. -->
