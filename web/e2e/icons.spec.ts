@@ -33,7 +33,7 @@ test('every button of the rig view has a name, and one with only an icon says mo
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await expect(button('UNDO')).toHaveAttribute('title', 'Undo (Ctrl+Z)');
   await expect(button('REDO')).toHaveAttribute('title', 'Redo (Ctrl+Y)');
-  const icons = page.locator('.rig-toolbar .btn--icon');
+  const icons = page.locator(':is(.rig-toolbar, .rig-view-tools) .btn--icon');
   await expect(icons).toHaveCount(5);
   for (const b of await icons.all()) await expect(b).toHaveAttribute('title', /\w/);
   // No icon of the page's HTML was forgotten, or misspelled.

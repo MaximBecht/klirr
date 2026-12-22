@@ -11,6 +11,7 @@
   min-height: 0;
 }
 .rig-view {
+  container: rig-view / inline-size;
   position: relative;
   flex: 1 0 340px;
   display: flex;

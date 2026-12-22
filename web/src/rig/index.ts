@@ -176,6 +176,8 @@ export class Rig {
   private readonly canvas: RigCanvas;
   /** The canvas, and what lies on it. */
   private readonly view = el('div', 'rig-view');
+  /** The lower edge of the canvas: what the app has to say, and the zoom at its end. */
+  private readonly foot = el('div', 'rig-toast-place rig-foot');
   private readonly menu = new AddMenu();
   private readonly library: LaneLibrary;
   private readonly modelLibrary: ModelLibrary;
@@ -388,7 +390,8 @@ export class Rig {
       },
     });
     this.panel = panel;
-    this.view.append(this.canvas.element);
+    // Before the canvas, as the Tab key would otherwise have to go through the whole rig first.
+    this.view.append(this.foot, this.canvas.element);
     const { tuner } = opts;
     const dock = new Dock(
       this.view,
@@ -492,6 +495,17 @@ export class Rig {
       },
       { iconOnly, title: 'Show the whole rig' },
     );
+    const viewTools = el('div', 'rig-view-tools');
+    viewTools.setAttribute('role', 'group');
+    viewTools.setAttribute('aria-label', 'Zoom');
+    viewTools.append(
+      zoomButton('remove', 'Zoom out', 1 / 1.2),
+      zoom,
+      zoomButton('add', 'Zoom in', 1.2),
+      fit,
+    );
+    this.foot.append(viewTools);
+    this.canvas.keepClear(viewTools);
     const tidy = toolButton(
       'tidy',
       'TIDY UP',
@@ -521,21 +535,7 @@ export class Rig {
     const toolbar = el('div', 'rig-toolbar');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Rig tools');
-    toolbar.append(
-      presets,
-      libraryButton,
-      inspectorButton,
-      tunerButton,
-      add,
-      tidy,
-      undo,
-      redo,
-      el('span', 'rig-space'),
-      zoomButton('remove', 'Zoom out', 1 / 1.2),
-      zoom,
-      zoomButton('add', 'Zoom in', 1.2),
-      fit,
-    );
+    toolbar.append(presets, libraryButton, inspectorButton, tunerButton, add, tidy, undo, redo);
     this.menu.onClose = () => {
       this.canvas.letGo();
     };
@@ -651,10 +651,8 @@ export class Rig {
 
   /** Shows the app's status line on the lower edge of the canvas. */
   holdStatus(status: HTMLElement): void {
-    const place = el('div', 'rig-toast-place');
     status.classList.add('rig-toast');
-    place.append(status);
-    this.view.append(place);
+    this.foot.prepend(status);
     this.dock.setStatus(status);
   }
 

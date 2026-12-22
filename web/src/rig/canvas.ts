@@ -59,6 +59,8 @@ const TINIEST_ZOOM = 0.02;
 const MAX_ZOOM = 2;
 /** Space left around the rig when it is framed, in pixels; less of it on a narrow screen. */
 const FIT_MARGIN = 40;
+/** Between what lies on the canvas and the rig (px). */
+const CLEARANCE = 24;
 /** Below this zoom, no finger can mean a certain knob or button. */
 const FAR_ZOOM = 0.35;
 /** The dots of the grid are never nearer to each other than this, in pixels. */
@@ -191,6 +193,7 @@ export class RigCanvas {
   private returning = false;
   private pan: Point = { x: 0, y: 0 };
   private zoom = 1;
+  private tools: HTMLElement | null = null;
   /** Whether the user has moved the view; until then the rig is kept in frame. */
   private viewTouched = false;
   private drawn = false;
@@ -226,24 +229,45 @@ export class RigCanvas {
 
   // ── View ─────────────────────────────────────────────────
 
-  /** What there is to frame, and the zoom at which it fits. */
-  private frame(): { rect: Rect; zoom: number } {
+  /** Names what lies on a lower corner of the canvas: the framed rig is not to go below it. */
+  keepClear(tools: HTMLElement): void {
+    this.tools = tools;
+    tools.addEventListener('wheel', this.onWheel, { passive: false });
+  }
+
+  private readonly onWheel = (ev: WheelEvent): void => {
+    ev.preventDefault();
+    const speed = (ev.ctrlKey ? 0.01 : 0.0015) * (ev.deltaMode === 1 ? 20 : 1);
+    this.zoomBy(Math.exp(-ev.deltaY * speed), this.local(ev));
+  };
+
+  /** What there is to frame, the zoom at which it fits, and the height that it has for that. */
+  private frame(): { rect: Rect; zoom: number; height: number } {
     const { clientWidth: w, clientHeight: h } = this.element;
     const rect = graphBounds(this.editor.graph, this.editor.cat) ?? { x: 0, y: 0, w: 1, h: 1 };
     const margin = 2 * Math.min(FIT_MARGIN, w / 20);
-    const zoom = Math.min((w - margin) / rect.w, (h - margin) / rect.h);
-    return { rect, zoom: clamp(zoom, TINIEST_ZOOM, 1) };
+    const within = (height: number) => {
+      const zoom = Math.min((w - margin) / rect.w, (height - margin) / rect.h);
+      return { rect, zoom: clamp(zoom, TINIEST_ZOOM, 1), height };
+    };
+    const whole = within(h);
+    // The rig is in the middle, so it reaches as far to the left as to the right.
+    const { offsetWidth, offsetHeight } = this.tools ?? { offsetWidth: 0, offsetHeight: 0 };
+    const isBelowTools =
+      (w - rect.w * whole.zoom) / 2 < offsetWidth + CLEARANCE &&
+      (h - rect.h * whole.zoom) / 2 < offsetHeight + CLEARANCE;
+    return isBelowTools ? within(h - offsetHeight) : whole;
   }
 
   /** Frames the whole rig, at full size if it fits. */
   fit(): void {
     const { clientWidth: w, clientHeight: h } = this.element;
     if (w === 0 || h === 0) return;
-    const { rect: r, zoom } = this.frame();
+    const { rect: r, zoom, height } = this.frame();
     this.zoom = zoom;
     this.pan = {
       x: (w - r.w * this.zoom) / 2 - r.x * this.zoom,
-      y: (h - r.h * this.zoom) / 2 - r.y * this.zoom,
+      y: (height - r.h * this.zoom) / 2 - r.y * this.zoom,
     };
     this.viewTouched = false;
     this.applyView();
@@ -684,15 +708,7 @@ export class RigCanvas {
       const end = endOf(ev.target);
       if (end) this.pressJack(end);
     });
-    e.addEventListener(
-      'wheel',
-      (ev) => {
-        ev.preventDefault();
-        const speed = (ev.ctrlKey ? 0.01 : 0.0015) * (ev.deltaMode === 1 ? 20 : 1);
-        this.zoomBy(Math.exp(-ev.deltaY * speed), this.local(ev));
-      },
-      { passive: false },
-    );
+    e.addEventListener('wheel', this.onWheel, { passive: false });
     // A node or a lane reached with the Tab key is selected.
     e.addEventListener('focusin', (ev) => {
       const t = ev.target;

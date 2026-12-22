@@ -78,20 +78,10 @@
   border-color: var(--amber);
   color: var(--amber-glow);
 }
-.rig-space {
-  flex: 1;
-}
 .rig-toolbar .rig-presets {
   border-color: var(--amber);
   background: var(--amber-dim);
   color: var(--amber-glow);
-}
-.rig-zoom {
-  min-width: 48px;
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  color: var(--text-dim);
 }
 
 /* On a phone there is room for one of the two: the names. */
@@ -102,7 +92,6 @@
   .rig-toolbar .btn:not(.btn--icon, .rig-add) > .icon {
     display: none;
   }
-  /* Two rows: what opens something, with "Fit" at its end, and what is done with the rig. */
   .rig-toolbar {
     padding-inline: 12px;
   }
@@ -110,21 +99,13 @@
     padding-inline: 8px;
     letter-spacing: 0.05em;
   }
-  .rig-toolbar > :nth-child(n + 5) {
-    order: 2;
-  }
-  .rig-toolbar > :last-child {
-    order: 1;
-    margin-left: auto;
-  }
-  .rig-toolbar > .rig-zoom {
-    display: none;
-  }
 }
 
 /* ── Canvas ────────────────────────────────────────────── */
 .rig-canvas {
   position: relative;
+  /* What lies on it does not mix with what is in it. */
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -209,15 +190,100 @@
 .rig-toast-place {
   position: absolute;
   inset: 0;
-  z-index: 3;
   display: flex;
   justify-content: center;
   align-items: flex-end;
   padding: 14px;
   pointer-events: none;
 }
+/* On the canvas it shares the line with the zoom, which has its place at the end. */
+.rig-foot {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+.rig-view-tools {
+  --row: 32px;
+  position: sticky;
+  bottom: 14px;
+  /* Under a panel that lies over the canvas. */
+  z-index: 1;
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border-hi);
+  border-radius: 5px;
+  background: #1d1d23f2;
+  box-shadow: 0 4px 16px #000a;
+  pointer-events: auto;
+}
+.rig-view-tools .btn {
+  width: 36px;
+  height: var(--row);
+  justify-content: center;
+  border: none;
+  border-radius: 0;
+}
+.rig-view-tools .btn:focus-visible {
+  outline-offset: -2px;
+}
+.rig-view-tools > :last-child {
+  box-shadow: -1px 0 var(--border-hi);
+}
+.rig-zoom {
+  min-width: 48px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text);
+}
+/* A finger needs more of it. */
+@media (pointer: coarse) {
+  .rig-view-tools {
+    --row: 40px;
+  }
+  .rig-view-tools .btn {
+    width: 44px;
+  }
+}
+/* No room for both in one line. */
+@container rig-view (max-width: 640px) {
+  .rig-foot {
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    display: flex;
+  }
+  .rig-foot > .rig-view-tools {
+    align-self: flex-end;
+  }
+  .rig-foot > .rig-toast.footer-status {
+    bottom: 64px;
+  }
+}
+/* There a panel lies over the canvas (dock.css): the zoom goes where the canvas is seen. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .rig-stage:has(.rig-dock--right:not([hidden])) .rig-view-tools {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+}
+@media (min-width: 601px) and (max-width: 900px) {
+  @container rig-view (max-width: 640px) {
+    .rig-stage:has(.rig-dock--right:not([hidden])) .rig-foot > .rig-view-tools {
+      align-self: flex-start;
+    }
+  }
+}
 .rig-toast.footer-status {
   position: sticky;
+  z-index: 3;
+  grid-column: 2;
   bottom: 14px;
   flex: 0 1 auto;
   max-width: 640px;

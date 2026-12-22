@@ -256,6 +256,10 @@ inspector has the settings of what is selected, one to a row, and scrolls, so it
 with many of them; what is done with a node is in the node's menu. The layout is kept as `layout`,
 next to the rig.
 
+What only changes the view of the canvas is on the canvas: zoom and *Fit*, in its lower right corner,
+or at the left where a panel lies over the right side. Messages share that line, or go above it, and
+the framed rig stays clear of it.
+
 Each panel can go into a window of its own (`web/src/rig/popout.ts`), for users with several
 displays. The window is an empty page without scripts: the panel's element moves into it, and the
 main window's code goes on working on it. So what is in a panel asks its own element for the document
