@@ -1425,7 +1425,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   await expect(library).toHaveCount(0);
   await page.getByRole('button', { name: 'LIBRARY' }).click();
   // What comes with Klirr: two cabinets, seven riffs, six rigs and six lanes.
-  await expect(list.getByRole('option')).toHaveCount(21);
+  await expect(library.getByText('21 of 21')).toBeVisible();
 
   // Added, files do not change the rig.
   await picker.setInputFiles([
@@ -1434,7 +1434,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
     namFile('Loud Amp.nam', 4, { gear_type: 'amp' }),
   ]);
   await expect(says).toHaveText('Added to the library: 3 files.');
-  await expect(list.getByRole('option')).toHaveCount(24);
+  await expect(library.getByText('24 of 24')).toBeVisible();
   await expect(page.locator('.rig-node')).toHaveCount(8);
   await expect(node(page, 'Amp')).toBeVisible();
 
@@ -1472,7 +1472,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   // It is all still there on the next visit, and plays.
   await page.waitForTimeout(500);
   await openRig(page);
-  await expect(list.getByRole('option')).toHaveCount(24);
+  await expect(library.getByText('24 of 24')).toBeVisible();
   await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav');
   await expect(cabinetMenu(page)).not.toHaveClass(/is-lost/);
   await engage(page);
@@ -1486,6 +1486,7 @@ test('the library keeps files, and puts them into the rig', async ({ app: page }
   await details.getByRole('button', { name: 'SURE?' }).click();
   await expect(says).toHaveText('Cabinet IR deleted: Cab.wav');
   await expect(cabinetMenu(page).locator('option:checked')).toHaveText('Cab.wav (not here)');
+  await library.getByRole('button', { name: 'Filters' }).click();
   await library.getByLabel('Where it is').selectOption('Not here');
   await expect(list.getByRole('option')).toHaveCount(1);
   await row('Cab.wav').click();

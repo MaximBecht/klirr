@@ -7,6 +7,7 @@ import { describe, NAM_PREFIX, type ModelInfo } from '../models/types';
 import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
 import { search } from '../rig/search';
 import { soundKey, type SoundFile } from './sounds';
+import { cleanTags, hasTag, NO_TAG, type TagMap } from './tags';
 
 export type AssetKind = 'nam' | 'ir' | 'sample' | 'preset' | 'lane';
 
@@ -32,7 +33,13 @@ export interface Asset {
   facts: readonly (readonly [string, string])[];
   /** What uses it: this rig, presets, lanes. */
   usedIn: readonly string[];
+  /** The folder it is in, inside the library's, with `/` between names; empty for none. */
+  folder: string;
+  tags: readonly string[];
 }
+
+/** One asset has it: its kind and id. */
+export const assetKey = ({ kind, id }: Pick<Asset, 'kind' | 'id'>) => `${kind}:${id}`;
 
 export const KIND_NAMES: Readonly<Record<AssetKind, string>> = {
   nam: 'NAM models',
@@ -73,14 +80,12 @@ export function fileOf(raw: unknown): FileRef | null {
   return id === null ? null : { kind: isIr ? 'ir' : 'sample', id, name: text(config?.fileName) };
 }
 
-const refKey = ({ kind, id }: Pick<FileRef, 'id'> & { kind: AssetKind }) => `${kind}:${id}`;
-
 /** The files that nodes play, each once. */
 export function filesOf(nodes: Iterable<unknown>): FileRef[] {
   const refs = new Map<string, FileRef>();
   for (const n of nodes) {
     const ref = fileOf(n);
-    if (ref && !refs.has(refKey(ref))) refs.set(refKey(ref), ref);
+    if (ref && !refs.has(assetKey(ref))) refs.set(assetKey(ref), ref);
   }
   return [...refs.values()];
 }
@@ -113,6 +118,8 @@ export interface BuiltIn {
   key: string;
   name: string;
   about: string;
+  /** The kind of sound a rig has, in a word or two. */
+  style?: string;
 }
 
 export interface Inventory {
@@ -126,10 +133,14 @@ export interface Inventory {
   builtIn: { rigs: readonly BuiltIn[]; lanes: readonly BuiltIn[] };
   /** The files that the rig on the canvas plays. */
   rig: readonly FileRef[];
+  /** The user's tags for all but presets, which have their own. */
+  tags: TagMap;
 }
 
 /** The id of the asset that a built-in lane or rig is. */
 export const builtInId = ({ key }: Pick<BuiltIn, 'key'>) => `klirr:${key}`;
+
+const NAMES = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** Everything there is, and what is missing, by kind and then by name. */
 export function listAssets(inv: Inventory): Asset[] {
@@ -137,7 +148,7 @@ export function listAssets(inv: Inventory): Asset[] {
   const names = new Map<string, FileRef>();
   const use = (refs: readonly FileRef[], user: string) => {
     for (const ref of refs) {
-      const key = refKey(ref);
+      const key = assetKey(ref);
       users.set(key, [...(users.get(key) ?? []), user]);
       if (!names.get(key)?.name) names.set(key, ref);
     }
@@ -146,14 +157,17 @@ export function listAssets(inv: Inventory): Asset[] {
   for (const p of inv.presets) if (p.rig) use(filesOfStored(p.rig), `Preset ${p.name}`);
   for (const l of inv.lanes) use(filesOfStored(l.lane), `Lane ${l.name}`);
 
+  const tagsOf = (key: string) => inv.tags.get(key) ?? [];
   const here = new Map<string, Asset>();
-  const add = (asset: Omit<Asset, 'usedIn'>) => {
-    here.set(refKey(asset), { ...asset, usedIn: users.get(refKey(asset)) ?? [] });
+  const add = (asset: Omit<Asset, 'usedIn' | 'tags' | 'folder'>, folder = '') => {
+    const key = assetKey(asset);
+    here.set(key, { ...asset, folder, usedIn: users.get(key) ?? [], tags: tagsOf(key) });
   };
   const builtIn = { place: 'built-in', about: 'Built in', facts: [] } as const;
 
   for (const m of inv.models) {
-    add({ kind: 'nam', id: m.id, name: m.name, place: 'here', about: describe(m), facts: [] });
+    const { id, name, folder } = m;
+    add({ kind: 'nam', id, name, place: 'here', about: describe(m), facts: [] }, folder);
   }
   CABINET_NAMES.forEach((name, i) => {
     // Not "Off", nor the one that stands for the files.
@@ -164,14 +178,14 @@ export function listAssets(inv: Inventory): Asset[] {
     const about = [f.seconds === null ? '' : duration(f.seconds), fileSize(f.size)]
       .filter((t) => t !== '')
       .join(' · ');
-    add({ kind: f.kind, id: f.id, name: f.name, place: 'here', about, facts: [] });
+    add({ kind: f.kind, id: f.id, name: f.name, place: 'here', about, facts: [] }, f.folder);
   }
 
   /** What a stored rig or lane needs, and whether that is here. */
   const needs = (refs: readonly FileRef[]) => {
-    const lost = refs.filter((r) => !here.has(refKey(r))).length;
+    const lost = refs.filter((r) => !here.has(assetKey(r))).length;
     const list = refs.map((r) => {
-      const file = here.get(refKey(r));
+      const file = here.get(assetKey(r));
       return file ? file.name : `${r.name || 'a file'} (not here)`;
     });
     return {
@@ -183,7 +197,8 @@ export function listAssets(inv: Inventory): Asset[] {
     (kind: 'preset' | 'lane', what: string) =>
     (b: BuiltIn): Asset => ({
       ...{ kind, id: builtInId(b), name: b.name, place: 'built-in', about: `${what} · Built in` },
-      ...{ facts: [['About', b.about]], usedIn: [] },
+      ...{ facts: [['About', b.about]], usedIn: [], folder: '' },
+      tags: kind === 'lane' ? tagsOf(`lane:${builtInId(b)}`) : cleanTags([b.style]),
     });
   const stored: Asset[] = [
     ...inv.builtIn.rigs.map(ready('preset', 'Rig')),
@@ -192,12 +207,18 @@ export function listAssets(inv: Inventory): Asset[] {
       const { lost, facts } = needs(p.rig ? filesOfStored(p.rig) : []);
       const about = [p.kind === 'rig' ? 'Rig' : 'Amp preset', ...lost].join(' · ');
       const id = `${p.kind}:${p.name}`;
-      return { kind: 'preset', id, name: p.name, place: 'here', about, facts, usedIn: [] };
+      return {
+        ...{ kind: 'preset', id, name: p.name, place: 'here', about, facts },
+        ...{ usedIn: [], folder: '', tags: cleanTags(p.tags) },
+      };
     }),
     ...inv.lanes.map((l): Asset => {
       const { lost, facts } = needs(filesOfStored(l.lane));
       const about = ['Lane', ...lost].join(' · ');
-      return { kind: 'lane', id: l.name, name: l.name, place: 'here', about, facts, usedIn: [] };
+      return {
+        ...{ kind: 'lane', id: l.name, name: l.name, place: 'here', about, facts },
+        ...{ usedIn: [], folder: '', tags: tagsOf(`lane:${l.name}`) },
+      };
     }),
   ];
   const missing = [...names].flatMap(([key, ref]): Asset[] =>
@@ -212,6 +233,8 @@ export function listAssets(inv: Inventory): Asset[] {
             about: 'Not here',
             facts: [],
             usedIn: users.get(key) ?? [],
+            folder: '',
+            tags: tagsOf(key),
           },
         ],
   );
@@ -219,7 +242,7 @@ export function listAssets(inv: Inventory): Asset[] {
   return [...here.values(), ...stored, ...missing].sort(
     (a, b) =>
       kinds.indexOf(a.kind) - kinds.indexOf(b.kind) ||
-      a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) ||
+      NAMES.compare(a.name, b.name) ||
       (a.id < b.id ? -1 : 1),
   );
 }
@@ -229,19 +252,47 @@ export interface AssetFilter {
   text: string;
   kind: AssetKind | null;
   place: Place | null;
+  /** What is in this folder, or in one inside it. */
+  folder: string | null;
+  /** What has all of these tags; or none at all, for `NO_TAG`. */
+  tags: readonly string[];
 }
 
-/** The assets that `filter` lets through; with words to look for, the best come first. */
-export function findAssets(assets: readonly Asset[], filter: AssetFilter): Asset[] {
+/** All there is. */
+export const NO_FILTER: AssetFilter = { text: '', kind: null, place: null, folder: null, tags: [] };
+
+/**
+ * The assets that `filter` lets through; with words to look for, the best come first. Those with
+ * the keys in `held` may have other tags.
+ */
+export function findAssets(
+  assets: readonly Asset[],
+  { text, kind, place, folder, tags }: AssetFilter,
+  held: ReadonlySet<string> = new Set(),
+): Asset[] {
+  const isTagged = (a: Asset) =>
+    tags.every((t) => (t === NO_TAG ? a.tags.length === 0 : hasTag(a, t)));
   const entries = assets
-    .filter((a) => filter.kind === null || a.kind === filter.kind)
-    .filter((a) => filter.place === null || a.place === filter.place)
+    .filter((a) => kind === null || a.kind === kind)
+    .filter((a) => place === null || a.place === place)
+    .filter((a) => folder === null || `${a.folder}/`.startsWith(`${folder}/`))
+    .filter((a) => tags.length === 0 || held.has(assetKey(a)) || isTagged(a))
     .map((asset) => ({
       asset,
       name: asset.name,
-      category: `${KIND_NAMES[asset.kind]} ${asset.about}`,
+      category: [KIND_NAMES[asset.kind], asset.about, asset.folder, ...asset.tags].join(' '),
     }));
-  return search(entries, filter.text).map((e) => e.asset);
+  return search(entries, text).map((e) => e.asset);
+}
+
+/** The folders that assets are in, and the folders around those. */
+export function foldersOf(assets: readonly Asset[]): string[] {
+  const all = new Set<string>();
+  for (const folder of new Set(assets.map((a) => a.folder))) {
+    const names = folder === '' ? [] : folder.split('/');
+    names.forEach((_, i) => all.add(names.slice(0, i + 1).join('/')));
+  }
+  return [...all].sort((a, b) => NAMES.compare(a, b));
 }
 
 /** The setting of a node that plays a sound of the library: a file, or something built in. */

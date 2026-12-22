@@ -24,6 +24,7 @@ const PATHS = {
   redo: 'M10.5 3l3.5 3.5l-3.5 3.5M14 6.5H6a3.5 3.5 0 0 0 0 7h3.5',
   fit: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3',
   tidy: 'M1.5 6.5h4v3h-4zM10.5 2.5h4v3h-4zM10.5 10.5h4v3h-4zM5.5 8H8M10.5 4H8v8h2.5',
+  filter: 'M2 3.5h12l-4.5 5v5l-3-1.5v-3.5z',
   search: 'M2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M10.3 10.3l3.7 3.7',
   bypass: 'M1.5 10.5h2v-7h9v7h2M6.5 8.5h3v4h-3z',
   duplicate: 'M5.5 5.5h8v8h-8zM5.5 10.5h-3v-8h8v3',
@@ -46,8 +47,10 @@ const PATHS = {
   more: dot(3.5, 8, 0.6) + dot(8, 8, 0.6) + dot(12.5, 8, 0.6),
   // For sound
   play: 'M4.5 3l8 5l-8 5z',
+  pause: 'M4 3.5h2.5v9H4zM9.5 3.5H12v9H9.5z',
   stop: 'M4 4h8v8H4z',
   record: 'M4 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
+  volume: 'M2 6h2.5L8 3v10L4.5 10H2zM10.5 5.7a3.3 3.3 0 0 1 0 4.6M12.4 3.8a6 6 0 0 1 0 8.4',
   mute: 'M2 6h2.5L8 3v10L4.5 10H2zM10.8 6.2l3.6 3.6M14.4 6.2l-3.6 3.6',
   // Panels
   presets: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
@@ -83,7 +86,7 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 /** Filled, as on the buttons of any player. */
-const SOLID: ReadonlySet<IconName> = new Set(['play', 'stop', 'record']);
+const SOLID: ReadonlySet<IconName> = new Set(['play', 'pause', 'stop', 'record']);
 
 export function icon(name: IconName): SVGSVGElement {
   const e = document.createElementNS(SVG, 'svg');

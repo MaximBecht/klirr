@@ -40,7 +40,8 @@ describe('sound files', () => {
 
   it('are read from storage only if they are whole', () => {
     const file = { id: 'a'.repeat(32), kind: 'ir', name: 'V30.wav', size: 10, seconds: 0.5 };
-    expect(soundFile({ ...file, more: 1 })).toEqual(file);
+    expect(soundFile({ ...file, more: 1, folder: '' })).toEqual(file);
+    expect(soundFile({ ...file, folder: 'IRs/old' })?.folder).toBe('IRs/old');
     expect(soundFile({ ...file, size: -1, seconds: 'x' })).toEqual({
       ...file,
       size: 0,

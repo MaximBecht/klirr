@@ -12,6 +12,8 @@ export interface SoundFile {
   kind: SoundKind;
   /** The file's name. */
   name: string;
+  /** The folder it is in, inside the library's; absent if it is in none. */
+  folder?: string;
   /** In bytes. */
   size: number;
   /** How long it plays; null if that is not known without decoding it. */
@@ -58,7 +60,7 @@ export function byFileName(a: SoundFile, b: SoundFile): number {
 /** Reads what is known about a file, from storage or the native side; null if it is none. */
 export function soundFile(raw: unknown): SoundFile | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { id, kind, name, size, seconds } = raw as Record<string, unknown>;
+  const { id, kind, name, folder, size, seconds } = raw as Record<string, unknown>;
   if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return null;
   if (kind !== 'ir' && kind !== 'sample') return null;
   const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
@@ -66,6 +68,7 @@ export function soundFile(raw: unknown): SoundFile | null {
     id,
     kind,
     name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 200) : 'Sound',
+    ...(typeof folder === 'string' && folder !== '' && { folder }),
     size: number(size) ?? 0,
     seconds: number(seconds),
   };

@@ -1,0 +1,119 @@
+/* A player for one recording (see audio-player.ts). */
+
+.audio-player {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 3px;
+  align-items: center;
+  font-size: 0.84rem;
+}
+.audio-player[hidden] {
+  display: none;
+}
+.audio-player-play {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--amber);
+  border-radius: 50%;
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+  cursor: pointer;
+}
+.audio-player-play:hover {
+  background: var(--amber);
+  color: #000;
+}
+.is-loading > .audio-player-play {
+  opacity: 0.6;
+}
+
+.audio-player-wave {
+  position: relative;
+  height: 34px;
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--metal);
+  cursor: pointer;
+  /* A finger moves the place in it, and scrolls beside it. */
+  touch-action: none;
+}
+.audio-player-wave svg {
+  position: absolute;
+  inset: 3px 0;
+  width: 100%;
+  height: calc(100% - 6px);
+  fill: currentColor;
+}
+.audio-player-played {
+  position: absolute;
+  inset: 0;
+  color: var(--amber);
+}
+.audio-player-head {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--amber-glow);
+}
+
+.audio-player-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.audio-player-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+.audio-player-volume {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--metal);
+}
+.audio-player-volume > .icon {
+  width: 14px;
+  height: 14px;
+}
+.audio-player-volume > input {
+  width: 72px;
+  height: 14px;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+.audio-player-note {
+  grid-column: 1 / -1;
+  line-height: 1.3;
+  color: var(--amber-glow);
+}
+.audio-player-note[hidden] {
+  display: none;
+}
+.audio-player-note.is-error {
+  color: var(--red-glow);
+}
+
+/* Only to look at. */
+[data-playable='false'] > .audio-player-play,
+[data-playable='false'] .audio-player-volume,
+[data-playable='false'] .audio-player-head,
+[data-playable='false'] .audio-player-played {
+  display: none;
+}
+[data-playable='false'] > :is(.audio-player-wave, .audio-player-line) {
+  grid-column: 1 / -1;
+}
+[data-playable='false'] > .audio-player-wave {
+  cursor: default;
+  touch-action: auto;
+}
