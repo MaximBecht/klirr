@@ -326,10 +326,22 @@ name, its text and its `data-keywords`, and leads to it. A setting is there if i
 or the computer; what belongs to one tool, like the reference pitch of the tuner, stays with the
 tool. Changes count at once.
 
-On the canvas the presets are cards, each with a small picture of its rig: first what comes with
-Klirr, then the user's own. *Listen* puts one on the canvas and plays a sample through it, so what
-the app can do is heard before a guitar is connected. Presets listened to one after the other are
-one step to undo, which brings the user's own rig back.
+On the canvas the presets have a window (`web/src/rig/gallery.ts`) that is made for hundreds of
+them. At the left are a search and filters: favourites, whose they are, the kind of sound, and the
+user's tags. They count together, and each says how many presets it would leave. In the middle are
+the user's own and then what comes with Klirr, as cards or as a list, each with a small picture of
+its rig. At the bottom is the form that saves the rig, with a name and tags. Only the middle scrolls,
+and pictures are drawn only when they come into view. In a narrow window the filters fold away.
+
+*Listen* puts a preset on the canvas and plays a sample through it, so what the app can do is heard
+before a guitar is connected. Presets listened to one after the other are one step to undo, which
+brings the user's own rig back.
+
+What the user says about a preset is kept with it in the list: its `tags`, whether it is a
+`favourite`, and when it was `saved`. All three may be missing. Saving over a preset keeps its tags
+and its star unless they are changed, and it cannot be renamed to the name of another. A tag with the
+name of a kind of sound (*Clean*, *Lead*) puts a preset among those. What comes with Klirr can only be
+a favourite, which has a small list of its own (`favouritePresets` in the settings file).
 
 A **first visit** (no rig stored) starts a tour: six stops, each at the thing itself, which can be
 tried right there while the tour waits. It covers only what cannot be guessed from looking: the

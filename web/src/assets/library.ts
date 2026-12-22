@@ -104,6 +104,8 @@ export interface StoredPreset {
   name: string;
   /** The rig, as it is stored; an amp preset has none. */
   rig?: object;
+  /** The user's tags for it. */
+  tags?: readonly string[];
 }
 
 /** A lane or a rig that comes with Klirr. */

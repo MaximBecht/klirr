@@ -1,43 +1,170 @@
-/* The presets as cards. */
+/* The window of the presets: see `gallery.ts`. Its frame is that of `ui/paged-window.css`. */
 
 /* The gallery is in place of the menu of presets. */
 .has-rig #preset-menu-row {
   display: none;
 }
-.has-rig #presets-panel {
-  width: min(940px, calc(100vw - 32px));
+.window.gallery {
+  /* Wider than the other windows: pictures need room, and there may be hundreds. */
+  width: min(1080px, calc(100vw - 32px));
+  height: min(780px, calc(100vh - 48px));
+  height: min(780px, calc(100dvh - 48px));
 }
-.gallery {
-  margin-bottom: 18px;
-}
-.gallery .settings-heading {
-  margin-bottom: 10px;
-}
-.gallery-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.gallery-cards[hidden] {
+.gallery [hidden] {
   display: none;
 }
-.gallery-card {
+.gallery .window-main {
+  position: relative;
+}
+
+/* ── The search and the filters ────────────────────────── */
+.gallery-nav {
+  flex: 0 0 214px;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+}
+.gallery-finder {
+  display: flex;
   gap: 8px;
+  padding: 14px 12px 10px;
+}
+.gallery-finder > .window-search {
+  flex: 1;
   min-width: 0;
-  padding: 8px 8px 10px;
+}
+.gallery-finder > .gallery-fold {
+  display: none;
+}
+.gallery .window-group {
+  padding-top: 14px;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+}
+.gallery-filter {
+  padding-block: 5px;
+  font-size: 0.86rem;
+}
+.gallery-filter-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-filter-count {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--metal);
+}
+.gallery-filter[aria-pressed='true'] {
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+}
+.gallery-filter[aria-pressed='true'] > .gallery-filter-count {
+  color: inherit;
+}
+.gallery-filter.is-none {
+  color: var(--metal);
+}
+
+/* ── The presets ───────────────────────────────────────── */
+.gallery-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.gallery-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.gallery-count {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  white-space: nowrap;
+  color: var(--text);
+}
+.gallery-between {
+  flex: 1;
+}
+.gallery .btn {
+  font-size: 0.72rem;
+}
+.gallery .btn--ghost:not(:disabled) {
+  color: var(--text);
+}
+.gallery-sort {
+  width: auto;
+}
+.gallery-bar .mode-buttons {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.gallery-bar .mode-btn {
+  padding: 6px 11px;
+  color: var(--text);
+}
+.gallery-bar .mode-btn.active {
+  color: var(--amber-glow);
+}
+.gallery-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 20px 20px;
+  overflow-y: auto;
+}
+.gallery-items {
+  display: grid;
+  gap: 12px;
+}
+.gallery-items[data-layout='cards'] {
+  grid-template-columns: repeat(auto-fill, minmax(min(238px, 100%), 1fr));
+}
+.gallery-items[data-layout='list'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.gallery-heading {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--metal);
+}
+* + .gallery-heading {
+  margin-top: 14px;
+}
+[data-layout='list'] > .gallery-heading {
+  margin-bottom: 4px;
+}
+.gallery-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 340px;
+  margin: 60px auto;
+  text-align: center;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.gallery-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
   border: 1px solid var(--border-hi);
   border-radius: 5px;
   background: var(--bg3);
   transition: border-color 0.15s;
-}
-/* The last that comes with Klirr shows the most. */
-@media (min-width: 520px) {
-  .gallery-cards--built-in > .gallery-card:last-child {
-    grid-column: span 2;
-  }
 }
 .gallery-card:hover {
   border-color: #55556a;
@@ -50,18 +177,19 @@
 }
 .gallery-picture {
   display: block;
-  width: 100%;
-  height: 92px;
+  padding: 0;
   border: none;
   border-radius: 3px;
   background: #0f0f12 radial-gradient(circle, #24242c 1px, transparent 1.5px);
   background-size: 14px 14px;
   cursor: pointer;
 }
+.gallery-text {
+  min-width: 0;
+}
 .gallery-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 8px;
 }
 .gallery-name {
@@ -80,43 +208,383 @@
 .gallery-style {
   flex: none;
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 0.72rem;
   color: var(--metal);
 }
 .gallery-about {
-  flex: 1;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.4;
   color: var(--text);
 }
+.gallery-about:empty {
+  display: none;
+}
+.gallery-tags {
+  display: flex;
+  gap: 5px;
+}
+.gallery-tag,
+.tag-chip {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: var(--text);
+}
+.gallery-star {
+  padding: 6px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: var(--metal);
+  cursor: pointer;
+}
+.gallery-star > .icon {
+  display: block;
+}
+.gallery-star:hover {
+  color: var(--text-hi);
+}
+.gallery-star[aria-pressed='true'] {
+  color: var(--amber-glow);
+}
+.gallery-star[aria-pressed='true'] > .icon {
+  fill: currentcolor;
+}
 .gallery-buttons {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
 }
 .gallery-buttons .btn {
   padding: 5px 9px;
-  color: var(--text);
 }
-.gallery-buttons .btn[hidden] {
-  display: none;
-}
-.gallery-buttons .gallery-listen {
+.gallery .gallery-buttons .gallery-listen {
   /* As wide with either text. */
-  min-width: 84px;
+  min-width: 88px;
   border-color: var(--amber);
   color: var(--amber-glow);
 }
-.is-playing .gallery-listen {
+.gallery .is-playing .gallery-listen {
   border-color: var(--green);
   color: var(--green-glow);
 }
-.gallery-delete {
-  margin-left: auto;
-}
-.gallery-buttons .is-armed {
+.gallery .gallery-buttons .is-armed {
   border-color: var(--red);
   color: var(--red-glow);
+}
+
+/* As a card: one below the other, with the star on the picture. */
+[data-layout='cards'] > .gallery-card {
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+}
+[data-layout='cards'] .gallery-picture {
+  width: 100%;
+  height: 92px;
+}
+[data-layout='cards'] .gallery-text {
+  flex: 1;
+}
+[data-layout='cards'] .gallery-head {
+  justify-content: space-between;
+}
+[data-layout='cards'] .gallery-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin-top: 6px;
+}
+[data-layout='cards'] .gallery-about:empty {
+  display: none;
+}
+[data-layout='cards'] .gallery-tags {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+[data-layout='cards'] .gallery-star {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  background: #0f0f12cc;
+}
+[data-layout='cards'] .gallery-edit {
+  margin-left: auto;
+}
+
+/* In the list: a row with two lines of text. */
+[data-layout='list'] > .gallery-card {
+  align-items: center;
+  gap: 12px;
+  padding: 4px 10px 4px 5px;
+}
+[data-layout='list'] .gallery-picture {
+  flex: none;
+  width: 84px;
+  height: 40px;
+}
+[data-layout='list'] .gallery-text {
+  flex: 1;
+}
+[data-layout='list'] .gallery-name,
+[data-layout='list'] .gallery-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-layout='list'] .gallery-name {
+  font-size: 1rem;
+}
+[data-layout='list'] .gallery-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+[data-layout='list'] .gallery-about {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 0.76rem;
+  color: var(--metal);
+}
+[data-layout='list'] .gallery-tags {
+  order: -1;
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+}
+
+/* ── A preset that is changed ──────────────────────────── */
+.gallery-card.is-editing > :not(.gallery-form) {
+  display: none;
+}
+.gallery-form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.gallery-form-buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+.gallery .gallery-done {
+  border-color: var(--amber);
+  color: var(--amber-glow);
+}
+.gallery-problem {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--red-glow);
+}
+.gallery-problem:empty {
+  display: none;
+}
+[data-layout='list'] .gallery-form {
+  flex-flow: row wrap;
+  align-items: center;
+  padding: 3px 0 3px 5px;
+}
+[data-layout='list'] .gallery-form > .text-input {
+  flex: 1 1 200px;
+}
+[data-layout='list'] .gallery-form-buttons {
+  margin: 0;
+}
+[data-layout='list'] .gallery-problem {
+  order: 1;
+  flex-basis: 100%;
+}
+
+/* Tags, as they are typed. */
+.tag-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-height: 88px;
+  padding-block: 4px;
+  overflow-y: auto;
+  cursor: text;
+}
+.tag-field:focus-within {
+  border-color: var(--amber);
+}
+.tag-field-input {
+  flex: 1 1 70px;
+  min-width: 0;
+  height: 22px;
+  background: none;
+  border: none;
+}
+.tag-field-input:focus {
+  outline: none;
+}
+.tag-field-input::placeholder {
+  color: var(--metal);
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+}
+.tag-chip-remove {
+  padding: 2px;
+  background: none;
+  border: none;
+  color: var(--metal);
+  cursor: pointer;
+}
+.tag-chip-remove > .icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+.tag-chip-remove:hover {
+  color: var(--text-hi);
+}
+
+/* ── Saving, and what the app has to say ───────────────── */
+.gallery-foot {
+  position: relative;
+  padding: 12px 20px;
+  background: var(--bg2);
+  border-top: 1px solid var(--border-hi);
+}
+.gallery-foot > .preset-row {
+  align-items: flex-end;
+  margin-bottom: 8px;
+}
+.gallery-foot .text-input {
+  font-size: 0.86rem;
+}
+.gallery-foot .text-input::placeholder {
+  color: var(--metal);
+}
+.gallery-foot .preset-row > .btn {
+  height: 33px;
+}
+.gallery-foot .preset-row > .btn:not(:disabled) {
+  border-color: var(--amber);
+  color: var(--amber-glow);
+}
+.gallery-foot > .panel-detail,
+.gallery-status {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  letter-spacing: normal;
+  color: var(--metal);
+}
+/* While there is something to say, it is in place of what is always there. */
+.gallery-status {
+  color: var(--green-glow);
+}
+.gallery-status.is-error {
+  color: var(--red-glow);
+}
+.gallery-status:empty,
+.panel-detail:has(+ .gallery-status:not(:empty)) {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .window.gallery {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+  }
+  .gallery > .window-head {
+    padding: 10px 12px 8px;
+  }
+  .gallery .window-main {
+    flex-direction: column;
+  }
+  /* The search stays; the filters open below it, in place of the presets. */
+  .gallery-nav {
+    flex: none;
+    border-right: none;
+  }
+  .gallery-nav.is-unfolded {
+    flex: 1;
+  }
+  .gallery-nav:not(.is-unfolded) > .gallery-filters,
+  .gallery-main.is-covered {
+    display: none;
+  }
+  .gallery-finder {
+    padding: 10px 12px;
+  }
+  .gallery-finder > .gallery-fold {
+    display: inline-flex;
+    min-width: 96px;
+  }
+  .gallery-fold.is-on {
+    border-color: var(--amber);
+    color: var(--amber-glow);
+  }
+  .gallery-filter {
+    padding-block: 9px;
+  }
+  .gallery-bar {
+    gap: 8px;
+    padding: 0 12px 10px;
+  }
+  /* There are other ways to clear them, and no room here. */
+  .gallery-bar > .gallery-clear {
+    display: none;
+  }
+  .gallery-sort {
+    min-width: 0;
+    padding-left: 8px;
+  }
+  .gallery-body {
+    padding: 12px;
+  }
+  .gallery-foot {
+    padding: 10px 12px;
+  }
+  .gallery-foot > .preset-row {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 0;
+  }
+  .gallery-foot .tag-field {
+    order: 1;
+    flex-basis: 100%;
+    max-height: 60px;
+  }
+  .gallery-foot > .panel-detail {
+    display: none;
+  }
+  .gallery-status:not(:empty) {
+    margin-top: 6px;
+  }
+  /* The text over the buttons. */
+  [data-layout='list'] > .gallery-card:not(.is-editing) {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 6px;
+  }
+  [data-layout='list'] .gallery-picture {
+    width: 60px;
+  }
+  [data-layout='list'] .gallery-buttons {
+    grid-column: 1 / -1;
+  }
+  [data-layout='list'] .gallery-edit {
+    margin-left: auto;
+  }
 }
 
 /* The picture of a rig. */
