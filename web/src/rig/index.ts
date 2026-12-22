@@ -178,6 +178,7 @@ export class Rig {
   private readonly view = el('div', 'rig-view');
   /** The lower edge of the canvas: what the app has to say, and the zoom at its end. */
   private readonly foot = el('div', 'rig-toast-place rig-foot');
+  private readonly toolbar = el('div', 'rig-toolbar');
   private readonly menu = new AddMenu();
   private readonly library: LaneLibrary;
   private readonly modelLibrary: ModelLibrary;
@@ -532,10 +533,20 @@ export class Rig {
       title: 'Whole rigs to listen to and open, and the ones you saved',
     });
     presets.classList.add('rig-presets');
-    const toolbar = el('div', 'rig-toolbar');
+    const { toolbar } = this;
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Rig tools');
-    toolbar.append(presets, libraryButton, inspectorButton, tunerButton, add, tidy, undo, redo);
+    toolbar.append(
+      presets,
+      libraryButton,
+      inspectorButton,
+      tunerButton,
+      el('span', 'rig-between'),
+      add,
+      tidy,
+      undo,
+      redo,
+    );
     this.menu.onClose = () => {
       this.canvas.letGo();
     };
@@ -647,6 +658,11 @@ export class Rig {
     void this.listFiles();
     // Another tab may add files, or the user puts some into the folder.
     window.addEventListener('focus', () => void this.listFiles());
+  }
+
+  /** Puts the buttons that start and stop the sound in front of the rig's own. */
+  holdTransport(transport: Element): void {
+    this.toolbar.prepend(transport, el('span', 'rig-between'));
   }
 
   /** Shows the app's status line on the lower edge of the canvas. */

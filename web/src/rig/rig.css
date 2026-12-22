@@ -30,21 +30,120 @@
   min-height: calc(100vh - 16px);
   min-height: calc(100dvh - 16px);
 }
-/* In line with the toolbar. */
-.has-rig > .amp-header {
-  gap: 12px 24px;
-  padding: 14px 20px 12px;
+/* ── The row with everything about the app ─────────────── */
+.has-rig {
+  --menu-h: 36px;
 }
-/* Shorter meters and buttons keep it in one row in a smaller window. */
-@media (max-width: 1100px) {
-  .has-rig > .amp-header {
-    column-gap: 16px;
+.has-rig > .amp-header {
+  flex-wrap: nowrap;
+  gap: 0 14px;
+  min-height: var(--menu-h);
+  padding: 0 20px;
+  background: var(--bg2);
+}
+.has-rig .brand {
+  gap: 8px;
+  margin-right: 0;
+}
+.has-rig .brand-sub {
+  display: none;
+}
+.has-rig .brand-name {
+  font-size: 1.45rem;
+  text-shadow: 0 0 14px #e8820a66;
+}
+.has-rig .tube {
+  width: 20px;
+  height: 24px;
+}
+.has-rig .menu-bar {
+  height: var(--menu-h);
+  margin-right: auto;
+  padding: 0;
+  border: none;
+}
+.has-rig .btn--muted {
+  padding: 3px 10px;
+  font-size: 0.62rem;
+}
+.has-rig .status-cluster {
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  margin: 0 -10px 0 0;
+  padding: 3px 10px;
+}
+.has-rig .status-row {
+  gap: 16px;
+}
+.has-rig .power-indicator {
+  font-size: 0.62rem;
+}
+.has-rig .meters {
+  gap: 4px;
+}
+.has-rig .meter-track {
+  width: 80px;
+}
+/* A tooltip has it, too; what is wrong is said in any case. */
+.has-rig .driver-line {
+  display: flex;
+  min-width: 0;
+  max-width: none;
+}
+.has-rig .driver-setup {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.has-rig .status-cluster:has(.is-warning) .power-dot {
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber-glow);
+}
+@media (max-width: 1359px) {
+  .has-rig .driver-setup {
+    display: none;
   }
-  .has-rig .transport > .btn {
-    padding-inline: 11px;
+}
+/* Two lines: the names, and how it goes. */
+@media (max-width: 860px) {
+  .has-rig > .amp-header {
+    flex-wrap: wrap;
+  }
+  .has-rig .menu-bar {
+    flex: 1;
+  }
+  /* Ends the first line. */
+  .has-rig > .amp-header::after {
+    content: '';
+    flex-basis: 100%;
+  }
+  .has-rig .status-cluster {
+    order: 1;
+    flex: 1 1 0;
+    height: var(--menu-h);
+    margin: 0 0 0 -10px;
+  }
+  .has-rig .btn--muted {
+    order: 2;
+  }
+  .has-rig :is(.status-row, .meters, .meter-track) {
+    flex: 1;
   }
   .has-rig .meter-track {
-    width: 80px;
+    width: auto;
+    min-width: 20px;
+    max-width: 200px;
+  }
+}
+@media (max-width: 600px) {
+  .has-rig > .amp-header {
+    column-gap: 8px;
+    padding-inline: 12px;
+  }
+  .has-rig .driver-line {
+    display: none;
   }
 }
 /* The desktop app's window has the size the user gives it. */
@@ -78,12 +177,26 @@
   border-color: var(--amber);
   color: var(--amber-glow);
 }
-.rig-toolbar .rig-presets {
-  border-color: var(--amber);
-  background: var(--amber-dim);
-  color: var(--amber-glow);
+.rig-between {
+  width: 1px;
+  height: 20px;
+  margin-inline: 4px;
+  background: var(--border-hi);
+}
+.rig-toolbar > .transport {
+  gap: 8px;
+}
+.rig-toolbar > .transport > .btn {
+  padding: 6px 12px;
+  font-size: 0.66rem;
 }
 
+/* Where it wraps, a line would be left at the start or the end of a row. */
+@media (max-width: 1000px) {
+  .rig-between {
+    display: none;
+  }
+}
 /* On a phone there is room for one of the two: the names. */
 @media (max-width: 480px) {
   .rig-toolbar {
@@ -95,9 +208,13 @@
   .rig-toolbar {
     padding-inline: 12px;
   }
-  .rig-toolbar .btn {
+  .rig-toolbar .btn,
+  .rig-toolbar > .transport > .btn {
     padding-inline: 8px;
     letter-spacing: 0.05em;
+  }
+  .rig-toolbar > .transport {
+    gap: 6px;
   }
 }
 

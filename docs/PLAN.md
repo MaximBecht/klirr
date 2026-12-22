@@ -247,7 +247,7 @@ and footswitches are sent as such, and moving nodes changes nothing there.
 
 The desktop window around the canvas is the user's to size and maximize, and opens as they left
 it; the canvas takes what the menus, the toolbar and the panels leave, as in a browser window. It is
-never narrower than the amp, whose header it has. Around the amp the window stays as large as the amp.
+never narrower than the amp. Around the amp the window stays as large as the amp.
 
 The **library**, the **inspector** and the **tuner** are panels beside the canvas (`web/src/rig/dock.ts`), on either
 side or one below the other: dragged there by the title bar, or moved with the button in it. The
@@ -255,6 +255,13 @@ lines between them size them. In a narrow window one panel at a time lies over t
 inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
 with many of them; what is done with a node is in the node's menu. The layout is kept as `layout`,
 next to the rig.
+
+Above the canvas are two low rows. The upper one is about the app: its name, the menus, and at the
+right how it goes (*Amp muted*, the power state, the meters). The toolbar is for what is used while
+playing: the sound on and off, the panels, *Add* and undo. They are the amp page's own elements, moved
+there by `main.ts`. What the audio runs on is in the tooltip of the state, and beside it in a wide
+window; what is wrong with it (dropouts, a silent input) is said beside it in any case, or on a phone
+by an amber light.
 
 What only changes the view of the canvas is on the canvas: zoom and *Fit*, in its lower right corner,
 or at the left where a panel lies over the right side. Messages share that line, or go above it, and

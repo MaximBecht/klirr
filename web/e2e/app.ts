@@ -189,7 +189,7 @@ export const presetCard = (page: Page, name: string) =>
 /** Opens a preset from the menu; that closes the gallery, unless the preset is broken. */
 export async function openPreset(page: Page, card: Locator): Promise<void> {
   if (!(await page.locator('#presets-panel').isVisible())) {
-    await page.locator('#menu-presets').click();
+    await page.locator(':is(#menu-presets, .rig-presets)').click();
   }
   await card.getByRole('button', { name: 'OPEN' }).click();
 }

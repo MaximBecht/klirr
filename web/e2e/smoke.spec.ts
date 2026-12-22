@@ -633,7 +633,7 @@ test('rig presets that cannot open in full say so', async ({ app: page }) => {
 });
 
 test('presets keep rigs, and the amp leaves them alone', async ({ app: page }) => {
-  const menu = page.locator('#menu-presets');
+  const menu = page.locator(':is(#menu-presets, .rig-presets)');
   const select = page.locator('#preset-select');
   const name = page.locator('#preset-name');
   const save = page.locator('#preset-save');

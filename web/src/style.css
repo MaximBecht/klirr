@@ -623,23 +623,6 @@ input {
 .btn--muted[hidden] {
   display: none;
 }
-/* The header must not grow by a line for it, which would move the canvas. */
-@media (max-width: 1240px) {
-  .has-rig .brand-sub {
-    display: none;
-  }
-}
-@media (max-width: 480px) {
-  .amp-header {
-    position: relative;
-  }
-  /* Beside the name, where there is room. */
-  .btn--muted {
-    position: absolute;
-    top: 22px;
-    right: 20px;
-  }
-}
 .btn--ghost {
   padding: 6px 12px;
   font-size: 0.66rem;

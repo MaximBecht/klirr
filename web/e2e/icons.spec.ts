@@ -22,7 +22,7 @@ test('every button of the rig view has a name, and one with only an icon says mo
     return buttons.length;
   };
   expect(await nameAll(page)).toBeGreaterThan(80);
-  for (const menu of ['PRESETS', 'SETTINGS', 'HELP']) {
+  for (const menu of ['SETTINGS', 'HELP']) {
     await page.locator('.menu-bar').getByRole('button', { name: menu }).click();
     const panel = page.getByRole('dialog');
     await expect(panel.getByRole('button', { name: 'Close' })).toBeVisible();

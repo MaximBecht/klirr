@@ -684,6 +684,14 @@ if (rigModule) {
   rig.holdStatus(footerStatus);
   footer?.remove();
   setLabel(bypassBtn, 'bypass', 'BYPASS ALL');
+  // Two low rows in place of three, as the canvas needs the room: one with everything about the
+  // app, and the toolbar, which is about playing.
+  const header = document.querySelector('.amp-header');
+  const menuBar = document.querySelector('.menu-bar');
+  const transport = document.querySelector('.transport');
+  if (menuBar) document.querySelector('.brand')?.after(menuBar);
+  header?.insertBefore(unmuteBtn, statusCluster);
+  if (transport) rig.holdTransport(transport);
   setupRigSettings(rig);
   rigModule.describeGestures($('guide-list'));
   $('guide-tour').addEventListener('click', () => {
@@ -692,6 +700,7 @@ if (rigModule) {
   });
   // The amp has one cabinet. Here each is a node with a menu of its own, which loads files too.
   $('menu-cabinet').remove();
+  $('menu-presets').remove();
   $('cabinet-panel').remove();
   $('menu-tuner').remove();
   $('tuner-panel').remove();
@@ -1397,21 +1406,25 @@ function runningSetup(): string[] {
 
 function updateDriverLine(): void {
   const parts = [driverName()];
-  let warning = false;
+  /** What the user should do something about; shown also where there is no room for the rest. */
+  const alerts: string[] = [];
   if (engine.running) {
     parts.push(...runningSetup());
     const count = dropouts?.count ?? 0;
-    if (count > 0) parts.push(plural(count, 'dropout'));
     if (!engine.hasInput) parts.push('no input');
-    if (channelSilent) parts.push(`input ${String(settings.inputChannel + 1)} silent`);
-    warning = count > 0 || channelSilent;
+    if (count > 0) alerts.push(plural(count, 'dropout'));
+    if (channelSilent) alerts.push(`input ${String(settings.inputChannel + 1)} silent`);
   } else if (engineState === 'starting') {
     parts.push('opening…');
   } else {
     const input = inputSelect.selectedOptions[0]?.text;
     if (input) parts.push(input);
   }
-  driverLine.textContent = parts.join(' · ');
+  const warning = alerts.length > 0;
+  const setup = el('span', 'driver-setup');
+  setup.textContent = parts.join(' · ') + (warning ? ' · ' : '');
+  driverLine.replaceChildren(setup, alerts.join(' · '));
+  statusCluster.title = `Audio settings: ${[...parts, ...alerts].join(' · ')}`;
   driverLine.classList.toggle('is-idle', engineState === 'stopped');
   driverLine.classList.toggle('is-warning', warning);
   // A click leads to what it says.
