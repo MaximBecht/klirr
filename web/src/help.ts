@@ -35,6 +35,15 @@ function $(id: string): HTMLElement {
   return e;
 }
 
+/** The tube of the header, always lit. It takes its gradients from that one. */
+function litTube(): Node {
+  const tube = $('tube').cloneNode(true) as Element;
+  tube.removeAttribute('id');
+  tube.querySelector('defs')?.remove();
+  tube.classList.add('is-on');
+  return tube;
+}
+
 export function setupHelp(hooks: HelpHooks): void {
   const helpWindow = $('help-window');
   const version = $('about-version');
@@ -60,6 +69,7 @@ export function setupHelp(hooks: HelpHooks): void {
       : '';
   };
   showAbout();
+  $('about-logo').prepend(litTube());
 
   /**
    * The report as of now. Synchronous, so the buttons can open the mail program, download and

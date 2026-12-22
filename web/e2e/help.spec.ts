@@ -77,6 +77,8 @@ test('a bug report holds the setup only if that is switched on', async ({ app: p
 
 test('about says which Klirr this is, and where to find more', async ({ app: page }) => {
   const help = await openHelp(page, 'About');
+  await expect(help.locator('#about-logo')).toContainText('Klirr');
+  await expect(help.locator('#about-logo svg')).toBeVisible();
   await expect(help.locator('#about-version')).toHaveText(/\d+\.\d+/);
   await expect(help.locator('#about-license')).toHaveText('MIT');
   await expect(
@@ -97,4 +99,7 @@ test('on a phone, the help fits', async ({ app: page }) => {
     expect(over, name).toBe(0);
     await help.getByRole('button', { name: 'All of help' }).click();
   }
+  // The rig's header leaves out the line below the name; the logo has it.
+  await help.getByRole('button', { name: 'About', exact: true }).click();
+  await expect(help.locator('#about-logo').getByText('open-source guitar amp')).toBeVisible();
 });
