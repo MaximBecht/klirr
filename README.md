@@ -249,8 +249,8 @@ writes it to `target/notices/` (with [cargo-about](https://github.com/EmbarkStud
 `cargo install cargo-about --locked --features cli`), and `--config
 src-tauri/tauri.release.conf.json` adds it to a build; `build:windows` does both.
 
-The **Audio** panel holds the whole audio setup: driver, devices, sample rate, buffer size, the
-latency figures and a test tone. Klirr only asks for a buffer size or sample rate when it opens
+**Settings** has the whole audio setup: driver, devices, sample rate and a test tone on its
+*Device* page, buffer size and latency figures on its *Latency* page. Klirr only asks for a buffer size or sample rate when it opens
 the devices and writes no driver or system settings itself, so nothing it chooses outlives it:
 
 - The **buffer size** is a menu where the driver lets Klirr ask for one (WASAPI exclusive,
@@ -263,11 +263,11 @@ the devices and writes no driver or system settings itself, so nothing it choose
   control panel, the Windows Sound settings, or Audio MIDI Setup on macOS. When an ASIO driver
   asks for a restart after a change there, Klirr opens the devices again by itself.
 - The **test tone** (440 Hz at −20 dBFS, in place of the amp) checks the output; it stops when
-  the panel closes.
+  you leave its page.
 
 If a driver refuses a size or rate, Klirr opens it with the driver's own and says so. Each driver
-remembers its own devices and each output device its own buffer and rate. The **Latency** panel
-is the measuring tool: the loopback measurement, and how much of it the driver does not report.
+remembers its own devices and each output device its own buffer and rate. The *Latency* page
+also has the loopback measurement, and says how much of it the driver does not report.
 
 The app keeps its settings in `settings.json` in its config folder
 (`%APPDATA%\com.bechtstudio.klirr` on Windows,

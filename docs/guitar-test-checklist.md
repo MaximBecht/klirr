@@ -54,6 +54,8 @@ Compare with a tuner you trust. Do it once in the browser and once on the deskto
 - [ ] A string a whole step flat still points at its own note
 - [ ] **Drop D**, then **Chromatic** with fretted notes up the neck
 - [ ] **Mute amp** on: silence while the tuner is open; the sound is back when it closes
+- [ ] Canvas: the header says **Amp muted** meanwhile, and a click there brings the sound back
+- [ ] Canvas: in a window of its own, the needle keeps moving while the main window is minimized
 
 ## 4. Amp and cabinet sound
 

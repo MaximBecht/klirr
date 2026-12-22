@@ -45,6 +45,8 @@ export interface PanelOptions {
   content: HTMLElement;
   /** Called when it comes into view: it need not be up to date until then. */
   onShow?: () => void;
+  /** Called with the window it is in view in, whenever that is another; null: in none any more. */
+  onView?: (view: Window | null) => void;
 }
 
 export interface DockActions {
@@ -115,6 +117,8 @@ export class Dock {
   private status: HTMLElement | null = null;
   /** The panels that are in view, here or in a window. */
   private shown: ReadonlySet<PanelId> = new Set();
+  /** The window that each of them is in. */
+  private readonly views = new Map<PanelId, Window>();
 
   constructor(
     view: HTMLElement,
@@ -125,6 +129,7 @@ export class Dock {
     this.panels = {
       library: this.framed('library', panels.library),
       inspector: this.framed('inspector', panels.inspector),
+      tuner: this.framed('tuner', panels.tuner),
     };
     this.sides = { left: this.side('left'), right: this.side('right') };
     const { left, right } = this.sides;
@@ -132,6 +137,7 @@ export class Dock {
     this.element.append(left.dock, left.edge, view, right.edge, right.dock, this.mark);
     this.render();
     this.shown = this.inView();
+    this.tellViews();
     this.narrow.addEventListener('change', () => {
       this.over = null;
       this.update(this.layout);
@@ -266,6 +272,17 @@ export class Dock {
       const { toggle, onShow } = this.panels[id];
       toggle?.setAttribute('aria-pressed', String(this.isShown(id)));
       if (this.isShown(id) && !before.has(id)) onShow?.();
+    }
+    this.tellViews();
+  }
+
+  private tellViews(): void {
+    for (const id of PANEL_IDS) {
+      const view = this.isShown(id) ? (this.windows.get(id)?.view ?? window) : undefined;
+      if (view === this.views.get(id)) continue;
+      if (view) this.views.set(id, view);
+      else this.views.delete(id);
+      this.panels[id].onView?.(view ?? null);
     }
   }
 

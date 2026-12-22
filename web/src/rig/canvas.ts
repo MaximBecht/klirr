@@ -1167,13 +1167,14 @@ export class RigCanvas {
         return;
       }
       if (elsewhere(e.target)) return;
-      // In the library, keys are its own, but what it did to the rig can be undone from there.
+      // In the library, keys are its own, but what it did to the rig can be undone from there. The
+      // tuner has nothing to do with the rig at all.
       const isUndo = (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
-      if (inLibrary(e.target) && !isUndo) return;
+      if (hasOwnKeys(e.target) && !isUndo) return;
       if (this.onKey(e)) e.preventDefault();
     });
     const copy = (e: ClipboardEvent) => {
-      if (elsewhere(e.target) || inLibrary(e.target)) return false;
+      if (elsewhere(e.target) || hasOwnKeys(e.target)) return false;
       const text = this.editor.copy();
       if (text === null || !e.clipboardData) return false;
       e.clipboardData.setData('text/plain', text);
@@ -1185,7 +1186,7 @@ export class RigCanvas {
       if (copy(e)) this.editor.removeSelected();
     });
     document.addEventListener('paste', (e) => {
-      if (elsewhere(e.target) || inLibrary(e.target)) return;
+      if (elsewhere(e.target) || hasOwnKeys(e.target)) return;
       const text = e.clipboardData?.getData('text/plain') ?? '';
       if (this.editor.paste(text, this.pointer ?? this.centre())) e.preventDefault();
     });
@@ -1251,9 +1252,11 @@ const ARROWS: Readonly<Record<string, Point>> = {
 
 // ── Helpers ────────────────────────────────────────────────
 
-/** Whether an element is in the library, beside the rig or anywhere in its window. */
-function inLibrary(target: EventTarget | null): boolean {
-  return isElement(target) && target.closest('[data-panel="library"]') !== null;
+/** Whether an element is in the library or the tuner, beside the rig or anywhere in their window. */
+function hasOwnKeys(target: EventTarget | null): boolean {
+  return (
+    isElement(target) && target.closest('[data-panel="library"], [data-panel="tuner"]') !== null
+  );
 }
 
 /**

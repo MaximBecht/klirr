@@ -165,7 +165,7 @@
     display: none;
   }
 }
-/* On a phone it takes the canvas's place: the library all of it, the inspector the lower part. */
+/* On a phone it takes the canvas's place: the library all of it, the others the lower part. */
 @media (max-width: 600px) {
   .rig-stage {
     flex-direction: column;
@@ -180,7 +180,7 @@
     width: auto !important;
     box-shadow: none;
   }
-  .rig-dock[data-panels='inspector'] {
+  .rig-dock:is([data-panels='inspector'], [data-panels='tuner']) {
     position: relative;
     inset: auto;
     order: 1;

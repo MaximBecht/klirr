@@ -615,6 +615,31 @@ input {
   color: var(--blue-glow);
   box-shadow: 0 0 10px #2a7fff44;
 }
+.btn--muted {
+  border-color: var(--amber);
+  background: var(--amber-dim);
+  color: var(--amber-glow);
+}
+.btn--muted[hidden] {
+  display: none;
+}
+/* The header must not grow by a line for it, which would move the canvas. */
+@media (max-width: 1240px) {
+  .has-rig .brand-sub {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .amp-header {
+    position: relative;
+  }
+  /* Beside the name, where there is room. */
+  .btn--muted {
+    position: absolute;
+    top: 22px;
+    right: 20px;
+  }
+}
 .btn--ghost {
   padding: 6px 12px;
   font-size: 0.66rem;
@@ -1046,6 +1071,21 @@ input {
   color: var(--text-hi);
 }
 /* ── Tuner ─────────────────────────────────────────────── */
+.tuner {
+  /* It is wide over the amp and narrow beside the rig: its own width counts, not the window's. */
+  container-type: inline-size;
+}
+.rig-panel-content.tuner {
+  padding: 12px;
+  overflow-y: auto;
+}
+/* In a window of its own, to be read from further away. */
+.panel-window .tuner-gauge {
+  max-height: 40vh;
+}
+.panel-window .tuner-note {
+  font-size: clamp(3.2rem, min(22cqi, 24vh), 14rem);
+}
 .tuner-display {
   position: relative;
   padding: 10px 18px 12px;
@@ -1282,9 +1322,17 @@ input {
   color: var(--text-hi);
 }
 
-@media (max-width: 560px) {
-  .tuner-note {
+@container (max-width: 520px) {
+  .rig-dock .tuner-note,
+  .panel .tuner-note {
     font-size: 3.2rem;
+  }
+  .tuner-strings {
+    gap: 6px;
+  }
+  .tuner-figures {
+    gap: 14px;
+    white-space: nowrap;
   }
   .tuner-control .device-select {
     min-width: 0;

@@ -45,6 +45,7 @@ import { SOUND_FILES, type Samples } from '../samples/library';
 import { readSound } from '../samples/sound';
 import { isElement, isField } from '../ui/dom';
 import { el } from '../ui/knob';
+import type { Tuner } from '../ui/tuner-panel';
 import { AddMenu, type MenuEntry, type MenuPlace } from './add-menu';
 import { Analyzers } from './analyzers';
 import { builtInLanes, builtInRigs, type BuiltInLane, type BuiltInRig } from './built-in';
@@ -101,6 +102,8 @@ export interface RigOptions {
   /** The amp's settings, for the default rig. */
   params: () => readonly number[];
   say: (message: string, isError?: boolean) => void;
+  /** What is in the panel of the tuner. */
+  tuner: Pick<Tuner, 'element' | 'opened' | 'setView'>;
   /** Opens the setting for the level that the audio interface clips at. */
   askInterfaceDbu: () => void;
   lanes: LaneLibrary;
@@ -205,7 +208,7 @@ export class Rig {
   /** The preset that was opened last, and the rig it was then. */
   private opened: { id: string; graph: Graph } | null = null;
   private readonly panel: AssetPanel;
-  /** The library and the inspector, beside the canvas. */
+  /** The library, the inspector and the tuner, beside the canvas. */
   private readonly dock: Dock;
   /** What the panel shows, or would. */
   private assets: Asset[] = [];
@@ -386,6 +389,7 @@ export class Rig {
     });
     this.panel = panel;
     this.view.append(this.canvas.element);
+    const { tuner } = opts;
     const dock = new Dock(
       this.view,
       {
@@ -397,6 +401,13 @@ export class Rig {
           },
         },
         inspector: { title: 'Inspector', content: inspector.element },
+        tuner: {
+          title: 'Tuner',
+          content: tuner.element,
+          onView: (view) => {
+            tuner.setView(view);
+          },
+        },
       },
       loadLayout(store),
       {
@@ -432,6 +443,16 @@ export class Rig {
       { title: 'The settings of what is selected, with exact values' },
     );
     dock.setToggle('inspector', inspectorButton);
+    const tunerButton = toolButton(
+      'tuner',
+      'TUNER',
+      () => {
+        const isNew = !dock.isShown('tuner');
+        if (dock.toggle('tuner') && isNew) tuner.opened();
+      },
+      { title: 'Names the note you play, and keeps the amp silent meanwhile' },
+    );
+    dock.setToggle('tuner', tunerButton);
 
     const iconOnly = true;
     const undo = toolButton(
@@ -504,6 +525,7 @@ export class Rig {
       presets,
       libraryButton,
       inspectorButton,
+      tunerButton,
       add,
       tidy,
       undo,

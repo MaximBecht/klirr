@@ -249,7 +249,7 @@ The desktop window around the canvas is the user's to size and maximize, and ope
 it; the canvas takes what the menus, the toolbar and the panels leave, as in a browser window. It is
 never narrower than the amp, whose header it has. Around the amp the window stays as large as the amp.
 
-The **library** and the **inspector** are panels beside the canvas (`web/src/rig/dock.ts`), on either
+The **library**, the **inspector** and the **tuner** are panels beside the canvas (`web/src/rig/dock.ts`), on either
 side or one below the other: dragged there by the title bar, or moved with the button in it. The
 lines between them size them. In a narrow window one panel at a time lies over the canvas. The
 inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
@@ -261,9 +261,15 @@ displays. The window is an empty page without scripts: the panel's element moves
 main window's code goes on working on it. So what is in a panel asks its own element for the document
 and the window, and tests elements with `web/src/ui/dom.ts`, as `instanceof` fails between windows. The
 windows close with the main one, are not opened again on the next visit (browsers block that), and
-their size and place are kept in `layout`. In the desktop app `desktop/src-tauri/src/panels.rs`
+their size and place are kept in `layout`. What moves in a panel is drawn with the frames of the window
+it is in, as a minimized main window has none. In the desktop app `desktop/src-tauri/src/panels.rs`
 answers `window.open`: it makes windows for the panels and for nothing else. There a page cannot close
 its window or bring it to the front, so the UI asks for both with a title that the app knows.
+
+The tuner (`web/src/ui/tuner-panel.ts`) keeps the amp silent from when the user opens it until it is
+closed, unless *Mute amp* is off. The header says *Amp muted* meanwhile, and a click there lets the amp
+play again for this time. A tuner that is still open on the next visit does not mute. On the amp page
+the same tuner opens over the amp.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must

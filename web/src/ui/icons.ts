@@ -47,11 +47,13 @@ const PATHS = {
   play: 'M4.5 3l8 5l-8 5z',
   stop: 'M4 4h8v8H4z',
   record: 'M4 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
+  mute: 'M2 6h2.5L8 3v10L4.5 10H2zM10.8 6.2l3.6 3.6M14.4 6.2l-3.6 3.6',
   // Panels
   presets: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
   library: 'M1.5 2.5h3v11h-3zM4.5 5.5h3v8h-3zM9.4 4.2l2.4-.7l2.7 9.3l-2.4 .7z',
   inspector:
     'M1.5 5H8M12 5h2.5M8 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M1.5 11H4M8 11h6.5M4 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  tuner: 'M1.5 11.5a6.5 6.5 0 0 1 13 0M8 11.5l2-4.8M8 5V3.5M3.4 6.9l1 1M12.6 6.9l-1 1',
   dockLeft: 'M1.5 2.5h13v11h-13zM5.5 2.5v11',
   dockRight: 'M1.5 2.5h13v11h-13zM10.5 2.5v11',
   popOut: 'M9.5 2.5h4v4M13.5 2.5l-6 6M11.5 9.5v4h-9v-9h4',

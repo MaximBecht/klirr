@@ -137,6 +137,16 @@
           >
             BYPASS
           </button>
+          <button
+            type="button"
+            class="btn btn--muted"
+            id="unmute"
+            data-icon="mute"
+            title="The tuner keeps the amp silent. Click to hear it."
+            hidden
+          >
+            AMP MUTED
+          </button>
         </div>
         <!-- Everything here is about the audio setup, so all of it opens the audio settings. -->
         <button
@@ -510,8 +520,8 @@
               <div class="setting-name">
                 <span id="reset-layout-label">Panels</span>
                 <p class="setting-hint">
-                  Puts the library and the inspector back where they were at first. Your rig stays
-                  as it is.
+                  Puts the library, the inspector and the tuner back where they were at first. Your
+                  rig stays as it is.
                 </p>
               </div>
               <div class="setting-control">
@@ -624,86 +634,89 @@
           ></button>
         </div>
 
-        <div class="tuner-display" id="tuner-display">
-          <svg
-            class="tuner-gauge"
-            id="tuner-gauge"
-            viewBox="0 0 400 104"
-            role="meter"
-            aria-label="Tuning"
-            aria-valuemin="-50"
-            aria-valuemax="50"
-            aria-valuenow="0"
-          ></svg>
-          <div class="tuner-readout">
-            <span class="tuner-flat" id="tuner-flat" aria-hidden="true">◀ ♭</span>
-            <span class="tuner-note" id="tuner-note"
-              ><span id="tuner-note-name">—</span><sub id="tuner-octave"></sub
-            ></span>
-            <span class="tuner-sharp" id="tuner-sharp" aria-hidden="true">♯ ▶</span>
-          </div>
-          <div class="tuner-figures">
-            <span id="tuner-cents">— ¢</span>
-            <span id="tuner-hz">— Hz</span>
-            <span id="tuner-target">target —</span>
-          </div>
-          <div class="tuner-off" id="tuner-off">
-            <span id="tuner-off-why">Audio is off</span>
-            <button
-              type="button"
-              class="btn btn--start btn--compact"
-              id="tuner-engage"
-              data-icon="play"
-            >
-              ENGAGE
-            </button>
-          </div>
-        </div>
-
-        <div class="tuner-strings" id="tuner-strings" aria-label="Strings"></div>
-
-        <div class="tuner-controls">
-          <label class="tuner-control">
-            <span class="section-label">TUNING</span>
-            <select class="device-select" id="tuner-tuning"></select>
-          </label>
-          <div class="tuner-control" role="group" aria-labelledby="tuner-ref-label">
-            <span class="section-label" id="tuner-ref-label">REFERENCE</span>
-            <span class="tuner-stepper">
+        <!-- With the rig, this part is a panel beside the canvas (`ui/tuner-panel.ts`). -->
+        <div class="tuner" id="tuner">
+          <div class="tuner-display" id="tuner-display">
+            <svg
+              class="tuner-gauge"
+              id="tuner-gauge"
+              viewBox="0 0 400 104"
+              role="meter"
+              aria-label="Tuning"
+              aria-valuemin="-50"
+              aria-valuemax="50"
+              aria-valuenow="0"
+            ></svg>
+            <div class="tuner-readout">
+              <span class="tuner-flat" id="tuner-flat" aria-hidden="true">◀ ♭</span>
+              <span class="tuner-note" id="tuner-note"
+                ><span id="tuner-note-name">—</span><sub id="tuner-octave"></sub
+              ></span>
+              <span class="tuner-sharp" id="tuner-sharp" aria-hidden="true">♯ ▶</span>
+            </div>
+            <div class="tuner-figures">
+              <span id="tuner-cents">— ¢</span>
+              <span id="tuner-hz">— Hz</span>
+              <span id="tuner-target">target —</span>
+            </div>
+            <div class="tuner-off" id="tuner-off">
+              <span id="tuner-off-why">Audio is off</span>
               <button
                 type="button"
-                class="btn btn--ghost"
-                id="tuner-ref-down"
-                aria-label="Lower the reference"
-                data-icon="remove"
-              ></button>
-              <output id="tuner-ref" aria-live="polite">A4 = 440 Hz</output>
+                class="btn btn--start btn--compact"
+                id="tuner-engage"
+                data-icon="play"
+              >
+                ENGAGE
+              </button>
+            </div>
+          </div>
+
+          <div class="tuner-strings" id="tuner-strings" aria-label="Strings"></div>
+
+          <div class="tuner-controls">
+            <label class="tuner-control">
+              <span class="section-label">TUNING</span>
+              <select class="device-select" id="tuner-tuning"></select>
+            </label>
+            <div class="tuner-control" role="group" aria-labelledby="tuner-ref-label">
+              <span class="section-label" id="tuner-ref-label">REFERENCE</span>
+              <span class="tuner-stepper">
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  id="tuner-ref-down"
+                  aria-label="Lower the reference"
+                  data-icon="remove"
+                ></button>
+                <output id="tuner-ref" aria-live="polite">A4 = 440 Hz</output>
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  id="tuner-ref-up"
+                  aria-label="Raise the reference"
+                  data-icon="add"
+                ></button>
+              </span>
+            </div>
+            <div class="tuner-control">
+              <span class="section-label" id="tuner-mute-label">MUTE AMP</span>
               <button
                 type="button"
-                class="btn btn--ghost"
-                id="tuner-ref-up"
-                aria-label="Raise the reference"
-                data-icon="add"
-              ></button>
-            </span>
+                class="btn btn--ghost btn--toggle"
+                id="tuner-mute"
+                aria-pressed="true"
+                aria-labelledby="tuner-mute-label"
+              >
+                ON
+              </button>
+            </div>
           </div>
-          <div class="tuner-control">
-            <span class="section-label" id="tuner-mute-label">MUTE AMP</span>
-            <button
-              type="button"
-              class="btn btn--ghost btn--toggle"
-              id="tuner-mute"
-              aria-pressed="true"
-              aria-labelledby="tuner-mute-label"
-            >
-              ON
-            </button>
-          </div>
+          <p class="settings-note">
+            Play one string at a time and let it ring. The tuner listens to your input after the
+            trim; with Mute amp on, nothing is heard while it is open.
+          </p>
         </div>
-        <p class="settings-note">
-          Play one string at a time and let it ring. The tuner listens to your input after the trim;
-          with Mute amp on, nothing is heard while it is open.
-        </p>
       </div>
 
       <!-- The help: a window with pages, like the settings. -->

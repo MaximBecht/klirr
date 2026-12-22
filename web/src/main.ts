@@ -46,16 +46,6 @@ import type { Opened, Rig } from './rig';
 import { rigEnabled } from './rig/flag';
 import { SOUND_FILES, Samples } from './samples/library';
 import { loadSettings, saveSettings } from './settings';
-import {
-  PitchSmoother,
-  REFERENCE_MAX,
-  REFERENCE_MIN,
-  TUNINGS,
-  findTuning,
-  loadTunerPrefs,
-  saveTunerPrefs,
-  target,
-} from './tuner';
 import * as fmt from './ui/format';
 import { drawIcons, setLabel } from './ui/icons';
 import { withCtrl } from './ui/keys';
@@ -64,7 +54,7 @@ import { Meter } from './ui/meter';
 import { PagedWindow } from './ui/paged-window';
 import { SampleStrip } from './ui/sample-strip';
 import { Segmented } from './ui/segmented';
-import { TunerView } from './ui/tuner-view';
+import { Tuner } from './ui/tuner-panel';
 
 /**
  * The desktop app's UI (`vite --mode desktop`), whose audio runs on the native host, or the
@@ -328,6 +318,28 @@ limitLed.title = 'Safety limiter working: turn the master down';
 outMeter.element.append(limitLed);
 $('meters').append(inMeter.element, outMeter.element);
 
+// The tuner: over the amp, or in a panel beside the rig, which then puts it there.
+const unmuteBtn = $('unmute');
+const tunerEngage = $('tuner-engage') as HTMLButtonElement;
+const tuner = new Tuner({
+  storage,
+  apply: (on, mute) => {
+    engine.setTuner(on, mute);
+  },
+  isRunning: () => engine.running,
+  onMute: (isMuted) => {
+    // Over the amp, the tuner covers the header, and has the same button.
+    unmuteBtn.hidden = !isMuted || !rigModule;
+  },
+});
+unmuteBtn.addEventListener('click', () => {
+  tuner.unmute();
+  say('The amp can be heard again. The tuner goes on.');
+});
+tunerEngage.addEventListener('click', () => {
+  startBtn.click();
+});
+
 let limitUntil = 0;
 engine.onMeters = (m) => {
   const now = performance.now();
@@ -335,15 +347,16 @@ engine.onMeters = (m) => {
   outMeter.push(m.outputPeak, now);
   gateLed.classList.toggle('is-on', m.gateOpen);
   if (m.limiterDb > 0.5) limitUntil = now + 500;
-  tunerHear(m.pitchHz, now);
+  tuner.hear(m.pitchHz);
 };
 function frame(now: number): void {
   inMeter.draw(now);
   outMeter.draw(now);
   limitLed.classList.toggle('is-on', now < limitUntil);
-  drawTuner(now);
   requestAnimationFrame(frame);
 }
+
+requestAnimationFrame(frame);
 
 // ── Channel and cabinet ────────────────────────────────────
 const channelButtons = new Segmented('Amp channel', CHANNEL_NAMES, (i) => {
@@ -645,6 +658,7 @@ if (rigModule) {
       : inStorage,
     params: () => settings.params,
     say,
+    tuner,
     askInterfaceDbu: () => {
       // It may be asked for in the window of a panel.
       window.focus();
@@ -679,8 +693,19 @@ if (rigModule) {
   // The amp has one cabinet. Here each is a node with a menu of its own, which loads files too.
   $('menu-cabinet').remove();
   $('cabinet-panel').remove();
+  $('menu-tuner').remove();
+  $('tuner-panel').remove();
   $('preset-info').textContent =
     'A preset holds the whole rig. Saving under the name of a saved rig updates it. Undo brings back the rig from before you opened one.';
+}
+
+if (!rig) {
+  const panel = $('tuner-panel');
+  panel.addEventListener('toggle', () => {
+    const isOpen = panel.matches(':popover-open');
+    tuner.setView(isOpen ? window : null);
+    if (isOpen) tuner.opened();
+  });
 }
 
 // ── Devices ────────────────────────────────────────────────
@@ -1190,7 +1215,10 @@ function labelEngage(button: HTMLElement): void {
 function renderInput(): void {
   startBtn.disabled = engineState === 'starting' || guitarOn();
   latMeasureBtn.disabled = !guitarOn() || measuring;
-  renderTunerOff();
+  tunerEngage.disabled = engineState === 'starting';
+  labelEngage(tunerEngage);
+  const isRunning = engineState === 'running';
+  tuner.setOff(guitarOn() ? null : isRunning ? 'No guitar is connected' : 'Audio is off');
 }
 
 /**
@@ -1272,111 +1300,6 @@ toneButton.addEventListener('click', () => {
   });
 });
 renderTone();
-
-// ── Tuner ──────────────────────────────────────────────────
-// The engine detects the pitch while the tuner panel is open and sends it with the meters;
-// here it is steadied and shown. Mute amp silences the amp meanwhile.
-const tunerPanel = $('tuner-panel');
-const tunerOff = $('tuner-off');
-const tunerEngage = $('tuner-engage') as HTMLButtonElement;
-const tuningSelect = $('tuner-tuning') as HTMLSelectElement;
-const tunerRef = $('tuner-ref');
-const tunerRefDown = $('tuner-ref-down') as HTMLButtonElement;
-const tunerRefUp = $('tuner-ref-up') as HTMLButtonElement;
-const tunerMute = $('tuner-mute') as HTMLButtonElement;
-const tunerPrefs = loadTunerPrefs(storage);
-const tunerSmoother = new PitchSmoother();
-const tunerView = new TunerView({
-  display: $('tuner-display'),
-  gauge: document.getElementById('tuner-gauge') as unknown as SVGSVGElement,
-  noteName: $('tuner-note-name'),
-  octave: $('tuner-octave'),
-  flat: $('tuner-flat'),
-  sharp: $('tuner-sharp'),
-  cents: $('tuner-cents'),
-  hz: $('tuner-hz'),
-  target: $('tuner-target'),
-  strings: $('tuner-strings'),
-});
-let tunerOpen = false;
-
-function tunerHear(hz: number, now: number): void {
-  if (tunerOpen) tunerSmoother.push(hz, now);
-}
-function drawTuner(now: number): void {
-  if (!tunerOpen) return;
-  const r = engine.running ? tunerSmoother.reading(now) : null;
-  const t = r ? target(r.hz, findTuning(tunerPrefs.tuning), tunerPrefs.reference) : null;
-  tunerView.show(t, r?.hz ?? 0, r?.live ?? false, tunerPrefs.reference, now);
-}
-function applyTuner(): void {
-  engine.setTuner(tunerOpen, tunerPrefs.mute);
-}
-function renderTunerControls(): void {
-  tunerRef.textContent = `A4 = ${String(tunerPrefs.reference)} Hz`;
-  tunerRefDown.disabled = tunerPrefs.reference <= REFERENCE_MIN;
-  tunerRefUp.disabled = tunerPrefs.reference >= REFERENCE_MAX;
-  tunerMute.textContent = tunerPrefs.mute ? 'ON' : 'OFF';
-  tunerMute.setAttribute('aria-pressed', String(tunerPrefs.mute));
-}
-function renderTunerOff(): void {
-  tunerOff.hidden = guitarOn();
-  $('tuner-off-why').textContent =
-    engineState === 'running' ? 'No guitar is connected' : 'Audio is off';
-  tunerEngage.disabled = engineState === 'starting';
-  labelEngage(tunerEngage);
-  if (engineState !== 'running') tunerSmoother.reset();
-}
-function changeTunerPrefs(change: () => void): void {
-  change();
-  saveTunerPrefs(storage, tunerPrefs);
-  renderTunerControls();
-}
-
-for (const t of TUNINGS) tuningSelect.append(new Option(t.name, t.id));
-tuningSelect.value = tunerPrefs.tuning;
-tunerView.setTuning(findTuning(tunerPrefs.tuning));
-tuningSelect.addEventListener('change', () => {
-  changeTunerPrefs(() => {
-    tunerPrefs.tuning = tuningSelect.value;
-  });
-  tunerView.setTuning(findTuning(tunerPrefs.tuning));
-});
-for (const [button, step] of [
-  [tunerRefDown, -1],
-  [tunerRefUp, 1],
-] as const) {
-  button.addEventListener('click', () => {
-    changeTunerPrefs(() => {
-      tunerPrefs.reference = Math.min(
-        REFERENCE_MAX,
-        Math.max(REFERENCE_MIN, tunerPrefs.reference + step),
-      );
-    });
-  });
-}
-tunerMute.addEventListener('click', () => {
-  changeTunerPrefs(() => {
-    tunerPrefs.mute = !tunerPrefs.mute;
-  });
-  applyTuner();
-});
-tunerEngage.addEventListener('click', () => {
-  startBtn.click();
-});
-tunerPanel.addEventListener('toggle', () => {
-  tunerOpen = tunerPanel.matches(':popover-open');
-  tunerSmoother.reset();
-  tunerView.clearTuned();
-  applyTuner();
-  drawTuner(performance.now());
-});
-renderTunerControls();
-renderTunerOff();
-
-// Only now: opening the rig's models waits, and a frame drawn meanwhile would not find the
-// tuner yet.
-requestAnimationFrame(frame);
 
 // ── Latency ────────────────────────────────────────────────
 /** The last loopback measurement; void once the devices change or audio stops. */
