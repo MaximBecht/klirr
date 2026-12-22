@@ -87,6 +87,8 @@
   cursor: grab;
   touch-action: none;
   user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 :root[data-platform='web'] .rig-canvas {
   height: max(420px, calc(100vh - 330px));
@@ -127,6 +129,43 @@
   pointer-events: none;
 }
 
+/* While taps add to the selection, they press nothing. */
+.rig-canvas.is-gathering :is(.rig-node, .rig-lane-head) {
+  cursor: pointer;
+}
+.rig-canvas.is-gathering .rig-node > *,
+.rig-canvas.is-gathering .rig-lane-head > *,
+.rig-canvas.is-gathering .rig-lane-front > :not(.rig-lane-head) {
+  pointer-events: none;
+}
+.rig-gather {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 6px 6px 14px;
+  background: #151519;
+  border: 1px solid var(--amber);
+  border-radius: 5px;
+  box-shadow: 0 6px 20px #000a;
+  font-size: 0.85rem;
+  cursor: default;
+}
+.rig-gather[hidden] {
+  display: none;
+}
+/* A finger that lands on a knob far away means the node, not that knob. */
+@media (pointer: coarse) {
+  .rig-canvas.is-far .rig-node :is(.knob, select, button:not(.rig-jack)) {
+    pointer-events: none;
+  }
+}
+
 /* ── Nodes ─────────────────────────────────────────────── */
 .rig-node {
   --edge: var(--border-hi);
@@ -137,7 +176,7 @@
   background: linear-gradient(#202027, #17171c);
   /* No border: jacks are placed from the very edge. */
   box-shadow:
-    0 0 0 1px var(--edge),
+    0 0 0 var(--edge-width, 1px) var(--edge),
     inset 0 1px 0 #ffffff12,
     0 6px 18px #000a;
   cursor: move;
@@ -156,8 +195,10 @@
 .rig-node:hover {
   --edge: #55556a;
 }
+/* As thin as a line can be, also when the rig is far away. */
 .rig-node.is-selected {
   --edge: var(--amber);
+  --edge-width: var(--hairline);
   z-index: 1;
 }
 .rig-node:focus-visible {
@@ -451,7 +492,7 @@
 /* The area behind what is in the lane. */
 .rig-lane {
   background: #6f8fc414;
-  box-shadow: inset 0 0 0 1px var(--edge);
+  box-shadow: inset 0 0 0 var(--edge-width, 1px) var(--edge);
 }
 .rig-lane.is-closed {
   visibility: hidden;
@@ -468,7 +509,7 @@
     repeating-linear-gradient(0deg, #ffffff05 0 2px, transparent 2px 6px),
     linear-gradient(#1d2531, #161a22);
   box-shadow:
-    0 0 0 1px var(--edge),
+    0 0 0 var(--edge-width, 1px) var(--edge),
     inset 0 1px 0 #ffffff12,
     4px 4px 0 -1px #161a22,
     4px 4px 0 0 var(--edge),
@@ -477,6 +518,7 @@
 }
 .is-selected:is(.rig-lane, .rig-lane-front) {
   --edge: var(--amber);
+  --edge-width: var(--hairline);
 }
 /* Where what is being dragged would go, and the lane it would leave. */
 .rig-lane.is-entered {

@@ -6,8 +6,8 @@ export const isMac = () => /\bMac/.test(navigator.userAgent);
 export interface Shortcut {
   /** As the user reads it. */
   text: string;
-  /** For `aria-keyshortcuts`. */
-  aria: string;
+  /** For `aria-keyshortcuts`, if it is only keys. */
+  aria?: string;
 }
 
 /** A letter with Ctrl, or with Command on a Mac. */

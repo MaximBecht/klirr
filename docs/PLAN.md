@@ -280,6 +280,11 @@ and Shift+F10 open it for what has the keyboard. Each entry is one step to undo,
 keys that do the same. *Unplug* takes the cables out and does not join what was on either side:
 deleting a node does not either. The entries are in `web/src/rig/item-menu.ts`.
 
+With **fingers**, holding is a right click, and two fingers zoom and move the view. *Select more*
+in the menu makes taps add to the selection, so a lane can be made without a keyboard. *Fit* goes
+as far out as the whole rig needs, also on a phone. A finger has to move a little before it turns
+a knob, and far away it turns none: it may only have landed there.
+
 **Icons** are in `web/src/ui/icons.ts`: drawn for Klirr, in one line style on a grid of 16 pixels.
 An icon stands alone only where everyone knows it (undo, redo, zoom, fit, stop, delete, close), and
 then has a name and a `title` with its shortcut; anything else keeps its text beside the icon. What

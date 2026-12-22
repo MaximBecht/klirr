@@ -120,7 +120,7 @@ export class ContextMenu {
       const keys = el('span', 'rig-context-keys');
       keys.textContent = entry.keys.text;
       keys.setAttribute('aria-hidden', 'true');
-      item.setAttribute('aria-keyshortcuts', entry.keys.aria);
+      if (entry.keys.aria) item.setAttribute('aria-keyshortcuts', entry.keys.aria);
       item.append(keys);
     }
     item.addEventListener('click', () => {

@@ -45,16 +45,23 @@ import { el } from '../ui/knob';
 import type { Analyzers } from './analyzers';
 import type { Cabinets } from './cabinet';
 import type { MenuOrigin } from './context-menu';
-import type { RigEditor } from './editor';
+import type { RigEditor, Selection } from './editor';
 import { faceKey, NodeFace } from './face';
+import { GatherBar } from './gather';
 import { LaneFace, laneKey, type LaneState } from './lane-face';
 import type { Loopers } from './looper';
 import type { Players } from './player';
 
+/** How far out the user can zoom, or further if the whole rig needs it to fit. */
 const MIN_ZOOM = 0.2;
+const TINIEST_ZOOM = 0.02;
 const MAX_ZOOM = 2;
-/** Space left around the rig when it is framed, in pixels. */
+/** Space left around the rig when it is framed, in pixels; less of it on a narrow screen. */
 const FIT_MARGIN = 40;
+/** Below this zoom, no finger can mean a certain knob or button. */
+const FAR_ZOOM = 0.35;
+/** The dots of the grid are never nearer to each other than this, in pixels. */
+const MIN_DOTS = 14;
 /** How near a cable's end has to come to a jack to snap to it, in pixels. */
 const MAGNET = 30;
 /** From here on a node can be read, and its light seen. */
@@ -63,6 +70,10 @@ const READABLE_ZOOM = 0.7;
 const MAX_REACH = 1.8;
 /** Pointer travel that makes a press a drag, in pixels. */
 const DRAG_START = 4;
+/** The same for a finger, which is never quite still. */
+const TOUCH_START = 8;
+/** A finger that rests this long means the right button, in ms. */
+const LONG_PRESS_MS = 500;
 /** How near to a cable counts as on it, in pixels. */
 const NEAR = 10;
 /** How far the plus sign is from the end of the cable, clear of the pointer's arms, in pixels. */
@@ -89,7 +100,16 @@ interface CableDrag {
 
 type Drag =
   | CableDrag
-  | { kind: 'pan'; start: Point; pan: Point; moved: boolean }
+  | {
+      kind: 'pan';
+      start: Point;
+      pan: Point;
+      moved: boolean;
+      /** What was pressed, while taps add to the selection. */
+      tapped?: string | null;
+    }
+  /** Two fingers, this far apart at first, that keep hold of a point of the rig between them. */
+  | { kind: 'pinch'; spread: number; zoom: number; held: Point }
   | { kind: 'box'; start: Point; end: Point; keep: readonly string[] }
   | { kind: 'resize'; start: Point; lane: string; from: Size; key: string; moved: boolean }
   | {
@@ -155,6 +175,17 @@ export class RigCanvas {
   /** Whether the right button, going down, meant something else than to add a node. */
   private rightUsed = false;
   private dragCount = 0;
+  /** Where the fingers on the canvas are in the window, in the order they came. */
+  private readonly touches = new Map<number, Point>();
+  /** A finger that may turn out to rest, by where it came down in the window. */
+  private press: { start: Point; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** What was selected before the first finger came down. */
+  private selectedBefore: Selection | null = null;
+  /** Whether taps add to the selection. */
+  private gathering = false;
+  private readonly gatherBar = new GatherBar(() => {
+    this.gather(false);
+  });
   /** While the keyboard goes back to a node or a lane from its menu, which selects nothing. */
   private returning = false;
   private pan: Point = { x: 0, y: 0 };
@@ -184,7 +215,7 @@ export class RigCanvas {
     }
     this.handLayer.append(this.ghosts, this.plus);
     this.world.append(this.backLayer, this.cableLayer, this.frontLayer);
-    this.element.append(this.world, this.handLayer, this.box);
+    this.element.append(this.world, this.handLayer, this.box, this.gatherBar.element);
     this.bindPointer();
     this.bindKeys();
     new ResizeObserver(() => {
@@ -194,13 +225,21 @@ export class RigCanvas {
 
   // ── View ─────────────────────────────────────────────────
 
+  /** What there is to frame, and the zoom at which it fits. */
+  private frame(): { rect: Rect; zoom: number } {
+    const { clientWidth: w, clientHeight: h } = this.element;
+    const rect = graphBounds(this.editor.graph, this.editor.cat) ?? { x: 0, y: 0, w: 1, h: 1 };
+    const margin = 2 * Math.min(FIT_MARGIN, w / 20);
+    const zoom = Math.min((w - margin) / rect.w, (h - margin) / rect.h);
+    return { rect, zoom: clamp(zoom, TINIEST_ZOOM, 1) };
+  }
+
   /** Frames the whole rig, at full size if it fits. */
   fit(): void {
     const { clientWidth: w, clientHeight: h } = this.element;
     if (w === 0 || h === 0) return;
-    const r = graphBounds(this.editor.graph, this.editor.cat) ?? { x: 0, y: 0, w: 1, h: 1 };
-    const scale = Math.min((w - 2 * FIT_MARGIN) / r.w, (h - 2 * FIT_MARGIN) / r.h);
-    this.zoom = clamp(scale, MIN_ZOOM, 1);
+    const { rect: r, zoom } = this.frame();
+    this.zoom = zoom;
     this.pan = {
       x: (w - r.w * this.zoom) / 2 - r.x * this.zoom,
       y: (h - r.h * this.zoom) / 2 - r.y * this.zoom,
@@ -241,10 +280,15 @@ export class RigCanvas {
   /** Zooms by `factor`, keeping the point at `at` (from the canvas's corner) where it is. */
   zoomBy(factor: number, at?: Point): void {
     const p = at ?? { x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 };
-    const zoom = clamp(this.zoom * factor, MIN_ZOOM, MAX_ZOOM);
-    const k = zoom / this.zoom;
-    this.pan = { x: p.x - (p.x - this.pan.x) * k, y: p.y - (p.y - this.pan.y) * k };
-    this.zoom = zoom;
+    this.zoomTo(this.zoom * factor, this.toWorld(p), p);
+  }
+
+  /** Zooms, with a point of the rig at a point of the canvas. */
+  private zoomTo(zoom: number, held: Point, at: Point): void {
+    // Not in again, if it is further out than it could be now that the rig is smaller.
+    const min = Math.min(MIN_ZOOM, this.frame().zoom, this.zoom);
+    this.zoom = clamp(zoom, min, MAX_ZOOM);
+    this.pan = { x: at.x - held.x * this.zoom, y: at.y - held.y * this.zoom };
     this.viewTouched = true;
     this.applyView();
   }
@@ -256,7 +300,10 @@ export class RigCanvas {
     this.handLayer.style.transform = t;
     const reach = clamp(1 / this.zoom, 1, MAX_REACH);
     this.world.style.setProperty('--reach', reach.toFixed(2));
-    const grid = 2 * GRID * this.zoom;
+    this.world.style.setProperty('--hairline', `${Math.max(1, 1 / this.zoom).toFixed(2)}px`);
+    this.element.classList.toggle('is-far', this.zoom < FAR_ZOOM);
+    let grid = 2 * GRID * this.zoom;
+    while (grid < MIN_DOTS) grid *= 2;
     this.element.style.backgroundSize = `${grid}px ${grid}px`;
     this.element.style.backgroundPosition = `${x}px ${y}px`;
     this.onZoom(this.zoom);
@@ -269,8 +316,13 @@ export class RigCanvas {
 
   /** Where a pointer event is, from the canvas's corner. */
   private local(e: MouseEvent): Point {
+    return this.localOf({ x: e.clientX, y: e.clientY });
+  }
+
+  /** A point of the canvas, from where it is in the window. */
+  private localOf(p: Point): Point {
     const r = this.element.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return { x: p.x - r.left, y: p.y - r.top };
   }
 
   /** The middle of the view, in the rig. */
@@ -338,6 +390,9 @@ export class RigCanvas {
     this.renderLanes(live, off);
     this.renderCables();
     this.renderHand();
+    const { length } = this.editor.selectedItems;
+    if (this.gathering && length === 0) this.gather(false);
+    else if (this.gathering) this.gatherBar.show(length);
     this.drawn = true;
   }
 
@@ -574,6 +629,16 @@ export class RigCanvas {
 
   private bindPointer(): void {
     const e = this.element;
+    // Before what is under it hears of it: a second finger does not turn a knob.
+    e.addEventListener(
+      'pointerdown',
+      (ev) => {
+        if (ev.pointerType !== 'touch' || !(ev.target instanceof Element)) return;
+        if (this.gatherBar.element.contains(ev.target)) return;
+        if (this.putFinger(ev)) ev.stopPropagation();
+      },
+      { capture: true },
+    );
     e.addEventListener('pointerdown', (ev) => {
       this.onDown(ev);
     });
@@ -583,13 +648,19 @@ export class RigCanvas {
     e.addEventListener('pointerup', (ev) => {
       this.onUp(ev);
     });
-    e.addEventListener('pointercancel', () => {
-      this.cancelDrag();
+    e.addEventListener('pointercancel', (ev) => {
+      if (!this.liftFinger(ev)) this.cancelDrag();
+    });
+    // After a long touch, what the browser makes of it would press what is under the finger,
+    // and take the keyboard from the menu.
+    e.addEventListener('touchend', (ev) => {
+      if (this.rightUsed && ev.cancelable) ev.preventDefault();
     });
     e.addEventListener('pointerleave', () => {
       this.pointer = null;
     });
     e.addEventListener('dblclick', (ev) => {
+      if (this.gathering) return;
       if (ev.target instanceof Element && ev.target.closest('button')) return;
       const p = this.toWorld(this.local(ev));
       const lane = this.laneBarAt(p);
@@ -601,7 +672,10 @@ export class RigCanvas {
     e.addEventListener('contextmenu', (ev) => {
       if (isField(ev.target)) return;
       ev.preventDefault();
-      this.onRightClick(ev);
+      // Some browsers send this for a long touch, too.
+      this.endPress();
+      if (this.touches.size > 0 && !canRestOn(ev.target)) return;
+      this.onRightClick(ev.target, { x: ev.clientX, y: ev.clientY });
     });
     // A jack pressed from the keyboard (or by assistive technology).
     e.addEventListener('click', (ev) => {
@@ -664,19 +738,19 @@ export class RigCanvas {
    * Opens the menu of a node, a lane or a lane's jack. On a cable or the empty canvas, that is
    * the one of nodes to add, into the cable or there.
    */
-  private onRightClick(e: MouseEvent): void {
+  private onRightClick(target: EventTarget | null, screen: Point): void {
     const { drag } = this;
     if (this.rightUsed) return;
     // A long touch means the right button, and has begun a drag.
     if (drag && 'moved' in drag && drag.moved) return;
     if (drag) this.cancelDrag();
-    if (this.openMenuOf(e.target, { x: e.clientX, y: e.clientY }, false)) return;
-    const p = this.toWorld(this.local(e));
-    const cable = this.cableOf(e.target, p);
+    if (this.openMenuOf(target, screen, false)) return;
+    const p = this.toWorld(this.localOf(screen));
+    const cable = this.cableOf(target, p);
     if (cable !== null) this.editor.selectCable(cable);
     else if (this.isBackground(p)) this.editor.clearSelection();
     else return;
-    this.onAdd(p, { x: e.clientX, y: e.clientY }, null);
+    this.onAdd(p, screen, null);
   }
 
   /** Opens the menu of the jack, node or lane that `target` is part of; false if it is none. */
@@ -691,7 +765,10 @@ export class RigCanvas {
     const id = target instanceof Element ? itemOf(target) : null;
     if (id === null) return false;
     // On one of several that are selected, it is for all of them.
-    if (!editor.isSelected(id)) editor.selectItems([id]);
+    if (!editor.isSelected(id)) {
+      editor.selectItems(this.gathering ? [...editor.selectedItems, id] : [id]);
+    }
+    this.gather(false);
     this.onItems(screen, {
       byKeyboard,
       back: () => {
@@ -708,6 +785,86 @@ export class RigCanvas {
     const node = this.faces.get(id)?.element;
     return node ?? this.lanes.get(id)?.front.querySelector<HTMLElement>('.rig-lane-head') ?? null;
   }
+
+  /** From now on, taps add to the selection, until one on an empty spot. */
+  selectMore(): void {
+    this.gather(true);
+  }
+
+  private gather(on: boolean): void {
+    this.gathering = on;
+    this.element.classList.toggle('is-gathering', on);
+    this.gatherBar.show(on ? this.editor.selectedItems.length : null);
+  }
+
+  // ── Fingers ──────────────────────────────────────────────
+
+  /** Notes a finger that comes down. The second one begins to zoom; then there is no more to do. */
+  private putFinger(e: PointerEvent): boolean {
+    if (e.isPrimary) this.touches.clear(); // the end of a touch may have got lost
+    const at = { x: e.clientX, y: e.clientY };
+    this.touches.set(e.pointerId, at);
+    this.endPress();
+    if (this.touches.size > 1) {
+      if (this.touches.size === 2) {
+        this.cancelDrag();
+        // The first one selected what it came down on.
+        if (this.selectedBefore) this.editor.restoreSelection(this.selectedBefore);
+        this.beginPinch();
+      }
+      return true;
+    }
+    this.selectedBefore = this.editor.selection;
+    const { target, pointerId } = e;
+    if (!canRestOn(target)) return false;
+    const timer = setTimeout(() => {
+      this.press = null;
+      // Whatever it was going to do: turn a knob, press a button, drag.
+      this.element.setPointerCapture(pointerId);
+      this.onRightClick(target, at);
+      this.rightUsed = true;
+    }, LONG_PRESS_MS);
+    this.press = { start: at, timer };
+    return false;
+  }
+
+  /** A finger is lifted; whether it was one of two that zoomed. */
+  private liftFinger(e: PointerEvent): boolean {
+    if (!this.touches.delete(e.pointerId)) return false;
+    this.endPress();
+    if (this.drag?.kind !== 'pinch') return false;
+    const [rest] = this.touches.values();
+    this.drag = null;
+    if (this.touches.size > 1) this.beginPinch();
+    // The one that stays goes on moving the view.
+    else if (rest) {
+      this.drag = { kind: 'pan', start: this.localOf(rest), pan: this.pan, moved: true };
+    }
+    return true;
+  }
+
+  private endPress(): void {
+    clearTimeout(this.press?.timer);
+    this.press = null;
+  }
+
+  private beginPinch(): void {
+    // From the knob, too, that one of them may have begun to turn.
+    for (const id of this.touches.keys()) this.element.setPointerCapture(id);
+    const { middle, spread } = this.fingers();
+    this.drag = { kind: 'pinch', spread, zoom: this.zoom, held: this.toWorld(middle) };
+  }
+
+  /** The middle between the first two fingers, and how far apart they are. */
+  private fingers(): { middle: Point; spread: number } {
+    const [a = { x: 0, y: 0 }, b = a] = this.touches.values();
+    return {
+      middle: this.localOf({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }),
+      spread: Math.max(1, distance(a, b)),
+    };
+  }
+
+  // ── Dragging ─────────────────────────────────────────────
 
   private onDown(e: PointerEvent): void {
     const at = this.local(e);
@@ -735,6 +892,11 @@ export class RigCanvas {
     if (isRight || e.button !== 0 || !(e.target instanceof Element)) return;
     const adding = e.shiftKey || e.ctrlKey || e.metaKey;
 
+    if (this.gathering) {
+      const tapped = itemOf(e.target);
+      this.begin(e, { kind: 'pan', start: at, pan: this.pan, moved: false, tapped });
+      return;
+    }
     const end = endOf(e.target);
     if (end) {
       e.preventDefault();
@@ -785,10 +947,13 @@ export class RigCanvas {
   private onMove(e: PointerEvent): void {
     const at = this.local(e);
     this.pointer = this.toWorld(at);
+    const finger = { x: e.clientX, y: e.clientY };
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, finger);
+    if (this.press && distance(this.press.start, finger) >= TOUCH_START) this.endPress();
     const drag = this.drag;
     if (!drag) return;
     if ('moved' in drag && !drag.moved) {
-      if (Math.hypot(at.x - drag.start.x, at.y - drag.start.y) < DRAG_START) return;
+      if (distance(drag.start, at) < (e.pointerType === 'touch' ? TOUCH_START : DRAG_START)) return;
       drag.moved = true;
       if (drag.kind === 'cable') this.renderCables();
     }
@@ -799,6 +964,11 @@ export class RigCanvas {
         this.element.classList.add('is-panning');
         this.applyView();
         break;
+      case 'pinch': {
+        const { middle, spread } = this.fingers();
+        this.zoomTo((drag.zoom * spread) / drag.spread, drag.held, middle);
+        break;
+      }
       case 'box':
         drag.end = at;
         this.drawBox(rectOf(drag.start, drag.end));
@@ -833,13 +1003,16 @@ export class RigCanvas {
   }
 
   private onUp(e: PointerEvent): void {
+    if (this.liftFinger(e)) return;
     const drag = this.drag;
     if (!drag || (drag.kind === 'cable' && drag.loose)) return;
     this.drag = null;
     switch (drag.kind) {
       case 'pan':
         this.element.classList.remove('is-panning');
-        if (!drag.moved && e.button === 0) this.editor.clearSelection();
+        if (drag.moved || e.button !== 0) break;
+        if (drag.tapped) this.editor.toggleItem(drag.tapped);
+        else this.editor.clearSelection();
         break;
       case 'box': {
         this.box.hidden = true;
@@ -1035,6 +1208,7 @@ export class RigCanvas {
     switch (e.key) {
       case 'Escape':
         if (this.drag) this.cancelDrag();
+        else if (this.gathering) this.gather(false);
         else editor.clearSelection();
         return true;
       case 'Delete':
@@ -1087,6 +1261,14 @@ function isField(target: EventTarget | null): target is HTMLElement {
   return target instanceof HTMLElement && target.matches('input, textarea, select');
 }
 
+/**
+ * Whether a finger that rests there means the right button. Fields have the browser's own menu,
+ * and the footswitch of a looper is held down for as long as one likes.
+ */
+function canRestOn(target: EventTarget | null): boolean {
+  return !isField(target) && !(target instanceof Element && target.closest('.rig-loop-pedal'));
+}
+
 function isPanelOpen(): boolean {
   return document.querySelector(':popover-open') !== null;
 }
@@ -1122,6 +1304,10 @@ function rectOf(a: Point, b: Point): Rect {
     w: Math.abs(a.x - b.x),
     h: Math.abs(a.y - b.y),
   };
+}
+
+function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 function clamp(v: number, min: number, max: number): number {

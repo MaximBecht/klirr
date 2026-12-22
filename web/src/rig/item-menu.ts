@@ -13,6 +13,8 @@ export interface ItemActions {
   copy: () => boolean;
   /** Keeps a lane in the library. */
   save: (lane: Lane) => void;
+  /** Lets taps add to what is selected. */
+  selectMore: () => void;
   /** Asks for a lane's name. */
   rename: (lane: Lane) => void;
 }
@@ -54,7 +56,15 @@ export function itemMenu(editor: RigEditor, library: LaneLibrary, on: ItemAction
           },
         },
       ],
-      [lane ? ungroupEntry(editor) : groupEntry(editor)],
+      [
+        lane ? ungroupEntry(editor) : groupEntry(editor),
+        {
+          icon: 'select',
+          name: 'Select more',
+          keys: { text: 'Shift-click' },
+          run: on.selectMore,
+        },
+      ],
       [
         {
           icon: 'trash',

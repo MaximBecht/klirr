@@ -21,6 +21,8 @@ export interface KnobOptions {
 const SWEEP_DEG = 270;
 const DRAG_PX_FULL_RANGE = 200;
 const FINE_FACTOR = 5;
+/** How far a finger has to go before it turns: it may only rest there, or be one of two. */
+const TOUCH_START_PX = 8;
 /** Scrolling that stops for longer than this and goes on is a new gesture, in ms. */
 const SCROLL_PAUSE_MS = 400;
 
@@ -124,6 +126,7 @@ export class Knob {
     let startY = 0;
     let startPos = 0;
     let fine = false;
+    let resting = false;
     this.control.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -133,11 +136,14 @@ export class Knob {
       startY = e.clientY;
       startPos = this.position;
       fine = e.shiftKey;
+      resting = e.pointerType === 'touch';
     });
     this.control.addEventListener('pointermove', (e) => {
       if (!this.control.hasPointerCapture(e.pointerId)) return;
-      if (e.shiftKey !== fine) {
-        // Re-anchor when Shift changes mid-drag, so the knob does not jump.
+      if (resting && Math.abs(e.clientY - startY) < TOUCH_START_PX) return;
+      if (resting || e.shiftKey !== fine) {
+        // Re-anchor when it starts or Shift changes mid-drag, so the knob does not jump.
+        resting = false;
         fine = e.shiftKey;
         startY = e.clientY;
         startPos = this.position;
@@ -153,6 +159,8 @@ export class Knob {
     };
     this.control.addEventListener('pointerup', end);
     this.control.addEventListener('pointercancel', end);
+    // Something else took the finger over.
+    this.control.addEventListener('lostpointercapture', end);
   }
 
   private bindWheel(): void {

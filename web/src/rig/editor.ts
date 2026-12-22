@@ -193,6 +193,11 @@ export class RigEditor {
     this.select({ ...NOTHING, cable: id });
   }
 
+  /** Selects what was selected before (see `selection`). */
+  restoreSelection(selection: Selection): void {
+    this.select(selection);
+  }
+
   selectAll(): void {
     this.selectItems([...Object.keys(this.graph.nodes), ...Object.keys(this.graph.lanes)]);
   }

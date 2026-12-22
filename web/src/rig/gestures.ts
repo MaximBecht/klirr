@@ -45,6 +45,12 @@ export const GESTURES: readonly Gesture[] = [
     more: 'A lane has a name, one light for everything in it, and an arrow that folds it up. Drag nodes in or out; Ctrl+Shift+G dissolves it.',
   },
   {
+    how: 'On a touch screen',
+    what: 'hold for a right click',
+    more: 'Two fingers zoom and move the view. To select several, hold one, choose Select more, and tap the others.',
+    rare: true,
+  },
+  {
     how: 'Ctrl+Z',
     what: 'undo',
     more: 'Also brings back the rig from before a preset.',

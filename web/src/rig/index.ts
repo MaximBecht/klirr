@@ -496,6 +496,9 @@ export class Rig {
           this.library.save(name, editor.storedLane(id));
           this.refresh();
         },
+        selectMore: () => {
+          this.canvas.selectMore();
+        },
         rename: ({ id, name }) => {
           jackMenu.open(
             screen,
