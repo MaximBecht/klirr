@@ -1,4 +1,7 @@
-// The bar under the canvas: what is selected, its model and settings, exact values.
+// The inspector, a panel beside the canvas: what is selected, its model and settings, with exact
+// values. What is done with nodes and lanes (copying, deleting...) is in their menu.
+
+import './inspector.css';
 
 import {
   activeParams,
@@ -8,26 +11,36 @@ import {
   MAX_LANE_NAME,
   signalChannels,
   type Cable,
+  type Dir,
   type End,
   type Graph,
   type GraphNode,
   spareJacks,
   type Lane,
+  type NodeTypeDef,
+  type ParamDef,
 } from '../graph';
+import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
+import { icon, kindIcon, setIcon, setLabel, type IconName } from '../ui/icons';
 import { el } from '../ui/knob';
+import { fromPosition, toPosition } from '../ui/taper';
 import { describe, NAM_PREFIX, type ModelInfo } from '../models/types';
 import type { SavedLane } from '../presets';
 import {
+  CAB,
   canBeStereo,
   canBypass,
+  fileNameOf,
   lookOf,
   missingNote,
   MIX_INPUTS,
   nameOf,
+  NODE_ABOUT,
   NODE_NOTES,
   STEREO,
 } from './catalogue';
 import type { RigEditor } from './editor';
+import { bypassNote } from './face';
 
 /** Node categories, in menu order. */
 export const CATEGORY_NAMES = {
@@ -63,7 +76,9 @@ export const INTERFACE_DBU = { min: -20, max: 40 } as const;
 
 export class Inspector {
   readonly element = el('div', 'rig-inspector');
-  /** What the bar was built for; it is rebuilt when this changes. */
+  /** The node or lane it shows, if it is just one. */
+  private subject = '';
+  /** What it was built for; it is rebuilt when this changes. */
   private built = '';
   /** Brings the fields up to date with the node or lane. */
   private refresh: ((g: Graph) => void)[] = [];
@@ -97,11 +112,13 @@ export class Inspector {
       this.built = key;
       this.refresh = [];
       this.element.replaceChildren(...this.build(g, node, lane));
+      if (only !== this.subject) this.element.scrollTop = 0;
+      this.subject = only;
     }
     for (const f of this.refresh) f(g);
   }
 
-  /** Builds the bar anew: the node types changed. */
+  /** Builds it anew: the node types changed. */
   rebuild(): void {
     this.built = '';
     this.render();
@@ -113,12 +130,22 @@ export class Inspector {
     if (lane) return this.forLane(lane);
     if (cable !== null) return this.forCable(g, cable);
     const counts = [count(nodes.size, 'node'), count(lanes.size, 'lane')].filter((c) => c !== '');
-    if (counts.length > 0) {
-      const actions = this.actions();
-      if (lanes.size > 0) actions.prepend(this.ungroupButton());
-      return [title(counts.join(', '), 'Selected'), actions];
+    if (counts.length === 0) {
+      return [hint('Select a node, a lane or a cable to see its settings.')];
     }
-    return [hint('Select a node, a lane or a cable to see its settings.')];
+    const group = button('', () => {
+      this.editor.group();
+    });
+    setLabel(group, 'group', 'GROUP INTO A LANE');
+    group.title = 'Pack them into a new lane (Ctrl+G)';
+    return [
+      head(counts.join(', '), 'Selected'),
+      section(
+        '',
+        hint('Drag one of them to move all. A right click on one has more to do with them.'),
+        group,
+      ),
+    ];
   }
 
   private canBypassLane(lane: Lane): boolean {
@@ -127,8 +154,9 @@ export class Inspector {
 
   private forLane(lane: Lane): HTMLElement[] {
     const { editor } = this;
-    const { id, jacks } = lane;
-    const head = title('', 'Lane');
+    const { id } = lane;
+    const canBypass = this.canBypassLane(lane);
+    const top = head('', 'Lane', 'lane', canBypass ? this.power(id) : undefined);
     const name = this.textField(
       MAX_LANE_NAME,
       (g) => g.lanes[id]?.name,
@@ -136,30 +164,23 @@ export class Inspector {
         editor.renameLane(id, text);
       },
     );
-    const out = [head, field('Name', name)];
-    for (const { id: jack, dir } of jacks) {
-      const label = this.textField(
-        MAX_JACK_LABEL,
-        (g) => g.lanes[id]?.jacks.find((j) => j.id === jack)?.label,
-        (text) => {
-          editor.renameJack(id, jack, text);
-        },
-      );
-      label.classList.add('rig-jack-name');
-      const remove = button('×', () => {
-        editor.removeJack(id, jack);
-      });
-      remove.title = 'Remove this jack';
-      remove.classList.add('rig-remove');
-      this.refresh.push((g) => {
-        const now = g.lanes[id]?.jacks.find((j) => j.id === jack);
-        remove.setAttribute('aria-label', `Remove jack ${now?.label ?? jack}`);
-      });
-      const pair = el('div', 'rig-jack-field');
-      pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
-      out.push(pair);
-    }
-    if (this.canBypassLane(lane)) {
+    const save = button('', () => {
+      const lane = editor.graph.lanes[id];
+      if (!lane) return;
+      this.library.save(lane.name, editor.storedLane(id));
+      this.render();
+    });
+    save.classList.add('inspector-main');
+    save.title = 'Keep this lane in the library, to add it to any rig';
+    this.refresh.push((g) => {
+      const lane = g.lanes[id];
+      if (!lane) return;
+      const title = top.querySelector('.inspector-name');
+      if (title) title.textContent = lane.name;
+      setLabel(save, 'save', this.library.has(lane.name) ? 'UPDATE SAVED LANE' : 'SAVE LANE');
+    });
+    const out = [top, section('Lane', field('Name', name), save), this.jacksOf(lane)];
+    if (canBypass) {
       const menu = select(
         [
           ['ring', 'Ring out'],
@@ -170,60 +191,75 @@ export class Inspector {
           editor.setCutOff(id, v === 'cut');
         },
       );
-      menu.title =
+      const note =
         'What echoes in the lane do when it is bypassed. Cut off, it also takes no computing time.';
-      out.push(field('When bypassed', menu));
+      out.push(section('Bypass', field('When bypassed', menu), hint(note)));
     }
-    const spare = button('REMOVE UNUSED JACKS', () => {
+    return out;
+  }
+
+  /** The jacks of a lane, to name, add and remove. */
+  private jacksOf({ id, jacks }: Lane): HTMLElement {
+    const { editor } = this;
+    const rows = jacks.map(({ id: jack, dir }) => {
+      const label = this.textField(
+        MAX_JACK_LABEL,
+        (g) => g.lanes[id]?.jacks.find((j) => j.id === jack)?.label,
+        (text) => {
+          editor.renameJack(id, jack, text);
+        },
+      );
+      const remove = button('', () => {
+        editor.removeJack(id, jack);
+      });
+      remove.append(icon('close'));
+      remove.title = 'Remove this jack';
+      remove.classList.add('inspector-remove');
+      this.refresh.push((g) => {
+        const now = g.lanes[id]?.jacks.find((j) => j.id === jack);
+        remove.setAttribute('aria-label', `Remove jack ${now?.label ?? jack}`);
+      });
+      const pair = el('div', 'inspector-jack');
+      pair.append(field(dir === 'in' ? 'Input' : 'Output', label), remove);
+      return pair;
+    });
+    const add = (dir: Dir, what: string) => {
+      const b = button('', () => {
+        editor.addJack(id, dir);
+      });
+      setLabel(b, 'add', what);
+      b.setAttribute('aria-label', `Add ${what.toLowerCase()}`);
+      b.title = `Add an ${what.toLowerCase()} jack`;
+      return b;
+    };
+    const spare = button('REMOVE UNUSED', () => {
       editor.removeSpareJacks(id);
     });
     spare.title = 'Remove the jacks that nothing is plugged into';
     this.refresh.push((g) => {
       spare.hidden = spareJacks(g, id).length === 0;
     });
-    const open = button('', () => {
-      editor.toggleLane(id);
-    });
-    const save = button('', () => {
-      const lane = editor.graph.lanes[id];
-      if (!lane) return;
-      this.library.save(lane.name, editor.storedLane(id));
-      this.render();
-    });
-    save.title = 'Keep this lane, to add it to any rig';
-    this.refresh.push((g) => {
-      const lane = g.lanes[id];
-      if (!lane) return;
-      const strong = head.querySelector('strong');
-      if (strong) strong.textContent = lane.name;
-      open.textContent = lane.collapsed ? 'OPEN' : 'CLOSE';
-      save.textContent = this.library.has(lane.name) ? 'UPDATE SAVED LANE' : 'SAVE LANE';
-    });
-    const actions = this.actions();
-    actions.prepend(
-      button('+ IN', () => {
-        editor.addJack(id, 'in');
-      }),
-      button('+ OUT', () => {
-        editor.addJack(id, 'out');
-      }),
-      spare,
-      open,
-      save,
-      this.ungroupButton(),
-    );
-    if (this.canBypassLane(lane)) actions.prepend(this.bypassButton(id, 'BYPASS'));
-    return [...out, actions];
+    const buttons = el('div', 'inspector-buttons');
+    buttons.append(add('in', 'INPUT'), add('out', 'OUTPUT'), spare);
+    return section('Jacks', ...rows, buttons);
   }
 
-  private bypassButton(id: string, label: string): HTMLButtonElement {
-    const b = button(label, () => {
+  /** The switch of a node or a lane, with the red light that it has on the canvas. */
+  private power(id: string, isAnalyzer = false): HTMLButtonElement {
+    const [on, off] = isAnalyzer ? ['Live', 'Frozen'] : ['On', 'Bypassed'];
+    const b = el('button', 'inspector-power');
+    b.type = 'button';
+    b.setAttribute('aria-label', isAnalyzer ? 'Live or frozen' : 'On or bypassed');
+    b.addEventListener('click', () => {
       this.editor.toggleBypass(id);
     });
+    const text = el('span');
+    b.append(el('span', 'rig-led'), text);
     this.refresh.push((g) => {
       const bypass = (g.nodes[id] ?? g.lanes[id])?.bypass === true;
-      b.setAttribute('aria-pressed', String(bypass));
-      b.classList.toggle('active', bypass);
+      b.setAttribute('aria-pressed', String(!bypass));
+      b.title = isAnalyzer ? 'Freeze the picture. The sound goes on.' : bypassNote(bypass);
+      text.textContent = bypass ? off : on;
     });
     return b;
   }
@@ -234,7 +270,7 @@ export class Inspector {
     get: (g: Graph) => string | undefined,
     set: (text: string) => void,
   ): HTMLInputElement {
-    const input = el('input', 'text-input rig-text');
+    const input = el('input', 'text-input inspector-text');
     input.type = 'text';
     input.maxLength = max;
     input.addEventListener('change', () => {
@@ -242,28 +278,33 @@ export class Inspector {
       input.value = get(this.editor.graph) ?? '';
     });
     this.refresh.push((g) => {
-      if (document.activeElement !== input) input.value = get(g) ?? '';
+      if (!this.isFocused(input)) input.value = get(g) ?? '';
     });
     return input;
   }
 
-  private ungroupButton(): HTMLButtonElement {
-    const b = button('UNGROUP', () => {
-      this.editor.ungroup();
-    });
-    b.title = 'Dissolve the lane; what is in it stays (Ctrl+Shift+G)';
-    return b;
+  /** Whether the user is in a field, in whatever window the panel is. */
+  private isFocused(field: HTMLElement): boolean {
+    return field.ownerDocument.activeElement === field;
   }
 
   private forNode(n: GraphNode): HTMLElement[] {
     const { cat } = this.editor;
     const def = cat.get(n.type);
-    if (!def) return [title(nameOf(cat, n), missingNote(n.type)), this.actions()];
+    if (!def) return [head(nameOf(cat, n), 'Not here'), section('', hint(missingNote(n.type)))];
     const nam = n.type.startsWith(NAM_PREFIX)
       ? this.models.info(n.type.slice(NAM_PREFIX.length))
       : undefined;
     const category = CATEGORY_NAMES[def.category];
-    const out = [title(def.label, nam ? `${category} · ${describe(nam)}` : category)];
+    const out = [
+      head(
+        def.label,
+        nam ? `${category} · ${describe(nam)}` : category,
+        nam ? 'nam' : def.category,
+        canBypass(def) ? this.power(n.id, def.category === 'analyzer') : undefined,
+      ),
+    ];
+    const setup: HTMLElement[] = [];
     const models = cat.inCategory(def.category);
     if (models.length > 1) {
       const menu = select(
@@ -273,7 +314,7 @@ export class Inspector {
           this.editor.switchType(n.id, type);
         },
       );
-      out.push(field('Model', menu));
+      setup.push(field('Model', menu));
     }
     if ('inputs' in def.defaultConfig) {
       const counts = Array.from({ length: MIX_INPUTS.max - MIX_INPUTS.min + 1 }, (_, i) =>
@@ -286,7 +327,7 @@ export class Inspector {
           this.editor.setConfig(n.id, 'inputs', Number(v));
         },
       );
-      out.push(field('Inputs', menu));
+      setup.push(field('Inputs', menu));
     }
     if (canBeStereo(def)) {
       const menu = select(
@@ -304,50 +345,136 @@ export class Inspector {
           this.editor.setConfig(n.id, STEREO, v === 'stereo');
         },
       );
-      out.push(field('Channels', menu));
+      setup.push(field('Channels', menu));
     }
-    for (const p of activeParams(def, n.config)) {
-      const look = lookOf(def.key, p);
-      if (look.kind !== 'knob') continue;
-      // In the units the knob shows.
-      const scale = look.scale ?? 1;
-      const shown = (node: GraphNode) => rounded((node.params[p.name] ?? p.default) * scale);
-      const input = el('input', 'text-input rig-number');
-      input.type = 'number';
-      input.min = String(p.min * scale);
-      input.max = String(p.max * scale);
-      input.step = 'any';
-      input.addEventListener('change', () => {
-        // An empty or unreadable field goes back to the value the node has.
-        if (Number.isFinite(input.valueAsNumber)) {
-          this.editor.setParam(n.id, p.name, input.valueAsNumber / scale);
-          this.editor.seal();
-        }
-        const now = this.editor.graph.nodes[n.id];
-        if (now) input.value = shown(now);
-      });
-      this.refresh.push((g) => {
-        const node = g.nodes[n.id];
-        if (node && document.activeElement !== input) input.value = shown(node);
-      });
-      out.push(field(p.unit ? `${p.label} (${p.unit})` : p.label, input));
-    }
+    if (setup.length > 0) out.push(section('Setup', ...setup));
+    const params =
+      n.type === CAB
+        ? [this.cabinetOf(n.id)]
+        : activeParams(def, n.config).map((p) => this.param(n.id, def, p));
+    if (this.editor.knobsOf(n.id).length > 0) params.unshift(this.resetButton(n.id));
+    if (params.length > 0) out.push(section('Parameters', ...params));
     if (nam) out.push(...this.calibration(n.id, nam));
-    const about = NODE_NOTES[n.type];
-    if (about !== undefined) out.push(hint(about));
-    const actions = this.actions();
-    if (canBypass(def)) {
-      const label = def.category === 'analyzer' ? 'FREEZE' : 'BYPASS';
-      actions.prepend(this.bypassButton(n.id, label));
+    const about = [NODE_ABOUT[n.type], NODE_NOTES[n.type]].filter((text) => text !== undefined);
+    if (about.length > 0) out.push(section('About', ...about.map(hint)));
+    return out;
+  }
+
+  /** Beside the heading of the parameters: puts the knobs back. */
+  private resetButton(id: string): HTMLButtonElement {
+    const b = button('', () => {
+      this.editor.resetKnobs(id);
+    });
+    setIcon(b, 'reset', 'Reset knobs');
+    b.title = 'Turn all knobs back to where they are in a new one';
+    b.classList.add('btn--icon', 'inspector-reset');
+    this.refresh.push(() => {
+      b.disabled = !this.editor.canResetKnobs(id);
+    });
+    return b;
+  }
+
+  /** What a cabinet plays. It is chosen on the node, among all that are in the library. */
+  private cabinetOf(id: string): HTMLElement {
+    const name = el('span', 'inspector-value');
+    name.title = 'Choose another in the menu on the node, or in the library';
+    this.refresh.push((g) => {
+      const n = g.nodes[id];
+      if (!n) return;
+      const cabinet = n.params.cabinet ?? 0;
+      const file = cabinet === CABINET_CUSTOM ? fileNameOf(n) : '';
+      name.textContent = file || (CABINET_NAMES[cabinet] ?? '');
+    });
+    return field('Cabinet', name);
+  }
+
+  /** A parameter in a row: a bar to drag and a field to type in, or a menu. */
+  private param(id: string, def: NodeTypeDef, p: ParamDef): HTMLElement {
+    const { editor } = this;
+    const look = lookOf(def.key, p);
+    const valueIn = (g: Graph) => g.nodes[id]?.params[p.name] ?? p.default;
+    if (look.kind !== 'knob') {
+      const menu = select(
+        look.names.map((name, i) => [String(i), name]),
+        String(valueIn(editor.graph)),
+        (v) => {
+          editor.setParam(id, p.name, Number(v));
+          editor.seal();
+        },
+      );
+      this.refresh.push((g) => {
+        menu.value = String(valueIn(g));
+      });
+      return field(p.label, menu);
     }
-    return [...out, actions];
+
+    // In the units the knob shows.
+    const scale = look.scale ?? 1;
+    const input = el('input', 'text-input inspector-number');
+    input.type = 'number';
+    input.min = String(p.min * scale);
+    input.max = String(p.max * scale);
+    input.step = 'any';
+    input.setAttribute('aria-label', p.unit ? `${p.label} (${p.unit})` : p.label);
+    const show = (g: Graph) => {
+      input.value = rounded(valueIn(g) * scale);
+    };
+    input.addEventListener('change', () => {
+      // An empty or unreadable field goes back to the value the node has.
+      if (Number.isFinite(input.valueAsNumber)) {
+        editor.setParam(id, p.name, input.valueAsNumber / scale);
+        editor.seal();
+      }
+      show(editor.graph);
+    });
+
+    // For the pointer; the keyboard has the field.
+    const bar = el('div', 'inspector-bar');
+    bar.title = 'Drag to adjust. Double-click to reset.';
+    const moveTo = (e: PointerEvent) => {
+      const r = bar.getBoundingClientRect();
+      const position = (e.clientX - r.left) / r.width;
+      editor.setParam(id, p.name, fromPosition(p, position, look.taper));
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      bar.setPointerCapture(e.pointerId);
+      moveTo(e);
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (bar.hasPointerCapture(e.pointerId)) moveTo(e);
+    });
+    bar.addEventListener('lostpointercapture', () => {
+      editor.seal();
+    });
+    bar.addEventListener('dblclick', () => {
+      editor.setParam(id, p.name, p.default);
+      editor.seal();
+    });
+    this.refresh.push((g) => {
+      if (!this.isFocused(input)) show(g);
+      const to = toPosition(p, valueIn(g), look.taper);
+      const from = look.bipolar ? 0.5 : 0;
+      bar.style.setProperty('--from', `${100 * Math.min(from, to)}%`);
+      bar.style.setProperty('--to', `${100 * Math.max(from, to)}%`);
+      bar.style.setProperty('--at', `${100 * to}%`);
+    });
+
+    const row = el('div', `inspector-param knob-wrap--${look.color ?? 'amber'}`);
+    row.dataset.param = p.name;
+    const label = el('span', 'inspector-label');
+    label.textContent = p.label;
+    const unit = el('span', 'inspector-unit');
+    unit.textContent = p.unit;
+    row.append(label, bar, input, unit);
+    return row;
   }
 
   /** Sets the levels so that the model hears the guitar as loud as the captured gear did. */
   private calibration(id: string, model: ModelInfo): HTMLElement[] {
     const { gearType, inputLevelDbu, outputLevelDbu } = model;
     if (inputLevelDbu === null) return [];
-    const level = el('input', 'text-input rig-number');
+    const level = el('input', 'text-input inspector-number');
     level.type = 'number';
     level.min = String(INTERFACE_DBU.min);
     level.max = String(INTERFACE_DBU.max);
@@ -378,7 +505,7 @@ export class Inspector {
       show();
     });
     show();
-    return [field('Interface (dBu)', level), calibrate];
+    return [section('Calibration', field('Interface (dBu)', level), calibrate)];
   }
 
   private forCable(g: Graph, id: string): HTMLElement[] {
@@ -391,16 +518,19 @@ export class Inspector {
       const owner = n ? nameOf(cat, n) : g.lanes[end.id]?.name;
       return `${owner ?? end.id} ${jack}`;
     };
-    const actions = el('div', 'rig-actions');
-    actions.append(
-      button('UNPLUG', () => {
-        this.editor.disconnect(id);
-      }),
-    );
+    const unplug = button('', () => {
+      this.editor.disconnect(id);
+    });
+    setLabel(unplug, 'unplug', 'UNPLUG');
     return [
-      title('Cable', `${name(c.from)} → ${name(c.to)}`),
-      hint(`${this.signalIn(g, c)} Right-click it to put a node into it, double-click to unplug.`),
-      actions,
+      head('Cable', `${name(c.from)} → ${name(c.to)}`),
+      section(
+        '',
+        hint(
+          `${this.signalIn(g, c)} Right-click it to put a node into it, double-click to unplug.`,
+        ),
+        unplug,
+      ),
     ];
   }
 
@@ -409,25 +539,6 @@ export class Inspector {
     if (signalChannels(g, cat, c) === 1) return 'Mono.';
     const toMono = g.nodes[c.to.id] && endInfo(g, cat, c.to)?.channels === 1;
     return toMono ? 'Stereo, but goes into a mono jack: both sides become one.' : 'Stereo.';
-  }
-
-  /** What can be done with whatever nodes and lanes are selected. */
-  private actions(): HTMLElement {
-    const actions = el('div', 'rig-actions');
-    const group = button('GROUP', () => {
-      this.editor.group();
-    });
-    group.title = 'Pack into a new lane (Ctrl+G)';
-    actions.append(
-      group,
-      button('DUPLICATE', () => {
-        this.editor.duplicate();
-      }),
-      button('DELETE', () => {
-        this.editor.removeSelected();
-      }),
-    );
-    return actions;
   }
 }
 
@@ -440,28 +551,43 @@ function rounded(v: number): string {
   return String(Math.round(v * 100) / 100);
 }
 
-function title(name: string, detail: string): HTMLElement {
-  const e = el('div', 'rig-selected');
-  const strong = el('strong');
-  strong.textContent = name;
-  const small = el('span');
+/** What is selected, and of what kind it is; and its switch, if it has one. */
+function head(name: string, detail: string, kind?: IconName, power?: HTMLElement): HTMLElement {
+  const e = el('div', 'inspector-head');
+  const title = el('h3', 'inspector-name');
+  title.textContent = name;
+  const small = el('p', 'inspector-detail');
   small.textContent = detail;
-  if (name)
-    e.title = `${name}
-${detail}`; // they may be too long to show
-  e.append(strong, small);
+  const text = el('div');
+  text.append(title, small);
+  if (kind) e.append(kindIcon(kind));
+  e.append(text);
+  if (power) e.append(power);
+  return e;
+}
+
+/** A part of the panel, under a heading unless that is empty. */
+function section(title: string, ...content: HTMLElement[]): HTMLElement {
+  const e = el('div', 'inspector-section');
+  if (title !== '') {
+    const h = el('h4', 'inspector-heading');
+    h.textContent = title;
+    e.append(h);
+  }
+  e.append(...content);
   return e;
 }
 
 function hint(text: string): HTMLElement {
-  const e = el('p', 'rig-hint');
+  const e = el('p', 'inspector-hint');
   e.textContent = text;
   return e;
 }
 
+/** A row with a label and what it is for. */
 function field(label: string, control: HTMLElement): HTMLElement {
-  const e = el('label', 'rig-field');
-  const span = el('span');
+  const e = el('label', 'inspector-field');
+  const span = el('span', 'inspector-label');
   span.textContent = label;
   e.append(span, control);
   return e;

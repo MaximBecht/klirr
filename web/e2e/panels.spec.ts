@@ -1,7 +1,7 @@
 // What is around the rig canvas: the panels beside it, the line of hints, and the messages.
 
 import type { Locator, Page } from '@playwright/test';
-import { dropFile, expect, node, openRig, test } from './app';
+import { dropFile, expect, group, node, openRig, test } from './app';
 
 /** Where an element is, in the window. */
 async function box(l: Locator) {
@@ -110,16 +110,133 @@ test('on a phone, one panel at a time lies over the canvas', async ({ app: page 
   await expect(panel(page, 'Inspector')).toHaveCount(0);
   await toggle(page, 'INSPECTOR').click();
   await expect(panel(page, 'Inspector')).toBeInViewport({ ratio: 0.95 });
+  expect((await box(page.locator('.rig-canvas'))).bottom).toBeLessThanOrEqual(
+    (await box(panel(page, 'Inspector'))).y,
+  );
   await toggle(page, 'LIBRARY').click();
   await expect(panel(page, 'Library')).toBeInViewport({ ratio: 0.95 });
   await expect(panel(page, 'Inspector')).toHaveCount(0);
   await expect(toggle(page, 'INSPECTOR')).toHaveAttribute('aria-pressed', 'false');
   expect(await box(page.locator('.rig-canvas'))).toEqual(canvas);
+  await panel(page, 'Library').getByRole('button', { name: 'Close panel' }).click();
+  await expect(panel(page, 'Library')).toHaveCount(0);
 
   // In a wide window it is as it was there.
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(panel(page, 'Inspector')).toBeVisible();
   await expect(panel(page, 'Library')).toHaveCount(0);
+});
+
+test('the inspector shows what is selected, and changes it in single steps', async ({
+  app: page,
+}) => {
+  await openRig(page);
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  await expect(inspector).toHaveText('Select a node, a lane or a cable to see its settings.');
+
+  // Typed in.
+  const amp = node(page, 'Amp');
+  const readout = (param: string) => amp.locator(`[data-param="${param}"] .knob-value`);
+  await amp.locator('.rig-title').click();
+  await expect(inspector.getByRole('heading')).toHaveText(['Amp', 'Parameters', 'About']);
+  const bass = inspector.getByLabel('Bass (dB)');
+  await bass.fill('4.5');
+  await bass.press('Enter');
+  await expect(readout('bass_db')).toHaveText('+4.5 dB');
+  await bass.fill('');
+  await bass.press('Enter');
+  await expect(bass).toHaveValue('4.5');
+  await inspector.getByLabel('Channel').selectOption('Crunch');
+  await expect(amp.getByRole('radio', { name: 'Crunch' })).toHaveAttribute('aria-checked', 'true');
+
+  // Dragged, which is one step to undo, and put back with a double click.
+  const treble = inspector.getByLabel('Treble (dB)');
+  const bar = inspector.locator('[data-param="treble_db"] .inspector-bar');
+  const { x, y, width, height } = await box(bar);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width + 20, y + height / 2, { steps: 5 });
+  await page.mouse.up();
+  const most = await treble.getAttribute('max');
+  await expect(treble).toHaveValue(most ?? '');
+  await page.keyboard.press('Control+z');
+  await expect(treble).toHaveValue('0');
+  await page.keyboard.press('Control+y');
+  await expect(treble).toHaveValue(most ?? '');
+  await bar.dblclick();
+  await expect(treble).toHaveValue('0');
+
+  // All knobs at once.
+  const reset = inspector.getByRole('button', { name: 'Reset knobs' });
+  await reset.click();
+  await expect(bass).toHaveValue('0');
+  await expect(reset).toBeDisabled();
+
+  // The switch is the red light on the node.
+  const power = inspector.getByRole('button', { name: 'On or bypassed' });
+  await expect(power).toHaveText('On');
+  await power.click();
+  await expect(power).toHaveText('Bypassed');
+  await expect(amp).toHaveClass(/is-bypassed/);
+
+  // Several together, and the lane they become.
+  await node(page, 'Cabinet')
+    .locator('.rig-title')
+    .click({ modifiers: ['Shift'] });
+  await expect(inspector).toContainText('2 nodes');
+  await inspector.getByRole('button', { name: 'GROUP' }).click();
+  await expect(page.locator('.rig-lane-front')).toHaveCount(1);
+  await expect(inspector.getByRole('button', { name: 'SAVE LANE' })).toBeInViewport();
+});
+
+test('the inspector scrolls where a node has many settings', async ({ app: page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await openRig(page);
+  await toggle(page, 'LIBRARY').click();
+  await panel(page, 'Library').getByRole('button', { name: 'Move panel to the right' }).click();
+  await group(page, 'Noise Gate', 'Amp');
+  const inspector = page.getByRole('group', { name: 'Selection' });
+  const add = inspector.getByRole('button', { name: 'Add output' });
+  for (let i = 0; i < 4; i++) await add.click();
+  const last = inspector.getByRole('button', { name: 'Remove jack Out 5' });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 0.95 });
+  await expect(inspector.getByRole('heading').first()).not.toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(700);
+
+  // What is selected next is shown from its top.
+  await node(page, 'Delay').locator('.rig-title').click();
+  await expect(inspector.getByRole('heading', { name: 'Delay' })).toBeInViewport({ ratio: 0.95 });
+});
+
+test('selecting something never moves or resizes the canvas', async ({ app: page }) => {
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(size);
+    await openRig(page);
+    if (size.width < 900) await toggle(page, 'INSPECTOR').click();
+    const inspector = page.getByRole('group', { name: 'Selection' });
+    const places = async () => [
+      await box(page.locator('.rig-canvas')),
+      await box(node(page, 'Output')),
+    ];
+    const title = (name: string) => node(page, name).locator('.rig-title');
+    const before = await places();
+    await title('Sample Player').click(); // the longest there is to say
+    await expect(inspector).toContainText('Sample Player');
+    expect(await places()).toEqual(before);
+    await title('Amp').click({ modifiers: ['Shift'] });
+    await expect(inspector).toContainText('2 nodes');
+    expect(await places()).toEqual(before);
+    await page.locator('.rig-cable-hit').first().click({ force: true });
+    await expect(inspector).toContainText('→');
+    expect(await places()).toEqual(before);
+    await page.keyboard.press('Escape');
+    await expect(inspector).toContainText('Select a node');
+    expect(await places()).toEqual(before);
+  }
 });
 
 test('one line of hints and the messages are in view in a small window', async ({ app: page }) => {

@@ -213,10 +213,12 @@
     gap: 6px;
     padding: 8px 10px;
   }
-  .assets-head > .assets-search,
-  .assets-head > .device-select {
-    flex: 1 0 0;
+  .assets-head > .assets-search {
+    flex: 3 0 0;
     min-width: 0;
+  }
+  .assets-head > .device-select {
+    flex: 2 0 0;
   }
   .assets-head > .assets-tabs {
     order: 1;

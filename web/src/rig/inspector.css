@@ -1,0 +1,233 @@
+/* The inspector: what is selected, and its settings in sections. */
+
+.rig-inspector {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rig-inspector [hidden] {
+  display: none;
+}
+
+.inspector-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px 10px;
+}
+/* Level with the name. */
+.inspector-head > .kind-icon {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+.inspector-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.inspector-name {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.3rem;
+  line-height: 1.15;
+  letter-spacing: 0.1em;
+  color: var(--amber-glow);
+  overflow-wrap: anywhere;
+}
+.inspector-detail {
+  margin-top: 2px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--metal);
+  overflow-wrap: anywhere;
+}
+.inspector-power {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 9px;
+  border: 1px solid var(--border-hi);
+  border-radius: 3px;
+  background: var(--bg3);
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--metal);
+  cursor: pointer;
+}
+.inspector-power:hover {
+  border-color: var(--amber);
+}
+.inspector-power[aria-pressed='true'] {
+  color: var(--text-hi);
+}
+.inspector-power[aria-pressed='true'] > .rig-led {
+  background: var(--red-glow);
+  box-shadow:
+    0 0 0 2px #0006,
+    0 0 8px var(--red-glow);
+}
+
+/* ── Sections ──────────────────────────────────────────── */
+.inspector-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--border);
+}
+.inspector-heading {
+  margin-bottom: 2px;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 0.66rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--metal);
+}
+.inspector-hint {
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--metal);
+}
+/* Two of them are what a node does, and more about it. */
+.inspector-hint:has(+ .inspector-hint) {
+  color: var(--text);
+}
+.rig-inspector > .inspector-hint {
+  padding: 14px 12px;
+}
+
+/* ── Rows ──────────────────────────────────────────────── */
+.inspector-field,
+.inspector-param {
+  --label: 84px;
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+}
+/* The colour of the knob; amber unless a class of its own says otherwise. */
+:where(.inspector-param) {
+  --c: var(--amber);
+  --c-glow: var(--amber-glow);
+}
+.inspector-field {
+  grid-template-columns: var(--label) minmax(0, 1fr);
+}
+.inspector-param {
+  --label: 68px;
+  grid-template-columns: var(--label) minmax(40px, 1fr) 58px 18px;
+}
+.inspector-label {
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--text);
+}
+.inspector-value {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--text-hi);
+  overflow-wrap: anywhere;
+}
+.inspector-unit {
+  margin-left: -3px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--metal);
+}
+.inspector-field > .rig-select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.rig-inspector .text-input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: 0.76rem;
+}
+.rig-inspector .inspector-number {
+  font-family: var(--font-mono);
+  text-align: right;
+  appearance: textfield;
+}
+.inspector-number::-webkit-inner-spin-button {
+  display: none;
+}
+
+/* From the middle or from the left to the value, as the arc around a knob. */
+.inspector-bar {
+  position: relative;
+  height: 22px;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.inspector-bar::before {
+  content: '';
+  position: absolute;
+  inset: 9px 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    #08080a var(--from),
+    var(--c) var(--from) var(--to),
+    #08080a var(--to)
+  );
+  box-shadow: 0 0 0 1px var(--border);
+}
+.inspector-bar::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: clamp(0px, calc(var(--at) - 2px), calc(100% - 4px));
+  width: 4px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--c-glow);
+}
+.inspector-bar:hover::after {
+  background: var(--text-hi);
+}
+
+/* ── Buttons ───────────────────────────────────────────── */
+.rig-inspector .btn {
+  color: var(--text);
+}
+.rig-inspector .btn:hover {
+  border-color: var(--amber);
+}
+.rig-inspector .inspector-main {
+  width: 100%;
+  border-color: var(--amber);
+  color: var(--amber-glow);
+}
+.rig-inspector .inspector-main:hover {
+  background: var(--amber-dim);
+}
+.rig-inspector .inspector-reset {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  padding: 4px 6px;
+  border-color: transparent;
+}
+.inspector-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inspector-jack {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.rig-inspector .inspector-remove {
+  padding: 5px 6px;
+  border-color: transparent;
+  color: var(--metal);
+}

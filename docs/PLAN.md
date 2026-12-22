@@ -246,8 +246,16 @@ left in the storage. Only a change of the patch itself is sent to the engine as 
 and footswitches are sent as such, and moving nodes changes nothing there.
 
 The desktop window around the canvas is the user's to size and maximize, and opens as they left
-it; the canvas takes what the menus, the toolbar and the inspector leave. It is never narrower
-than the amp, whose header it has. Around the amp the window stays as large as the amp.
+it; the canvas takes what the menus, the toolbar and the panels leave, as in a browser window. It is
+never narrower than the amp, whose header it has. Around the amp the window stays as large as the amp.
+
+The **library** and the **inspector** are panels beside the canvas (`web/src/rig/dock.ts`), on either
+side or one below the other: dragged there by the title bar, or moved with the button in it. The
+lines between them size them. In a narrow window one panel at a time lies over the canvas. The
+inspector has the settings of what is selected, one to a row, and scrolls, so it has room for nodes
+with many of them; what is done with a node is in the node's menu. The layout is kept as `layout`,
+next to the rig. A panel is one element, put in place and taken away by `attach` and `detach` only, and
+what is in it asks its own element for the document: so a panel can later go into a window of its own.
 
 Presets saved on the canvas hold the whole rig. They are kept in a list of their own, apart
 from the amp's presets: the amp cannot show a rig, and neither it nor an older Klirr must
@@ -263,8 +271,9 @@ A **first visit** (no rig stored) starts a tour: six stops, each at the thing it
 tried right there while the tour waits. It covers only what cannot be guessed from looking: the
 sample player, the red light that bypasses, the right click that adds, presets, and lanes. One
 click skips it, and it does not come back by itself (`tourSeen` in the settings); Help has it
-again, with a list of all the gestures. The most useful ones are also below the canvas while
-nothing is selected. The stops are in `web/src/rig/tour-stops.ts`, the gestures in `gestures.ts`.
+again, with a list of all the gestures. The most useful ones are also below the canvas, in one line
+that is always there; messages lie on the canvas's lower edge. The stops are in
+`web/src/rig/tour-stops.ts`, the gestures in `gestures.ts`.
 
 The Add menu opens with a right click: on the canvas, or on a cable, to put a node into it. It
 also opens where a new cable is let go, and the node is then plugged in. It lists what fits
@@ -311,9 +320,8 @@ of the rig's sound, so it is kept with the lane and is not a setting of the app.
 a hidden A/B-Y in front of such a lane and a hidden mixer behind it
 (`web/src/graph/footswitch.ts`), so a press of the switch re-patches nothing.
 
-The **library** is a panel beside the canvas with everything there is to build rigs from: NAM
-models, cabinets (the built-in ones and impulse responses), samples, presets and lanes. It has a
-search, says of each asset where it is and which rigs and lanes use it, and puts it into the rig:
+The library has everything there is to build rigs from: NAM models, cabinets (the built-in ones and
+impulse responses), samples, presets and lanes. It has a search, says of each asset where it is and which rigs and lanes use it, and puts it into the rig:
 into the selected node, or wherever it is dragged.
 
 - Six lanes come with Klirr, tuned to be about equally loud: *Wide Rhythm* (two amps, one on each

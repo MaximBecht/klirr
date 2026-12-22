@@ -75,7 +75,7 @@ const KEY_FAST = 4;
 
 /** No room for the canvas and panels beside it: one panel at a time lies over the canvas. */
 const NARROW = '(max-width: 900px)';
-/** It lies at the bottom, as on a phone (see `dock.css`), and there are no sides. */
+/** A panel goes from edge to edge there (see `dock.css`), and there are no sides. */
 const PHONE = '(max-width: 600px)';
 
 export class Dock {

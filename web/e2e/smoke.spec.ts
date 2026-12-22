@@ -801,7 +801,7 @@ test('a lane holds part of the rig, closes and opens, and the sound goes through
   await page.reload();
   await expect(front).toHaveCount(1);
   await front.locator('.rig-lane-head').click();
-  await page.getByRole('button', { name: 'UNGROUP' }).click();
+  await page.keyboard.press('Control+Shift+g');
   await expect(front).toHaveCount(0);
   await expect(page.locator('.rig-cable')).toHaveCount(7);
 });
@@ -828,14 +828,14 @@ test('a lane can be bypassed', async ({ app: page }) => {
   await group(page, 'Noise Gate', 'Amp');
   await expect(led).toHaveAttribute('aria-pressed', 'true');
   await expect(footswitch).toBeHidden();
-  await inspector.getByRole('button', { name: 'CLOSE' }).click();
+  await front.getByRole('button', { name: 'Close lane Lane' }).click();
   await expect(footswitch).toBeVisible();
   const on = await level();
   await footswitch.click();
   await expect(led).toHaveAttribute('aria-pressed', 'false');
-  await expect(inspector.getByRole('button', { name: 'BYPASS' })).toHaveAttribute(
+  await expect(inspector.getByRole('button', { name: 'On or bypassed' })).toHaveAttribute(
     'aria-pressed',
-    'true',
+    'false',
   );
   expect(Math.abs(on - past)).toBeGreaterThan(3);
   close(await level(), past);
@@ -855,7 +855,7 @@ test('a lane can be bypassed', async ({ app: page }) => {
   expect(await corner(front, led)).toEqual(await corner(cab, cab.locator('.rig-led')));
 
   // Only with one way in and one way out.
-  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  await inspector.getByRole('button', { name: 'Add output' }).click();
   await expect(led).toBeHidden();
   await expect(footswitch).toBeHidden();
 });
@@ -867,7 +867,7 @@ test('lanes nest, by dragging, and get jacks and names', async ({ app: page }) =
   await inspector.getByLabel('Name').fill('Front');
   await inspector.getByLabel('Name').press('Enter');
   await expect(lane(page, 'Front')).toHaveCount(1);
-  await inspector.getByRole('button', { name: '+ OUT' }).click();
+  await inspector.getByRole('button', { name: 'Add output' }).click();
   const outs = lane(page, 'Front').locator('.rig-jack--out:not(.rig-jack--inner)');
   await expect(outs).toHaveCount(2);
   await inspector.getByRole('button', { name: 'Remove jack Out 2' }).click();
