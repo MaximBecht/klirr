@@ -418,8 +418,8 @@ into the selected node, or wherever it is dragged. It is made for thousands of f
   given to one asset, or to several chosen with Ctrl and Shift, and kept by the asset's key as
   `tags`, next to the rig. A file's key comes from its contents, so its tags stay when it is renamed,
   moved or deleted and added again. A tag has at most 24 characters and is the same in capitals and
-  small letters. The star is the tag *Favourite*. A preset's tags are part of the preset: the
-  library shows them and filters by them.
+  small letters. The star is the tag *Favourite*. A preset's tags and star are part of the preset:
+  the library shows them and filters by them.
 - **Folders** are there only where they are real, which is inside the library's folder in the
   desktop app. The library filters by them and never moves a file.
 - The search, the kind, the place, the folder and the tags all count together. The menu of tags

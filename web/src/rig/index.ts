@@ -955,6 +955,7 @@ export class Rig {
       builtIn: this.builtIn,
       rig: this.filesInRig(),
       tags: loadTags(this.store),
+      favourites: this.presets.favourites(),
     });
     this.panel.show(this.assets);
   }

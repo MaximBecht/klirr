@@ -7,7 +7,7 @@ import { describe, NAM_PREFIX, type ModelInfo } from '../models/types';
 import { CABINET_CUSTOM, CABINET_NAMES } from '../params';
 import { search } from '../rig/search';
 import { soundKey, type SoundFile } from './sounds';
-import { cleanTags, hasTag, NO_TAG, type TagMap } from './tags';
+import { cleanTags, FAVOURITE, hasTag, NO_TAG, type TagMap } from './tags';
 
 export type AssetKind = 'nam' | 'ir' | 'sample' | 'preset' | 'lane';
 
@@ -111,6 +111,7 @@ export interface StoredPreset {
   rig?: object;
   /** The user's tags for it. */
   tags?: readonly string[];
+  favourite?: boolean | undefined;
 }
 
 /** A lane or a rig that comes with Klirr. */
@@ -135,6 +136,8 @@ export interface Inventory {
   rig: readonly FileRef[];
   /** The user's tags for all but presets, which have their own. */
   tags: TagMap;
+  /** The favourites among the rigs that come with Klirr, by asset id. */
+  favourites: readonly string[];
 }
 
 /** The id of the asset that a built-in lane or rig is. */
@@ -193,12 +196,21 @@ export function listAssets(inv: Inventory): Asset[] {
       facts: list.length > 0 ? ([['Plays', list.join(', ')]] as const) : [],
     };
   };
+  /** Presets keep their star apart from their tags; here it is a tag, as for all else. */
+  const presetTags = (tags: readonly string[], isFavourite: boolean) =>
+    cleanTags(isFavourite ? [...tags, FAVOURITE] : tags);
   const ready =
     (kind: 'preset' | 'lane', what: string) =>
     (b: BuiltIn): Asset => ({
       ...{ kind, id: builtInId(b), name: b.name, place: 'built-in', about: `${what} · Built in` },
       ...{ facts: [['About', b.about]], usedIn: [], folder: '' },
-      tags: kind === 'lane' ? tagsOf(`lane:${builtInId(b)}`) : cleanTags([b.style]),
+      tags:
+        kind === 'lane'
+          ? tagsOf(`lane:${builtInId(b)}`)
+          : presetTags(
+              b.style === undefined ? [] : [b.style],
+              inv.favourites.includes(builtInId(b)),
+            ),
     });
   const stored: Asset[] = [
     ...inv.builtIn.rigs.map(ready('preset', 'Rig')),
@@ -209,7 +221,7 @@ export function listAssets(inv: Inventory): Asset[] {
       const id = `${p.kind}:${p.name}`;
       return {
         ...{ kind: 'preset', id, name: p.name, place: 'here', about, facts },
-        ...{ usedIn: [], folder: '', tags: cleanTags(p.tags) },
+        ...{ usedIn: [], folder: '', tags: presetTags(p.tags ?? [], p.favourite === true) },
       };
     }),
     ...inv.lanes.map((l): Asset => {

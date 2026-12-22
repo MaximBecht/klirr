@@ -1,7 +1,7 @@
 // The library with a lot in it: tags, folders, the long list, and the player.
 
 import type { Page } from '@playwright/test';
-import { engage, expect, heard, node, openRig, test, toneFile } from './app';
+import { engage, expect, heard, node, openRig, presetCard, test, toneFile } from './app';
 
 const says = '#footer-status';
 const libraryOf = (page: Page) => page.getByRole('region', { name: 'Library' });
@@ -300,4 +300,20 @@ test('the library fits a phone and a low panel', async ({ app: page }) => {
   await expect(detailsOf(page).getByRole('slider', { name: 'Position' })).toBeInViewport();
   await detailsOf(page).getByRole('button', { name: 'Back to the list' }).click();
   await expect(listOf(page)).toBeVisible();
+});
+
+test('a favourite preset has its star in the library, too', async ({ app: page }) => {
+  await openLibrary(page);
+  const star = rowOf(page, 'Endless Room').locator('.icon--star');
+  await expect(rowOf(page, 'Endless Room')).toBeVisible();
+  await expect(star).toHaveCount(0);
+  await page.locator('.rig-presets').click();
+  const button = presetCard(page, 'Endless Room').getByRole('button', {
+    name: 'Favourite',
+    exact: true,
+  });
+  await button.click();
+  await expect(star).toHaveCount(1);
+  await button.click();
+  await expect(star).toHaveCount(0);
 });

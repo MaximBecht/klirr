@@ -47,6 +47,7 @@ const EMPTY: Inventory = {
   builtIn: { rigs: [], lanes: [] },
   rig: [],
   tags: new Map(),
+  favourites: [],
 };
 const ALL: AssetFilter = NO_FILTER;
 
@@ -214,6 +215,26 @@ describe('tags and folders', () => {
       Mine: ['Live', 'loud'],
       Clear: ['Clean'],
     });
+  });
+
+  it('have the star of presets among them', () => {
+    const starred = listAssets({
+      ...EMPTY,
+      presets: [
+        { kind: 'rig', name: 'Mine', tags: ['Live'], favourite: true },
+        { kind: 'rig', name: 'Other' },
+      ],
+      builtIn: {
+        rigs: [
+          { key: 'a', name: 'Clear', about: '', style: 'Clean' },
+          { key: 'b', name: 'Loud', about: '', style: 'Lead' },
+        ],
+        lanes: [],
+      },
+      favourites: ['klirr:b'],
+    });
+    const found = findAssets(starred, { ...ALL, tags: ['Favourite'] });
+    expect(found.map((a) => a.name)).toEqual(['Loud', 'Mine']);
   });
 
   it('filter, together with the rest', () => {
