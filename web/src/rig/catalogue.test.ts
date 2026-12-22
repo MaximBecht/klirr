@@ -17,6 +17,7 @@ import { modelInfo } from '../models/types';
 import { P, defaults } from '../params';
 import {
   MIX_INPUTS,
+  NODE_ABOUT,
   RIG_TYPES,
   defaultRig,
   namType,
@@ -246,6 +247,15 @@ describe('default rig', () => {
       expect(usesLostSample(there, has)).toBe(false);
     }
     expect(usesLostSample(playing('file'), has)).toBe(true);
+  });
+
+  it('says of every node type what it does, in one line', () => {
+    expect(Object.keys(NODE_ABOUT).sort()).toEqual(RIG_TYPES.map((t) => t.key).sort());
+    for (const { key } of RIG_TYPES) {
+      const about = NODE_ABOUT[key] ?? '';
+      expect(about.length, key).toBeGreaterThan(20);
+      expect(about.length, `${key} fits into the menu`).toBeLessThanOrEqual(90);
+    }
   });
 
   it('changes nodes of the running rig', async () => {

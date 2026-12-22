@@ -30,6 +30,19 @@ describe('the search of the Add menu', () => {
     expect(found('amp delay')).toEqual([]);
   });
 
+  it('finds what an entry does, after what is called that', () => {
+    const nodes = [
+      { category: 'Pedal', name: 'Delay', about: 'Echoes that repeat what you play.' },
+      { category: 'Pedal', name: 'Looper', about: 'Plays a phrase over and over.' },
+      { category: 'Lane', name: 'Play Room' },
+    ];
+    const names = (text: string) => search(nodes, text).map((e) => e.name);
+    expect(names('echo')).toEqual(['Delay']);
+    expect(names('pedal phrase')).toEqual(['Looper']);
+    expect(names('play')).toEqual(['Play Room', 'Delay', 'Looper']);
+    expect(names('hoes')).toEqual([]); // not in the middle of a word
+  });
+
   it('puts names that start with the text first, then words that do', () => {
     expect(found('gate')).toEqual(['Gated Fuzz', 'Noise Gate']);
     expect(found('la')).toEqual(['New lane', 'Delay']);

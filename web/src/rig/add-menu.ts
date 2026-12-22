@@ -1,13 +1,14 @@
 // The Add menu: a search field, and below it a list with one entry always highlighted. The
 // keyboard stays in the field; arrow keys and the mouse wheel move the highlight, and the list
-// follows. Where there is more above or below, an arrow says so.
+// follows. Where there is more above or below, an arrow says so. A line at the bottom says what
+// the highlighted entry does.
 
 import type { Point } from '../graph';
 import { el } from '../ui/knob';
 import { search, type Searchable } from './search';
 
 export interface MenuEntry extends Searchable {
-  /** Says more, when the pointer rests on it. */
+  /** The whole name, when the pointer rests on it, if it may be too long to show. */
   title?: string;
   run: () => void;
   /** Deletes what the entry adds (`what` it is, with its name). */
@@ -33,7 +34,7 @@ interface Row {
 
 /** Height of an entry, in pixels. */
 const ROW = 26;
-const MAX_ROWS = 10;
+const MAX_ROWS = 8;
 /** The list is not made lower than this, however low the window. */
 const MIN_ROWS = 3;
 /** How far the menu is from a point it keeps clear of, in pixels. */
@@ -52,6 +53,8 @@ export class AddMenu {
   private readonly frame = el('div', 'rig-menu-frame');
   private readonly list = el('div', 'rig-menu-list');
   private readonly empty = el('div', 'rig-menu-empty');
+  /** What the highlighted entry does. */
+  private readonly about = el('p', 'rig-menu-about');
   private entries: MenuEntry[] = [];
   private rows: Row[] = [];
   private current = 0;
@@ -62,7 +65,7 @@ export class AddMenu {
   private listening: AbortController | null = null;
 
   constructor() {
-    const { element, field, frame, list, empty } = this;
+    const { element, field, frame, list, empty, about } = this;
     // Not `auto`: the browser would close it as soon as the press that opens it ends.
     element.popover = 'manual';
     element.setAttribute('role', 'group');
@@ -83,7 +86,8 @@ export class AddMenu {
     field.setAttribute('aria-controls', list.id);
     empty.setAttribute('role', 'status');
     frame.append(list, empty);
-    element.append(field, frame);
+    about.id = 'rig-menu-about';
+    element.append(field, frame, about);
 
     field.addEventListener('input', () => {
       this.show();
@@ -158,6 +162,7 @@ export class AddMenu {
     this.empty.hidden = this.rows.length > 0;
     this.list.hidden = this.rows.length === 0;
     this.field.removeAttribute('aria-activedescendant');
+    this.about.textContent = '';
     this.highlight(0);
     this.drawArrows();
   }
@@ -231,12 +236,15 @@ export class AddMenu {
     if (was !== row) {
       was?.element.classList.remove('is-on');
       was?.element.setAttribute('aria-selected', 'false');
+      was?.element.removeAttribute('aria-describedby');
       // A button that is about to delete something else gives up.
       if (was?.element.contains(document.activeElement)) this.field.focus();
     }
     this.current = i;
     row.element.classList.add('is-on');
     row.element.setAttribute('aria-selected', 'true');
+    this.about.textContent = row.entry.about ?? '';
+    row.element.setAttribute('aria-describedby', this.about.id);
     this.field.setAttribute('aria-activedescendant', row.element.id);
     const { list } = this;
     const first = list.scrollTop / ROW;

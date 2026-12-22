@@ -268,8 +268,9 @@ nothing is selected. The stops are in `web/src/rig/tour-stops.ts`, the gestures 
 
 The Add menu opens with a right click: on the canvas, or on a cable, to put a node into it. It
 also opens where a new cable is let go, and the node is then plugged in. It lists what fits
-there, as category and name, and a search finds either. A double click on a cable, or a plug
-dragged out of its jack, unplugs.
+there, as category and name, and says at the bottom what the highlighted entry does (`NODE_ABOUT`
+in `web/src/rig/catalogue.ts`; a test wants a line for every node type). A search finds all three,
+names first. A double click on a cable, or a plug dragged out of its jack, unplugs.
 
 Lanes on the canvas: Ctrl+G packs the selection into a lane, Ctrl+Shift+G dissolves it, and the
 Add menu has an empty one, with a cable right through it. What is dragged goes into the lane

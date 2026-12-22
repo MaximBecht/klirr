@@ -52,6 +52,7 @@ import {
   defaultRig,
   isNam,
   namType,
+  NODE_ABOUT,
   rigCatalogue,
   usesLostIr,
   usesLostSample,
@@ -1034,6 +1035,7 @@ export class Rig {
         .map((d) => ({
           category: CATEGORY_NAMES[category],
           name: d.label,
+          about: NODE_ABOUT[d.key] ?? '',
           run: () => {
             this.editor.addNode(d.key, spot(), plug);
           },
@@ -1049,6 +1051,7 @@ export class Rig {
       entries.push({
         category: 'Lane',
         name: 'New lane',
+        about: 'An empty lane, to keep nodes together that belong together: one name, one switch.',
         run: () => {
           editor.addLane(spot(), plug);
         },
@@ -1061,13 +1064,14 @@ export class Rig {
     };
     for (const { name, about, lane } of this.builtIn.lanes) {
       if (!editor.fitsLane(plug, lane)) continue;
-      entries.push({ category: 'Lane', name, title: about, run: add(name, lane) });
+      entries.push({ category: 'Lane', name, about, run: add(name, lane) });
     }
     for (const { name, lane } of library.list()) {
       if (!editor.fitsLane(plug, lane)) continue;
       entries.push({
         category: 'Lane',
         name,
+        about: 'One of the lanes you saved.',
         run: add(name, lane),
         forget: {
           what: `saved lane ${name}`,
@@ -1093,7 +1097,8 @@ export class Rig {
         .map((m): MenuEntry => ({
           category: `NAM ${CATEGORY_NAMES[category]}`,
           name: m.name,
-          title: `${m.name}: ${describe(m)}`,
+          title: m.name,
+          about: describe(m),
           run: () => {
             editor.addNode(NAM_PREFIX + m.id, spot(), plug);
           },
@@ -1113,6 +1118,7 @@ export class Rig {
     const load: MenuEntry = {
       category,
       name: 'Load a file…',
+      about: 'Adds a .nam file: the sound of a real amp or pedal, captured by someone who owns it.',
       run: () => {
         this.modelPicker.click();
       },
@@ -1123,7 +1129,7 @@ export class Rig {
     const open: MenuEntry = {
       category,
       name: 'Open the folder',
-      title: folder.path(),
+      about: folder.path(),
       run: () => {
         this.openFolder();
       },
@@ -1131,6 +1137,7 @@ export class Rig {
     const choose: MenuEntry = {
       category,
       name: 'Choose another folder…',
+      about: 'The folder your library is in, with your NAM models, cabinets and samples.',
       run: () => void this.chooseFolder(),
     };
     return [load, open, choose];

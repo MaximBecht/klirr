@@ -547,6 +547,36 @@ export function canBeStereo(def: NodeTypeDef): boolean {
   return STEREO in def.defaultConfig && def.category !== 'input' && !def.followsSignal;
 }
 
+/** What each node does and when to use it, in one line for the Add menu, whose search reads it. */
+export const NODE_ABOUT: Readonly<Record<string, string>> = {
+  input: 'Where your guitar comes into the rig. Trim makes it louder or quieter.',
+  gate: 'Silences hum and hiss while you are not playing. Put it before the amp.',
+  compressor: 'Evens out loud and soft notes and lets them ring longer. Good for clean and lead.',
+  overdrive: 'Warm, crunchy distortion that brings out the mids. Pushes the amp behind it harder.',
+  fuzz: 'Thick, buzzing distortion for riffs and leads. Put it early, before the amp.',
+  amp: 'The amp that comes with Klirr: clean, crunch or high gain. Put a cabinet after it.',
+  cab: 'The speaker in front of a microphone. Without one, an amp sounds harsh and fizzy.',
+  chorus: 'Adds a wavering copy, like two guitars at once. Makes clean sounds wide and shimmering.',
+  phaser: 'A slow swirl that sweeps through the sound. Good on clean chords and on fuzz.',
+  tremolo: 'Makes the volume pulse. In stereo it can also move the sound from side to side.',
+  delay: 'Echoes that repeat what you play. Mostly used after the cabinet.',
+  reverb: 'Puts the guitar into a room, from small to huge. Mostly used near the end.',
+  eq: 'More or less bass, mid and treble, anywhere in the rig.',
+  looper: 'Records a phrase and plays it over and over, so you can play along with yourself.',
+  [PLAYER]:
+    'Plays a riff or a sound file as if it were your guitar, or a backing track to play to.',
+  split: 'One cable in, two out: switch between two sounds, or play both at once.',
+  mix: 'Brings two to four cables together, each with its own level.',
+  lr_split: 'Takes a stereo cable apart, so that left and right can go through different things.',
+  lr_join: 'Makes one stereo cable of two: one is heard on the left, the other on the right.',
+  level: 'Shows how loud the sound is here. Compare it with a pedal on and off.',
+  spectrum: 'Shows how much bass, mid and treble there is, and if there is mains hum.',
+  stereo: 'Shows how wide the sound is, and if one side is louder than the other.',
+  compare: 'Shows how two cables differ, such as the sound before and after a pedal.',
+  oscilloscope: 'Shows the shape of the sound wave, and how distortion flattens it.',
+  output: 'Where the sound leaves for your speakers or headphones, at the level you set.',
+};
+
 /** What an analyzer shows, or what else there is to know of a node, for the inspector. */
 export const NODE_NOTES: Readonly<Record<string, string>> = {
   looper:
